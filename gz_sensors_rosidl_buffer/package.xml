@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>rbb_gz</name>
+  <version>0.1.0</version>
+  <description>
+    Gazebo system that renders cameras, RGB-D cameras and GPU lidars and publishes
+    their data straight from the render thread, into CPU memory or into
+    rosidl::Buffer accelerator storage.
+  </description>
+  <maintainer email="acordero@honurobotics.com">Alejandro Hernandez Cordero</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>gz_sim_vendor</depend>
+  <depend>gz_rendering_vendor</depend>
+  <depend>gz_plugin_vendor</depend>
+  <depend>gz_ogre_next_vendor</depend>
+  <depend>rclcpp</depend>
+  <depend>rosidl_buffer</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>tf2_ros</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

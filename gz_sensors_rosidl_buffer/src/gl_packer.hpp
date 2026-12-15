@@ -1,0 +1,108 @@
+// Copyright 2026 Honu Robotics
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#ifndef RBB_GZ__GL_PACKER_HPP_
+#define RBB_GZ__GL_PACKER_HPP_
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace rbb_gz
+{
+
+/// Angles of a lidar's rays: first ray and step, horizontal and vertical.
+struct LidarGeometry
+{
+  float angle_min = 0, angle_step = 0, vertical_min = 0, vertical_step = 0;
+};
+
+/// Turns what Gazebo renders into the bytes of a ROS message, on the GPU.
+///
+/// Each conversion is one draw into an RGBA8 image whose texels hold four
+/// consecutive bytes of the message data: a texel row is a message row, so the
+/// image is (row bytes / 4) texels wide. That image is either a texture of its own
+/// (then copied elsewhere, e.g. by CUDA) or a dma-buf imported through EGL (then the
+/// draw writes the message storage directly).
+///
+/// Conversions:
+///   kRgbFromCamera   camera texture (RGBA8, sRGB-encoded) -> rgb8, 3 bytes/pixel.
+///                    Read through an RGBA8 view: the stored bytes, no decoding.
+///   kRgbFromDepth    depth camera texture (RGBA32UI: point xyz, packed color) ->
+///                    rgb8 from the packed color, 3 bytes/pixel.
+///   kDepthFromDepth  same texture -> 32FC1 depth (the point's x), 4 bytes/pixel.
+///   kCloudFromRays   GPU lidar texture (RGBA32F: range, intensity) -> PointCloud2
+///                    points x, y, z, intensity (float32), ring (uint16), 24 bytes.
+///
+/// Every call needs the render thread's GL context to be current. The GL state a
+/// draw changes is restored afterwards, so Ogre's own state tracking stays valid.
+class GlPacker
+{
+public:
+  enum Kind { kRgbFromCamera = 0, kRgbFromDepth, kDepthFromDepth, kCloudFromRays, kKinds };
+
+  /// Bytes per element (pixel or point) of the output of a conversion.
+  static int element_bytes(Kind kind);
+
+  /// Lidar geometry, for kCloudFromRays.
+  using Rays = LidarGeometry;
+
+  /// Compile the programs. Returns false and sets `error` on failure.
+  bool init(std::string & error);
+
+  /// A texture to convert into, for elements x rows of `kind`.
+  unsigned int make_texture(Kind kind, int elements, int rows);
+
+  /// A texture whose storage is the dma-buf `fd` (linear, rows of elements x
+  /// element bytes, no padding): converting into it writes the dma-buf. Returns 0
+  /// and sets `error` on failure.
+  unsigned int texture_from_dmabuf(
+    int fd, Kind kind, int elements, int rows, std::string & error);
+
+  /// Convert `src` (elements x rows) into `dst`. `flip` reverses the row order.
+  /// Returns false and sets `error` on a GL error.
+  bool convert(
+    Kind kind, unsigned int src, int elements, int rows, bool flip, unsigned int dst,
+    std::string & error, const Rays & rays = Rays());
+
+  /// Wait until the GPU has finished every command issued so far.
+  void finish();
+
+  /// Bytes of a converted image, read back through GL (for checking).
+  static std::vector<uint8_t> read(unsigned int tex, Kind kind, int elements, int rows);
+
+  /// What the source texture of each kind's first conversion looked like.
+  const std::string & source_info(Kind kind) const {return src_info_[kind];}
+
+private:
+  struct Program
+  {
+    unsigned int id = 0;
+    int src = -1, size = -1, flip = -1, rays = -1;
+  };
+
+  unsigned int framebuffer_for(unsigned int texture);
+  static int texels(Kind kind, int elements) {return elements * element_bytes(kind) / 4;}
+
+  Program programs_[kKinds];
+  unsigned int vao_ = 0;
+  std::map<unsigned int, unsigned int> framebuffers_;
+  std::map<unsigned int, unsigned int> views_;
+  std::string src_info_[kKinds];
+};
+
+}  // namespace rbb_gz
+
+#endif  // RBB_GZ__GL_PACKER_HPP_
