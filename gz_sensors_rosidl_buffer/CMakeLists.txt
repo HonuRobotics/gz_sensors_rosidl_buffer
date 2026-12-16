@@ -27,10 +27,50 @@ pkg_check_modules(OGRE_NEXT REQUIRED IMPORTED_TARGET OGRE-Next)
 find_package(gz_plugin_vendor REQUIRED)
 find_package(gz-plugin REQUIRED COMPONENTS register loader)
 find_package(OpenGL REQUIRED COMPONENTS OpenGL EGL)
-# Accelerator storage for the GPU mode, each optional.
+# Accelerator storage for the gpu mode, each optional. GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA=1
+# or GZ_SENSORS_ROSIDL_BUFFER_WITH_QC=1 in the environment make that storage required, and
+# make colcon build it first (the conditional dependencies of package.xml). Without them,
+# each is used if found.
 find_package(cuda_buffer QUIET)
 find_package(qc_buffer QUIET)
-message(STATUS "gpu mode storages: cuda_buffer ${cuda_buffer_FOUND}, qc_buffer ${qc_buffer_FOUND}")
+if("$ENV{GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA}" STREQUAL "1" AND NOT cuda_buffer_FOUND)
+  message(FATAL_ERROR "GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA=1 but cuda_buffer is not found: "
+    "add ros2/rosidl_buffer_backends to the workspace (gz_sensors_rosidl_buffer.repos)")
+endif()
+if("$ENV{GZ_SENSORS_ROSIDL_BUFFER_WITH_QC}" STREQUAL "1" AND NOT qc_buffer_FOUND)
+  message(FATAL_ERROR "GZ_SENSORS_ROSIDL_BUFFER_WITH_QC=1 but qc_buffer is not found: "
+    "add ros2/rosidl_buffer_backends to the workspace (gz_sensors_rosidl_buffer.repos)")
+endif()
+# The qc storage needs qc_buffer's block mapping (get_block_mapping, get_block_identity),
+# not yet in ros2/rosidl_buffer_backends main (ros2/rosidl_buffer_backends#50).
+set(_qc_usable FALSE)
+if(qc_buffer_FOUND)
+  include(CheckCXXSourceCompiles)
+  set(CMAKE_REQUIRED_LIBRARIES qc_buffer::qc_buffer)
+  check_cxx_source_compiles("
+#include \"qc_buffer/qc_buffer_api.hpp\"
+int main() {
+  return (&qc_buffer_backend::get_block_mapping != nullptr) +
+    (&qc_buffer_backend::get_block_identity != nullptr) == 0;
+}
+" GZ_SENSORS_ROSIDL_BUFFER_QC_HAS_BLOCK_MAPPING)
+  unset(CMAKE_REQUIRED_LIBRARIES)
+  if(GZ_SENSORS_ROSIDL_BUFFER_QC_HAS_BLOCK_MAPPING)
+    set(_qc_usable TRUE)
+  elseif("$ENV{GZ_SENSORS_ROSIDL_BUFFER_WITH_QC}" STREQUAL "1")
+    message(FATAL_ERROR "this qc_buffer has no get_block_mapping/get_block_identity: the qc "
+      "storage needs ros2/rosidl_buffer_backends#50")
+  else()
+    message(STATUS "qc_buffer found without get_block_mapping/get_block_identity "
+      "(ros2/rosidl_buffer_backends#50): building without the qc storage")
+  endif()
+endif()
+message(STATUS "gpu mode storages: cuda_buffer ${cuda_buffer_FOUND}, qc_buffer ${_qc_usable}")
+if(NOT cuda_buffer_FOUND AND NOT _qc_usable)
+  message(STATUS "no gpu mode storage: only the cpu mode is built. If cuda_buffer or "
+    "qc_buffer are in this workspace, export GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA=1 or "
+    "GZ_SENSORS_ROSIDL_BUFFER_WITH_QC=1 so that colcon builds them first, and rebuild")
+endif()
 
 add_library(${PROJECT_NAME}-system SHARED src/rosidl_buffer_sensors.cpp src/gl_packer.cpp)
 target_link_libraries(${PROJECT_NAME}-system
@@ -43,7 +83,7 @@ if(cuda_buffer_FOUND)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
   target_link_libraries(${PROJECT_NAME}-system cuda_buffer::cuda_buffer CUDA::cudart)
 endif()
-if(qc_buffer_FOUND)
+if(_qc_usable)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER)
   target_link_libraries(${PROJECT_NAME}-system qc_buffer::qc_buffer)
 endif()

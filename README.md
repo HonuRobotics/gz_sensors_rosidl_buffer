@@ -69,26 +69,37 @@ colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release
 ### With the gpu mode
 
 Add the storage backends to the workspace before building (`vcs` is in
-`python3-vcstool`):
+`python3-vcstool`), and say which storage to build with: then colcon builds it before the
+plugin, and CMake stops if it is missing.
 
 ```bash
 cd ~/ws/src
 vcs import < gz_sensors_rosidl_buffer/gz_sensors_rosidl_buffer.repos
 cd ~/ws
 rosdep install -y --from-paths src --ignore-src
-colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release
-```
-
-CMake finds each storage it can and builds the `gpu` mode for it. To build only one of
-them, select the packages, for instance with CUDA:
-
-```bash
-colcon build --packages-up-to gz_sensors_rosidl_buffer_examples cuda_buffer \
+export GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA=1   # NVIDIA: cuda_buffer
+# export GZ_SENSORS_ROSIDL_BUFFER_WITH_QC=1   # Qualcomm: qc_buffer (see below)
+colcon build --packages-up-to gz_sensors_rosidl_buffer_examples \
   --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
+Without these variables colcon does not know that the plugin needs the storages, can
+build it first, and the plugin is then built with the `cpu` mode only.
+
 The configure step says what it found, in a line `gpu mode storages: cuda_buffer ...,
 qc_buffer ...` of `colcon build --event-handlers console_direct+`.
+
+**qc_buffer:** the `qc` storage needs qc_buffer's block mapping (`get_block_mapping`,
+`get_block_identity`), which is not yet in `ros2/rosidl_buffer_backends` `main`
+([ros2/rosidl_buffer_backends#50](https://github.com/ros2/rosidl_buffer_backends/pull/50)).
+With `main` the plugin is built without the `qc` storage (and stops, if
+`GZ_SENSORS_ROSIDL_BUFFER_WITH_QC=1`). To use it, check out that branch in the workspace:
+
+```bash
+cd ~/ws/src/rosidl_buffer_backends
+git fetch origin ahcorde/rolling/executorch_conversions_qc
+git checkout FETCH_HEAD
+```
 
 ### Tests
 
@@ -212,8 +223,11 @@ plugin:
   not sourced in that terminal (`source ~/ws/install/setup.bash`).
 - **No topics**: the Sensors system is missing from the world, or comes after this
   system.
-- **`storage '...' is not available for the gpu mode`**: this build has no such storage
-  (the message lists the ones it has); rebuild with that backend in the workspace, or use
+- **`storage '...' is not available for the gpu mode`** (nothing is published, RViz shows
+  no images): this build has no such storage (the message lists the ones it has). Most
+  often the plugin was built before the storage: set `GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA=1`
+  (or `_WITH_QC=1`) and rebuild it with
+  `colcon build --packages-select gz_sensors_rosidl_buffer --cmake-force-configure`. Or use
   the `cpu` mode.
 - **`qc` storage, a sensor refused with "a row must be a multiple of 64 bytes"**: use a
   camera width that is a multiple of 64 pixels, or a lidar with a multiple of 8 samples.

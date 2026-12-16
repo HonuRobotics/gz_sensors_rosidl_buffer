@@ -23,6 +23,10 @@
   <depend>sensor_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>tf2_ros</depend>
+  <!-- The gpu mode's storages, optional: with these variables set colcon builds them
+       first and CMake requires them (see the README). -->
+  <depend condition="$GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA == 1">cuda_buffer</depend>
+  <depend condition="$GZ_SENSORS_ROSIDL_BUFFER_WITH_QC == 1">qc_buffer</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
 
