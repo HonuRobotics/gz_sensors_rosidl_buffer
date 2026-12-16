@@ -11,10 +11,11 @@ through the CPU.
 |---|---|
 | `gz_sensors_rosidl_buffer` | The Gazebo system `gz_sensors_rosidl_buffer::RosidlBufferSensors` |
 | `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera and a lidar, and its launch file |
+| `gz_sensors_rosidl_buffer_tools` | A probe for measuring sensor plugins: the simulation clock against the wall clock, and the cost of a render event subscriber |
 
 Contents: [Sensors and messages](#sensors-and-messages) · [Modes](#modes) · [Build](#build) ·
 [Run the example](#run-the-example) · [Use it in a world](#use-it-in-a-world) ·
-[Troubleshooting](#troubleshooting)
+[Measure](#measure) · [Troubleshooting](#troubleshooting)
 
 ## Sensors and messages
 
@@ -185,6 +186,25 @@ of sensor. `<log_timing>true</log_timing>` logs the mean render and publish time
 
 If gz-sim can render on demand (gz-sim pull request 4405), the system asks for the frames
 its sensors need and the scene is not rendered at every simulation step.
+
+## Measure
+
+`gz_sensors_rosidl_buffer_tools` has a system for measurements, kept out of the sensor
+plugin:
+
+```xml
+<plugin filename="gz_sensors_rosidl_buffer_tools-probe" name="gz_sensors_rosidl_buffer_tools::Probe">
+  <clock_csv>/tmp/clock.csv</clock_csv>   <!-- sim time -> wall time, at every step -->
+  <hook_render>true</hook_render>         <!-- subscribe to the render event and do nothing -->
+</plugin>
+```
+
+- `<clock_csv>` writes `sim_ns,wall_ns` at every step: with the `stamp` of a message
+  (sim time) it gives the wall time the simulation reached it, and so the latency of a
+  frame to its subscriber.
+- `<hook_render>` subscribes to the render event, as `gz_sensors_rosidl_buffer` does,
+  without publishing anything: the cost of the subscription alone (with it the Sensors
+  system updates the scene at every step).
 
 ## Troubleshooting
 
