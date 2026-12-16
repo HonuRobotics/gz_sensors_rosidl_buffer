@@ -12,15 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef RBB_GZ__GL_PACKER_HPP_
-#define RBB_GZ__GL_PACKER_HPP_
+#ifndef GZ_SENSORS_ROSIDL_BUFFER__GL_PACKER_HPP_
+#define GZ_SENSORS_ROSIDL_BUFFER__GL_PACKER_HPP_
 
 #include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
 
-namespace rbb_gz
+namespace gz_sensors_rosidl_buffer
 {
 
 /// Angles of a lidar's rays: first ray and step, horizontal and vertical.
@@ -103,6 +103,6 @@ private:
   std::string src_info_[kKinds];
 };
 
-}  // namespace rbb_gz
+}  // namespace gz_sensors_rosidl_buffer
 
-#endif  // RBB_GZ__GL_PACKER_HPP_
+#endif  // GZ_SENSORS_ROSIDL_BUFFER__GL_PACKER_HPP_

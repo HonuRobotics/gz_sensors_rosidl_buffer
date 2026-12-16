@@ -28,7 +28,7 @@
 #define DRM_FORMAT_ABGR8888 0x34324241
 #endif
 
-namespace rbb_gz
+namespace gz_sensors_rosidl_buffer
 {
 
 namespace
@@ -461,4 +461,4 @@ std::vector<uint8_t> GlPacker::read(unsigned int tex, Kind kind, int elements, i
   return out;
 }
 
-}  // namespace rbb_gz
+}  // namespace gz_sensors_rosidl_buffer

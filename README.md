@@ -1,0 +1,208 @@
+# gz_sensors_rosidl_buffer
+
+Gazebo sensors that publish in ROS 2 with [`rosidl::Buffer`](https://github.com/ros2/rosidl_buffer_backends),
+straight from Gazebo's render thread: no gz-transport, no `ros_gz_bridge`. In the `gpu`
+mode the images and point clouds are converted into message bytes on the GPU and stay in
+accelerator memory (`cuda_buffer` on NVIDIA, `qc_buffer` on Qualcomm): a subscriber on the
+same accelerator, a neural network for instance, reads them in place, and no frame goes
+through the CPU.
+
+| Package | What it is |
+|---|---|
+| `gz_sensors_rosidl_buffer` | The Gazebo system `gz_sensors_rosidl_buffer::RosidlBufferSensors` |
+| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera and a lidar, and its launch file |
+
+Contents: [Sensors and messages](#sensors-and-messages) · [Modes](#modes) · [Build](#build) ·
+[Run the example](#run-the-example) · [Use it in a world](#use-it-in-a-world) ·
+[Troubleshooting](#troubleshooting)
+
+## Sensors and messages
+
+The data and layouts are those of Gazebo's own sensors and `ros_gz_bridge`, so a node that
+uses them works unchanged:
+
+| SDF element | Topics | Message |
+|---|---|---|
+| `<camera>` | `/<name>/image` | `sensor_msgs/Image`, `rgb8` |
+| `<rgbd_camera>` | `/<name>/image`, `/<name>/depth` | `sensor_msgs/Image`, `rgb8` and `32FC1` |
+| `<lidar>` | `/<name>/points` | `sensor_msgs/PointCloud2`: x, y, z, intensity, ring |
+
+A sensor with a `<parent>` link moves with it, and its pose is published in `/tf_static`
+(from the link to the sensor, the `frame_id` of its messages).
+
+## Modes
+
+- `cpu`: each frame is read back to the CPU, as Gazebo's sensors do, and published in CPU
+  `rosidl::Buffer`s.
+- `gpu`: each frame is converted on the GPU into `cuda_buffer` or `qc_buffer` storage
+  (`<storage>`). The first frame of each sensor is checked against a CPU read back. With
+  `qc_buffer` each row of a message must be a multiple of 64 bytes (the storage is imported
+  into GL as a dma-buf): camera widths that are multiples of 64 pixels, lidars with a
+  multiple of 8 samples.
+
+## Build
+
+### Requirements
+
+- ROS 2 Rolling (where `rosidl::Buffer` is), on Ubuntu, with its Gazebo vendor packages
+  (`gz_sim_vendor`, `gz_rendering_vendor`, ...). rosdep installs them.
+- For the `gpu` mode, at least one accelerator storage from
+  [rosidl_buffer_backends](https://github.com/ros2/rosidl_buffer_backends):
+  - `cuda_buffer`, for NVIDIA GPUs: also the CUDA toolkit (`nvcc`, `cudart`);
+  - `qc_buffer`, for Qualcomm platforms: see its README for what it needs.
+
+  Without either, the plugin builds with the `cpu` mode only.
+
+### With the cpu mode only
+
+```bash
+source /opt/ros/rolling/setup.bash
+mkdir -p ~/ws/src && cd ~/ws/src
+git clone https://github.com/HonuRobotics/gz_sensors_rosidl_buffer.git
+cd ~/ws
+rosdep update
+rosdep install -y --from-paths src --ignore-src
+colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release
+```
+
+### With the gpu mode
+
+Add the storage backends to the workspace before building (`vcs` is in
+`python3-vcstool`):
+
+```bash
+cd ~/ws/src
+vcs import < gz_sensors_rosidl_buffer/gz_sensors_rosidl_buffer.repos
+cd ~/ws
+rosdep install -y --from-paths src --ignore-src
+colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release
+```
+
+CMake finds each storage it can and builds the `gpu` mode for it. To build only one of
+them, select the packages, for instance with CUDA:
+
+```bash
+colcon build --packages-up-to gz_sensors_rosidl_buffer_examples cuda_buffer \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release
+```
+
+The configure step says what it found, in a line `gpu mode storages: cuda_buffer ...,
+qc_buffer ...` of `colcon build --event-handlers console_direct+`.
+
+### Tests
+
+```bash
+colcon test --packages-select gz_sensors_rosidl_buffer
+colcon test-result --verbose
+```
+
+The test loads the system and checks its interfaces; it needs no GPU.
+
+## Run the example
+
+Source the workspace first: it puts the plugin on `GZ_SIM_SYSTEM_PLUGIN_PATH`, where
+Gazebo looks for systems.
+
+```bash
+source ~/ws/install/setup.bash
+```
+
+The example world has a camera (1280 x 720), an RGB-D camera (640 x 480) and a lidar
+(1800 x 16) on a rig, looking at a few shapes, all at 30 Hz.
+
+```bash
+# cpu mode, with Gazebo's window
+ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=cpu
+
+# gpu mode with cuda_buffer, and RViz showing the images and the point cloud
+ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=gpu storage:=cuda rviz:=true
+
+# gpu mode with cuda_buffer, without a window (server only, headless rendering)
+ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=gpu storage:=cuda headless:=true
+
+# gpu mode with qc_buffer
+ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=gpu storage:=qc headless:=true
+```
+
+| Argument | Values | Default |
+|---|---|---|
+| `mode` | `cpu`, `gpu` | `cpu` |
+| `storage` | `cuda`, `qc` (gpu mode) | `cuda` |
+| `headless` | `true`: only the server, rendering without a display | `false` |
+| `rviz` | `true`: RViz with the three images and the point cloud (`rviz/sensors.rviz`) | `false` |
+
+In another terminal (sourced the same way):
+
+```bash
+ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /lidar/points
+ros2 topic hz /camera/image           # about 30 Hz
+ros2 topic echo --once /lidar/points --field fields
+ros2 run tf2_ros tf2_echo link lidar  # the sensors' poses on /tf_static
+rviz2 -d $(ros2 pkg prefix gz_sensors_rosidl_buffer_examples)/share/gz_sensors_rosidl_buffer_examples/rviz/sensors.rviz
+```
+
+![The example in RViz: the camera, the RGB-D camera's color and depth images, and the lidar's point cloud](docs/rviz.png)
+
+In the `gpu` mode the messages stay in GPU memory: a subscriber that does not take that
+storage, such as `ros2 topic` or RViz, gets a copy in CPU memory from the backend. A node
+that takes it (for instance through `cuda_buffer`) reads the data where it is.
+
+In the `gpu` mode Gazebo logs, for each sensor, whether its first message matches a CPU
+read back of the same frame:
+
+```
+[gz_sensors_rosidl_buffer] camera kind 0: first message (cuda storage): 0 of 2764800 bytes differ from the CPU readback
+```
+
+## Use it in a world
+
+Add the system to the world, after Gazebo's Sensors system (its sensors render in that
+system's render event):
+
+```xml
+<plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+  <render_engine>ogre2</render_engine>
+</plugin>
+<plugin filename="gz_sensors_rosidl_buffer-system"
+        name="gz_sensors_rosidl_buffer::RosidlBufferSensors">
+  <mode>gpu</mode>
+  <storage>cuda</storage>
+  <rate>30</rate>
+  <camera name="cam0">
+    <parent>robot::base_link</parent>
+    <pose>0 0 0.5 0 0.1 0</pose>
+    <width>1280</width><height>720</height>
+    <horizontal_fov>1.5</horizontal_fov><near>0.1</near><far>30</far>
+  </camera>
+</plugin>
+```
+
+All the elements are described at the top of
+[`rosidl_buffer_sensors.cpp`](gz_sensors_rosidl_buffer/src/rosidl_buffer_sensors.cpp), and
+[`sensors.sdf.in`](gz_sensors_rosidl_buffer_examples/worlds/sensors.sdf.in) uses each kind
+of sensor. `<log_timing>true</log_timing>` logs the mean render and publish times every
+300 frames.
+
+If gz-sim can render on demand (gz-sim pull request 4405), the system asks for the frames
+its sensors need and the scene is not rendered at every simulation step.
+
+## Troubleshooting
+
+- **`Failed to load system plugin: ... gz_sensors_rosidl_buffer-system`**: the workspace is
+  not sourced in that terminal (`source ~/ws/install/setup.bash`).
+- **No topics**: the Sensors system is missing from the world, or comes after this
+  system.
+- **`storage '...' is not available for the gpu mode`**: this build has no such storage
+  (the message lists the ones it has); rebuild with that backend in the workspace, or use
+  the `cpu` mode.
+- **`qc` storage, a sensor refused with "a row must be a multiple of 64 bytes"**: use a
+  camera width that is a multiple of 64 pixels, or a lidar with a multiple of 8 samples.
+
+## Status
+
+Experimental, as `rosidl::Buffer` and its storage backends are. The `gpu` mode is tested
+with `cuda_buffer` and with `qc_buffer`, with Gazebo built from the Rolling vendor packages.
+
+## License
+
+[Apache 2.0](LICENSE).

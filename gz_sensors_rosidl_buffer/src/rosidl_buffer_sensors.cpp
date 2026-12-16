@@ -12,14 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// A Gazebo system that renders sensors and publishes their data from the render
-// thread, without gz-transport or ros_gz_bridge in between.
+// A Gazebo system that renders sensors and publishes their data in ROS 2 from the
+// render thread, without gz-transport or ros_gz_bridge in between, in rosidl::Buffer
+// messages: in CPU memory, or left in accelerator memory.
 //
-//   <plugin filename="rbb_gz_direct_sensors" name="rbb_gz::DirectSensors">
-//     <mode>gpu</mode>          <!-- noop | idle | cpu | gpu -->
+//   <plugin filename="gz_sensors_rosidl_buffer-system"
+//           name="gz_sensors_rosidl_buffer::RosidlBufferSensors">
+//     <mode>gpu</mode>          <!-- cpu | gpu -->
 //     <storage>cuda</storage>   <!-- gpu mode: cuda | qc -->
-//     <rate>30</rate>
-//     <clock_csv>/path/clock.csv</clock_csv>   <!-- optional -->
+//     <rate>30</rate>           <!-- Hz, every sensor -->
+//     <log_timing>false</log_timing>           <!-- optional: render and publish times -->
 //     <camera name="cam0">                     <!-- sensor_msgs/Image rgb8 -->
 //       <parent>robot::base_link</parent>       <!-- optional: <model>::<link> -->
 //       <pose>0 0 0.5 0 0.1 0</pose>            <!-- in the parent link, or the world -->
@@ -41,8 +43,6 @@
 //   </plugin>
 //
 // Modes:
-//   noop  only logs the clock (sim time -> wall time), for latency measurements;
-//   idle  hooks the render event without rendering (the cost of the hook alone);
 //   cpu   reads each sensor's data back to the CPU, as Gazebo's sensors do, and
 //         publishes it in CPU rosidl::Buffers;
 //   gpu   converts each sensor's data into message bytes on the GPU, into
@@ -59,15 +59,15 @@
 // the frame_id of its messages; x forward, as Gazebo's sensors). The sensors are
 // created once every parent link is in the render scene.
 //
-// Scheduling: sensors render in the events::Render callback (render thread, after
-// Gazebo's sensors, inside the frame's scene PreRender/PostRender). A subscriber of
-// that event makes the Sensors system update the scene at every simulation step,
-// unless
-//   - gz-sim has events::OnDemandRenderConnections (its jrivero/render_on_demand
-//     branch, gz-sim issue 4246; RBB_HAVE_ON_DEMAND_RENDER, found by CMake): the
-//     plugin then asks for the frames it needs with ForceRender; or
-//   - the Sensors system has <render_event_rate> (a patch of this benchmark,
-//     sim/patches/gz_sim_vendor): set it to the highest sensor rate.
+// The world must load the Sensors system (gz-sim-sensors-system) before this one:
+// these sensors render in its events::Render callback (render thread, after Gazebo's
+// sensors, inside the frame's scene PreRender/PostRender). A subscriber of that event
+// makes the Sensors system update the scene at every simulation step, unless
+//   - gz-sim has events::OnDemandRenderConnections (gz-sim pull request 4405;
+//     GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER, found by CMake): the plugin then
+//     asks for the frames it needs with ForceRender; or
+//   - the Sensors system is told how often to emit the event (<render_event_rate>,
+//     where Gazebo has it): set it to the highest sensor rate.
 
 #define GL_GLEXT_PROTOTYPES 1
 #include <GL/gl.h>
@@ -114,33 +114,45 @@
 #include "sensor_msgs/msg/point_cloud2.hpp"
 #include "sensor_msgs/msg/point_field.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
-#include "tf2_ros/static_transform_broadcaster.h"
+#include "tf2_ros/static_transform_broadcaster.hpp"
 
-#ifdef RBB_HAVE_CUDA_BUFFER
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
 #include <cuda_gl_interop.h>
 #include <cuda_runtime.h>
 #include "cuda_buffer/cuda_buffer_api.hpp"
 #endif
-#ifdef RBB_HAVE_QC_BUFFER
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER
 #include "qc_buffer/qc_buffer_api.hpp"
 #endif
 
-namespace rbb_gz
+namespace gz_sensors_rosidl_buffer
 {
 
 namespace
 {
 
 using Kind = GlPacker::Kind;
-using Bytes = std::vector<uint8_t>;
 
-int64_t wall_ns()
+/// The storages this build can write in the gpu mode.
+std::string built_storages()
 {
-  return std::chrono::duration_cast<std::chrono::nanoseconds>(
-    std::chrono::system_clock::now().time_since_epoch()).count();
+  std::string out;
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+  out += "cuda";
+#endif
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER
+  out += out.empty() ? "qc" : " qc";
+#endif
+  return out;
 }
 
-#ifdef RBB_HAVE_CUDA_BUFFER
+bool storage_built(const std::string & storage)
+{
+  return (" " + built_storages() + " ").find(" " + storage + " ") != std::string::npos;
+}
+using Bytes = std::vector<uint8_t>;
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
 void cuda_check(cudaError_t err, const char * what)
 {
   if (err != cudaSuccess) {
@@ -223,22 +235,31 @@ struct Config
 
 }  // namespace
 
-class DirectSensors
+class RosidlBufferSensors
   : public gz::sim::System,
   public gz::sim::ISystemConfigure,
   public gz::sim::ISystemReset,
-  public gz::sim::ISystemPreUpdate,
-  public gz::sim::ISystemPostUpdate
+  public gz::sim::ISystemPreUpdate
 {
 public:
-  ~DirectSensors() override
+  ~RosidlBufferSensors() override
   {
-#ifdef RBB_HAVE_ON_DEMAND_RENDER
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
     on_demand_connection_.reset();
 #endif
     render_connection_.reset();
-    if (clock_) {
-      std::fclose(clock_);
+    // The ROS side goes before the process exits: rclcpp's global context would else
+    // shut ROS down from exit(), and the rosidl::Buffer backends' libraries be unloaded
+    // while publishers made with them are still alive (a crash at exit).
+    for (auto & s : sensors_) {
+      for (auto & o : s->outputs) {
+        o.pub.reset();
+      }
+    }
+    tf_static_.reset();
+    node_.reset();
+    if (owns_context_ && rclcpp::ok()) {
+      rclcpp::shutdown();
     }
   }
 
@@ -250,13 +271,17 @@ public:
     storage_ = sdf->Get<std::string>("storage", "cpu").first;
     const double rate = sdf->Get<double>("rate", 30.0).first;
     period_ns_ = static_cast<int64_t>(1e9 / rate);
-    const auto clock_csv = sdf->Get<std::string>("clock_csv", "").first;
-    if (!clock_csv.empty()) {
-      clock_ = std::fopen(clock_csv.c_str(), "w");
-      if (clock_) {
-        std::setvbuf(clock_, nullptr, _IOFBF, 1 << 20);
-        std::fprintf(clock_, "sim_ns,wall_ns\n");
-      }
+    log_timing_ = sdf->Get<bool>("log_timing", false).first;
+    if (mode_ != "cpu" && mode_ != "gpu") {
+      gzerr << "[gz_sensors_rosidl_buffer] unknown mode [" << mode_ << "] (cpu or gpu)\n";
+      failed_ = true;
+      return;
+    }
+    if (mode_ == "gpu" && !storage_built(storage_)) {
+      gzerr << "[gz_sensors_rosidl_buffer] storage '" << storage_ << "' is not available for "
+            << "the gpu mode: this build has [" << built_storages() << "]\n";
+      failed_ = true;
+      return;
     }
     for (const char * type : {"camera", "rgbd_camera", "lidar"}) {
       for (auto el = sdf->FindElement(type); el; el = el->GetNextElement(type)) {
@@ -280,23 +305,30 @@ public:
         const std::string suffix = c.type == "lidar" ? "/points" : "/image";
         c.topic = el->Get<std::string>("topic", "/" + c.name + suffix).first;
         if (c.type != "lidar" && (c.width * 3) % 4 != 0) {
-          gzerr << "[rbb] " << c.name << ": width * 3 must be a multiple of 4\n";
+          gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": width * 3 must be a multiple of 4\n";
+          continue;
+        }
+        // qc_buffer storage is imported into GL as a dma-buf, which takes rows of a
+        // multiple of 64 bytes.
+        const int row_bytes = c.type == "lidar" ? c.samples * 24 : c.width * 3;
+        if (mode_ == "gpu" && storage_ == "qc" && row_bytes % 64 != 0) {
+          gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": with qc storage a row must be "
+                << "a multiple of 64 bytes (" << row_bytes << "): use a width that is a "
+                << "multiple of 64 pixels, or a multiple of 8 lidar samples\n";
           continue;
         }
         configs_.push_back(c);
       }
     }
-    if (mode_ == "noop") {
-      return;
-    }
     if (!rclcpp::ok()) {
       // Gazebo handles the signals itself.
       rclcpp::init(0, nullptr, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
+      owns_context_ = true;
     }
-    node_ = rclcpp::Node::make_shared("rbb_direct_sensors");
+    node_ = rclcpp::Node::make_shared("gz_sensors_rosidl_buffer");
     events_ = &events;
     render_connection_ = events.Connect<gz::sim::events::Render>([this]() {on_render();});
-#ifdef RBB_HAVE_ON_DEMAND_RENDER
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
     // That one connection only needs the frames PreUpdate asks for.
     on_demand_connection_ = events.Connect<gz::sim::events::OnDemandRenderConnections>(
       [](unsigned int & count) {++count;});
@@ -305,9 +337,9 @@ public:
     // sensor; these are not Gazebo sensors, so ask for it (Sensors must come before
     // this system in the world file, to be listening already).
     events.Emit<gz::sim::events::ForceRender>();
-    gzmsg << "[rbb] DirectSensors: mode " << mode_ << ", storage " << storage_ << ", "
+    gzmsg << "[gz_sensors_rosidl_buffer] RosidlBufferSensors: mode " << mode_ << ", storage " << storage_ << ", "
           << configs_.size() << " sensors at " << rate << " Hz, frames "
-#ifdef RBB_HAVE_ON_DEMAND_RENDER
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
           << "on demand\n";
 #else
           << "paced by the Sensors system\n";
@@ -324,7 +356,7 @@ public:
 
   void PreUpdate(const gz::sim::UpdateInfo & info, gz::sim::EntityComponentManager &) override
   {
-#ifdef RBB_HAVE_ON_DEMAND_RENDER
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
     if (!events_ || info.paused) {
       return;
     }
@@ -338,19 +370,6 @@ public:
 #endif
   }
 
-  void PostUpdate(const gz::sim::UpdateInfo & info, const gz::sim::EntityComponentManager &)
-  override
-  {
-    if (clock_ && !info.paused) {
-      std::fprintf(clock_, "%ld,%ld\n",
-        static_cast<long>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-          info.simTime).count()), static_cast<long>(wall_ns()));
-      if (++clock_rows_ % 1000 == 0) {
-        std::fflush(clock_);
-      }
-    }
-  }
-
 private:
   /// One message stream of a sensor, and where the GPU path converts it.
   struct Output
@@ -360,7 +379,7 @@ private:
     std::string encoding;  // images
     rclcpp::PublisherBase::SharedPtr pub;
     unsigned int texture = 0;  // CUDA path: converted image, copied to the buffer
-#ifdef RBB_HAVE_CUDA_BUFFER
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
     cudaGraphicsResource_t resource = nullptr;
 #endif
     std::optional<bool> flip;
@@ -395,7 +414,7 @@ private:
     for (const auto & c : configs_) {
       if (!c.parent.empty() && !scene->VisualByName(c.parent)) {
         if (!waiting_logged_) {
-          gzmsg << "[rbb] waiting for link [" << c.parent << "] in the render scene\n";
+          gzmsg << "[gz_sensors_rosidl_buffer] waiting for link [" << c.parent << "] in the render scene\n";
           waiting_logged_ = true;
         }
         return false;
@@ -410,7 +429,7 @@ private:
       s->cfg = c;
       Sensor * sp = s.get();
       if (c.type == "camera") {
-        s->camera = scene_->CreateCamera("rbb_" + c.name);
+        s->camera = scene_->CreateCamera("rosidl_buffer_" + c.name);
         s->camera->SetImageWidth(c.width);
         s->camera->SetImageHeight(c.height);
         s->camera->SetImageFormat(gz::rendering::PF_R8G8B8);
@@ -424,7 +443,7 @@ private:
         s->outputs.push_back(image_output(Kind::kRgbFromCamera, c, c.topic, "rgb8"));
       } else if (c.type == "rgbd_camera") {
         // As gz-sensors' RgbdCameraSensor: one depth camera gives both images.
-        s->depth = scene_->CreateDepthCamera("rbb_" + c.name);
+        s->depth = scene_->CreateDepthCamera("rosidl_buffer_" + c.name);
         s->depth->SetImageWidth(c.width);
         s->depth->SetImageHeight(c.height);
         s->depth->SetNearClipPlane(c.near);
@@ -453,7 +472,7 @@ private:
           "32FC1"));
       } else {
         // As gz-sensors' GpuLidarSensor.
-        s->rays = scene_->CreateGpuRays("rbb_" + c.name);
+        s->rays = scene_->CreateGpuRays("rosidl_buffer_" + c.name);
         s->rays->SetNearClipPlane(c.near);
         s->rays->SetFarClipPlane(c.far);
         s->rays->SetClamp(false);
@@ -538,7 +557,7 @@ private:
   void on_render()
   {
     ++render_events_;
-    if (failed_ || mode_ == "idle") {
+    if (failed_) {
       return;
     }
     if (!scene_) {
@@ -567,15 +586,15 @@ private:
         const auto t2 = Clock::now();
         timing_[0] += std::chrono::duration<double, std::milli>(t1 - t0).count();
         timing_[1] += std::chrono::duration<double, std::milli>(t2 - t1).count();
-        if (++timed_ % 300 == 0) {
-          gzmsg << "[rbb] mean per sensor frame over " << timed_ << ": render "
+        if (++timed_ % 300 == 0 && log_timing_) {
+          gzmsg << "[gz_sensors_rosidl_buffer] mean per sensor frame over " << timed_ << ": render "
                 << timing_[0] / timed_ << " ms, " << mode_ << " convert + publish "
                 << timing_[1] / timed_ << " ms; " << render_events_ << " render events by sim time "
                 << sim_ns * 1e-9 << " s\n";
         }
       }
     } catch (const std::exception & e) {
-      gzerr << "[rbb] " << e.what() << "\n";
+      gzerr << "[gz_sensors_rosidl_buffer] " << e.what() << "\n";
       failed_ = true;
     }
   }
@@ -716,7 +735,7 @@ private:
     if (!packer_.init(error)) {
       throw std::runtime_error(error);
     }
-#ifdef RBB_HAVE_CUDA_BUFFER
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
     if (storage_ == "cuda") {
       cuda_check(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking), "stream");
     }
@@ -755,7 +774,7 @@ private:
         }
         const Bytes got = GlPacker::read(dst, o.kind, o.elements, o.rows);
         const size_t n = mismatches(got, expected, floats, 1e-5f);
-        gzmsg << "[rbb] " << s.cfg.name << " kind " << o.kind << " (" << packer_.source_info(
+        gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind << " (" << packer_.source_info(
           o.kind) << ") flip=" << f << ": " << n << " of " << expected.size() / (floats ? 4 : 1)
               << (floats ? " floats" : " bytes") << " differ from the CPU readback\n";
         if (n < best) {
@@ -778,7 +797,7 @@ private:
       return;
     }
     const bool floats = o.kind == Kind::kCloudFromRays;
-    gzmsg << "[rbb] " << s.cfg.name << " kind " << o.kind << ": first message (" << storage_
+    gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind << ": first message (" << storage_
           << " storage): " << mismatches(got, it->second, floats, 1e-5f) << " of "
           << it->second.size() / (floats ? 4 : 1) << (floats ? " floats" : " bytes")
           << " differ from the CPU readback\n";
@@ -795,7 +814,7 @@ private:
     ensure_gpu();
     const unsigned int src = source(s);
     const size_t bytes = o.bytes();
-#ifdef RBB_HAVE_CUDA_BUFFER
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
     if (storage_ == "cuda") {
       if (!o.texture) {
         o.texture = packer_.make_texture(o.kind, o.elements, o.rows);
@@ -830,7 +849,7 @@ private:
       return;
     }
 #endif
-#ifdef RBB_HAVE_QC_BUFFER
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER
     if (storage_ == "qc") {
       data = qc_buffer_backend::allocate_buffer(bytes);
       const auto mapping = qc_buffer_backend::get_block_mapping(data);
@@ -846,7 +865,8 @@ private:
         const unsigned int tex = packer_.texture_from_dmabuf(
           mapping->fd, o.kind, o.elements, o.rows, error);
         if (!tex) {
-          throw std::runtime_error(error);
+          throw std::runtime_error(s.cfg.name + " (kind " + std::to_string(o.kind) + ", " +
+                  std::to_string(o.elements) + " x " + std::to_string(o.rows) + "): " + error);
         }
         it = dmabuf_textures_.emplace(key, tex).first;
       }
@@ -882,24 +902,23 @@ private:
   bool failed_ = false;
   std::map<const Output *, Bytes> reference_;
   std::map<std::tuple<uint64_t, uint64_t, int, int, int, int>, unsigned int> dmabuf_textures_;
-#ifdef RBB_HAVE_CUDA_BUFFER
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
   cudaStream_t stream_ = nullptr;
 #endif
   double timing_[2] = {0, 0};
   uint64_t timed_ = 0;
   rclcpp::Node::SharedPtr node_;
+  bool owns_context_ = false;
   gz::common::ConnectionPtr render_connection_;
-#ifdef RBB_HAVE_ON_DEMAND_RENDER
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
   gz::common::ConnectionPtr on_demand_connection_;
 #endif
-  std::FILE * clock_ = nullptr;
-  uint64_t clock_rows_ = 0;
+  bool log_timing_ = false;
 };
 
-}  // namespace rbb_gz
+}  // namespace gz_sensors_rosidl_buffer
 
 GZ_ADD_PLUGIN(
-  rbb_gz::DirectSensors, gz::sim::System,
-  rbb_gz::DirectSensors::ISystemConfigure, rbb_gz::DirectSensors::ISystemReset,
-  rbb_gz::DirectSensors::ISystemPreUpdate,
-  rbb_gz::DirectSensors::ISystemPostUpdate)
+  gz_sensors_rosidl_buffer::RosidlBufferSensors, gz::sim::System,
+  gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemConfigure, gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemReset,
+  gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemPreUpdate)

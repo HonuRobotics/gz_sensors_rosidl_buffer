@@ -1,0 +1,60 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 20
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Show Names: true
+      Marker Scale: 0.5
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Lidar
+      Enabled: true
+      Topic:
+        Value: /lidar/points
+      Style: Points
+      Size (Pixels): 3
+      Color Transformer: AxisColor
+      Axis: Z
+    - Class: rviz_default_plugins/Image
+      Name: Camera
+      Enabled: true
+      Topic:
+        Value: /camera/image
+    - Class: rviz_default_plugins/Image
+      Name: RGB-D image
+      Enabled: true
+      Topic:
+        Value: /rgbd/image
+    - Class: rviz_default_plugins/Image
+      Name: RGB-D depth
+      Enabled: true
+      Topic:
+        Value: /rgbd/depth
+      Normalize Range: false
+      Min Value: 0
+      Max Value: 8
+  Global Options:
+    Fixed Frame: link
+    Background Color: 48; 48; 48
+    Frame Rate: 30
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 9
+      Focal Point:
+        X: 2.5
+        Y: 0.5
+        Z: 0.5
+      Pitch: 0.6
+      Yaw: 3.6
+Window Geometry:
+  Width: 1600
+  Height: 1000

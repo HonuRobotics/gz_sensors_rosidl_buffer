@@ -1,14 +1,15 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
-  <name>rbb_gz</name>
+  <name>gz_sensors_rosidl_buffer</name>
   <version>0.1.0</version>
   <description>
     Gazebo system that renders cameras, RGB-D cameras and GPU lidars and publishes
-    their data straight from the render thread, into CPU memory or into
-    rosidl::Buffer accelerator storage.
+    their data in ROS 2 straight from the render thread, in rosidl::Buffer messages:
+    in CPU memory, or left in accelerator memory (cuda_buffer, qc_buffer).
   </description>
   <maintainer email="acordero@honurobotics.com">Alejandro Hernandez Cordero</maintainer>
+  <author email="acordero@honurobotics.com">Alejandro Hernandez Cordero</author>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
@@ -22,6 +23,8 @@
   <depend>sensor_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>tf2_ros</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

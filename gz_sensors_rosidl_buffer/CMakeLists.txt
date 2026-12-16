@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(rbb_gz LANGUAGES CXX)
+project(gz_sensors_rosidl_buffer LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 add_compile_options(-Wall -Wextra -Wpedantic)
@@ -14,32 +14,38 @@ find_package(gz_sim_vendor REQUIRED)
 find_package(gz-sim REQUIRED)
 find_package(gz_rendering_vendor REQUIRED)
 find_package(gz-rendering REQUIRED)
-# Ogre-next, for the textures of depth cameras and GPU lidars, from its pkg-config
-# file (gz_ogre_next_vendor's lib/pkgconfig must be on PKG_CONFIG_PATH). Not through
-# gz-rendering-ogre2: linking it would stop gz-rendering loading it as a plugin.
+# Ogre-next, for the textures of depth cameras and GPU lidars, from the pkg-config
+# file gz_ogre_next_vendor installs in <prefix>/opt/gz_ogre_next_vendor/lib/pkgconfig.
+# Not through gz-rendering-ogre2: linking it would stop gz-rendering loading it as a
+# plugin.
+find_package(gz_ogre_next_vendor REQUIRED)
+get_filename_component(_ogre_prefix "${gz_ogre_next_vendor_DIR}/../../.." ABSOLUTE)
+set(ENV{PKG_CONFIG_PATH}
+  "${_ogre_prefix}/opt/gz_ogre_next_vendor/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(OGRE_NEXT REQUIRED IMPORTED_TARGET OGRE-Next)
 find_package(gz_plugin_vendor REQUIRED)
-find_package(gz-plugin REQUIRED COMPONENTS register)
+find_package(gz-plugin REQUIRED COMPONENTS register loader)
 find_package(OpenGL REQUIRED COMPONENTS OpenGL EGL)
 # Accelerator storage for the GPU mode, each optional.
 find_package(cuda_buffer QUIET)
 find_package(qc_buffer QUIET)
+message(STATUS "gpu mode storages: cuda_buffer ${cuda_buffer_FOUND}, qc_buffer ${qc_buffer_FOUND}")
 
-add_library(rbb_gz_direct_sensors SHARED src/direct_sensors.cpp src/gl_packer.cpp)
-target_link_libraries(rbb_gz_direct_sensors
+add_library(${PROJECT_NAME}-system SHARED src/rosidl_buffer_sensors.cpp src/gl_packer.cpp)
+target_link_libraries(${PROJECT_NAME}-system
   gz-sim::gz-sim gz-rendering::gz-rendering PkgConfig::OGRE_NEXT gz-plugin::register
   OpenGL::OpenGL OpenGL::EGL
   rclcpp::rclcpp rosidl_buffer::rosidl_buffer ${sensor_msgs_TARGETS}
   ${geometry_msgs_TARGETS} tf2_ros::tf2_ros)
 if(cuda_buffer_FOUND)
   find_package(CUDAToolkit REQUIRED)
-  target_compile_definitions(rbb_gz_direct_sensors PRIVATE RBB_HAVE_CUDA_BUFFER)
-  target_link_libraries(rbb_gz_direct_sensors cuda_buffer::cuda_buffer CUDA::cudart)
+  target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
+  target_link_libraries(${PROJECT_NAME}-system cuda_buffer::cuda_buffer CUDA::cudart)
 endif()
 if(qc_buffer_FOUND)
-  target_compile_definitions(rbb_gz_direct_sensors PRIVATE RBB_HAVE_QC_BUFFER)
-  target_link_libraries(rbb_gz_direct_sensors qc_buffer::qc_buffer)
+  target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER)
+  target_link_libraries(${PROJECT_NAME}-system qc_buffer::qc_buffer)
 endif()
 
 # Does gz-sim let a system render on demand (gz-sim issue 4246)?
@@ -48,12 +54,21 @@ set(CMAKE_REQUIRED_LIBRARIES gz-sim::gz-sim)
 check_cxx_source_compiles("
 #include <gz/sim/rendering/Events.hh>
 int main() {return sizeof(gz::sim::events::OnDemandRenderConnections) == 0;}
-" RBB_HAVE_ON_DEMAND_RENDER)
+" GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
 unset(CMAKE_REQUIRED_LIBRARIES)
-if(RBB_HAVE_ON_DEMAND_RENDER)
-  target_compile_definitions(rbb_gz_direct_sensors PRIVATE RBB_HAVE_ON_DEMAND_RENDER)
+if(GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
+  target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
 endif()
 
-install(TARGETS rbb_gz_direct_sensors LIBRARY DESTINATION lib)
-ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/rbb_gz.dsv.in")
+install(TARGETS ${PROJECT_NAME}-system LIBRARY DESTINATION lib)
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_plugin test/test_plugin.cpp)
+  target_link_libraries(test_plugin gz-plugin::loader gz-sim::gz-sim)
+  target_compile_definitions(test_plugin PRIVATE
+    PLUGIN_PATH="$<TARGET_FILE:${PROJECT_NAME}-system>")
+  add_dependencies(test_plugin ${PROJECT_NAME}-system)
+endif()
+ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/${PROJECT_NAME}.dsv.in")
 ament_package()

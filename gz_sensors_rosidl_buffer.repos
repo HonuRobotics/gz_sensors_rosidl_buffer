@@ -1,0 +1,7 @@
+# Accelerator storage for the gpu mode (optional): cuda_buffer for NVIDIA GPUs and
+# qc_buffer for Qualcomm platforms. Without them the plugin builds with the cpu mode.
+repositories:
+  rosidl_buffer_backends:
+    type: git
+    url: https://github.com/ros2/rosidl_buffer_backends.git
+    version: main

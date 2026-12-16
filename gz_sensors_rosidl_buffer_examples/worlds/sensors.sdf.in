@@ -1,0 +1,106 @@
+<?xml version="1.0"?>
+<!-- Copyright 2026 Honu Robotics. Licensed under the Apache License, Version 2.0.
+
+     A camera, an RGB-D camera and a lidar on a rig, published in ROS 2 by
+     gz_sensors_rosidl_buffer. launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
+<sdf version="1.9">
+  <world name="sensors">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <!-- Before gz_sensors_rosidl_buffer: its sensors render in this system's render event. -->
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz_sensors_rosidl_buffer-system"
+            name="gz_sensors_rosidl_buffer::RosidlBufferSensors">
+      <mode>@MODE@</mode>
+      <storage>@STORAGE@</storage>
+      <rate>30</rate>
+      <camera name="camera">
+        <parent>rig::link</parent>
+        <pose>0.1 0 0.3 0 0.2 0</pose>
+        <width>1280</width><height>720</height>
+        <horizontal_fov>1.2</horizontal_fov><near>0.05</near><far>50</far>
+      </camera>
+      <rgbd_camera name="rgbd">
+        <parent>rig::link</parent>
+        <pose>0.1 0.15 0.3 0 0.2 0.4</pose>
+        <width>640</width><height>480</height>
+        <horizontal_fov>1.2</horizontal_fov><near>0.1</near><far>20</far>
+      </rgbd_camera>
+      <lidar name="lidar">
+        <parent>rig::link</parent>
+        <pose>0 0 0.5 0 0 0</pose>
+        <samples>1800</samples><min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle>
+        <vertical_samples>16</vertical_samples>
+        <vertical_min_angle>-0.26</vertical_min_angle><vertical_max_angle>0.26</vertical_max_angle>
+        <near>0.1</near><far>30</far>
+      </lidar>
+    </plugin>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.8 0.8 0.8 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <model name="ground">
+      <static>true</static>
+      <link name="link">
+        <collision name="c"><geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry></collision>
+        <visual name="v"><geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry>
+          <material><ambient>0.5 0.5 0.5 1</ambient><diffuse>0.6 0.6 0.6 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="rig">
+      <static>true</static>
+      <pose>0 0 0 0 0 0</pose>
+      <link name="link">
+        <visual name="post"><pose>0 0 0.2 0 0 0</pose>
+          <geometry><cylinder><radius>0.03</radius><length>0.4</length></cylinder></geometry>
+          <material><ambient>0.2 0.2 0.2 1</ambient><diffuse>0.2 0.2 0.2 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="red_box">
+      <static>true</static>
+      <pose>3 -0.5 0.4 0 0 0.5</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.8 0.8 0.8</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.8 0.8 0.8</size></box></geometry>
+          <material><ambient>0.8 0.1 0.1 1</ambient><diffuse>0.8 0.1 0.1 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="green_cylinder">
+      <static>true</static>
+      <pose>4 1.2 0.6 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><cylinder><radius>0.4</radius><length>1.2</length></cylinder></geometry></collision>
+        <visual name="v"><geometry><cylinder><radius>0.4</radius><length>1.2</length></cylinder></geometry>
+          <material><ambient>0.1 0.7 0.2 1</ambient><diffuse>0.1 0.7 0.2 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="blue_sphere">
+      <static>true</static>
+      <pose>2.5 2 0.35 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><sphere><radius>0.35</radius></sphere></geometry></collision>
+        <visual name="v"><geometry><sphere><radius>0.35</radius></sphere></geometry>
+          <material><ambient>0.1 0.2 0.8 1</ambient><diffuse>0.1 0.2 0.8 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>

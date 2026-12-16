@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rolling:
+    # The cpu mode only: GitHub's runners have no GPU, and cuda_buffer and qc_buffer
+    # need one. The gpu mode is tested outside the CI.
+    runs-on: ubuntu-latest
+    container: ros:rolling
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src/gz_sensors_rosidl_buffer
+      - name: Dependencies
+        run: |
+          apt-get update
+          rosdep update --rosdistro rolling
+          rosdep install -y --rosdistro rolling --from-paths src --ignore-src
+      - name: Build and test
+        shell: bash
+        run: |
+          source /opt/ros/rolling/setup.bash
+          colcon build --event-handlers console_direct+
+          colcon test --event-handlers console_direct+
+          colcon test-result --verbose
