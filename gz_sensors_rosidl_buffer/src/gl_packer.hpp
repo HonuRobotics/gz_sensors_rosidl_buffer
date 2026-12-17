@@ -42,7 +42,8 @@ struct LidarGeometry
 ///                    Read through an RGBA8 view: the stored bytes, no decoding.
 ///   kRgbFromDepth    depth camera texture (RGBA32UI: point xyz, packed color) ->
 ///                    rgb8 from the packed color, 3 bytes/pixel.
-///   kDepthFromDepth  same texture -> 32FC1 depth (the point's x), 4 bytes/pixel.
+///   kDepthFromDepth  same texture -> 32FC1 depth (the point's x), 4 bytes/pixel; also
+///                    the depth camera's, whose texture then holds no color.
 ///   kCloudFromRays   GPU lidar texture (RGBA32F: range, intensity) -> PointCloud2
 ///                    points x, y, z, intensity (float32), ring (uint16), 24 bytes.
 ///

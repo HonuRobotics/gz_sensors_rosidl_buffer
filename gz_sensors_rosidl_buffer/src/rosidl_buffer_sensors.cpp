@@ -33,6 +33,9 @@
 //     <rgbd_camera name="cam1">                <!-- rgb8 /<name>/image, 32FC1 /<name>/depth -->
 //       (same elements as camera; anti_aliasing defaults to 2, as the RGB-D sensor)
 //     </rgbd_camera>
+//     <depth_camera name="cam2">               <!-- 32FC1 /<name>/depth -->
+//       (same elements as camera; anti_aliasing defaults to 2, as the depth sensor)
+//     </depth_camera>
 //     <lidar name="lidar0">                    <!-- sensor_msgs/PointCloud2 /<name>/points -->
 //       <pose>0 0 1 0 0 0</pose>
 //       <samples>1800</samples><min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle>
@@ -50,8 +53,11 @@
 //         CPU. The first frame of each sensor is checked against a CPU readback.
 //
 // The data and message layouts are those of Gazebo's sensors and ros_gz_bridge: an
-// rgbd_camera gives the color and depth images of one depth camera render, a lidar
+// rgbd_camera gives the color and depth images of one depth camera render, a
+// depth_camera the depth image alone (its render skips the color passes), a lidar
 // gives the point cloud of a gpu_lidar (x, y, z, intensity, ring; 24-byte points).
+// The depth_camera has no point cloud: Gazebo's colors it with the depth as gray,
+// scaled by each frame's farthest point, and needs the color passes rendered.
 //
 // A sensor with a <parent> link moves with it (it is a child of the link's visual in
 // the render scene, as Gazebo's sensors are) and the plugin publishes its pose in
@@ -220,7 +226,7 @@ size_t mismatches(const Bytes & a, const Bytes & b, bool floats = false, float t
 
 struct Config
 {
-  std::string type;  // camera | rgbd_camera | lidar
+  std::string type;  // camera | rgbd_camera | depth_camera | lidar
   std::string name;
   std::string parent;  // <model>::<link>, empty: the world
   gz::math::Pose3d pose;
@@ -283,7 +289,7 @@ public:
       failed_ = true;
       return;
     }
-    for (const char * type : {"camera", "rgbd_camera", "lidar"}) {
+    for (const char * type : {"camera", "rgbd_camera", "depth_camera", "lidar"}) {
       for (auto el = sdf->FindElement(type); el; el = el->GetNextElement(type)) {
         Config c;
         c.type = type;
@@ -295,26 +301,32 @@ public:
         c.hfov = el->Get<double>("horizontal_fov", c.hfov).first;
         c.near = el->Get<double>("near", c.near).first;
         c.far = el->Get<double>("far", c.far).first;
-        c.anti_aliasing = el->Get<int>("anti_aliasing", c.type == "rgbd_camera" ? 2 : 4).first;
+        const bool depth = c.type == "rgbd_camera" || c.type == "depth_camera";
+        c.anti_aliasing = el->Get<int>("anti_aliasing", depth ? 2 : 4).first;
         c.samples = el->Get<int>("samples", c.samples).first;
         c.vertical_samples = el->Get<int>("vertical_samples", c.vertical_samples).first;
         c.min_angle = el->Get<double>("min_angle", c.min_angle).first;
         c.max_angle = el->Get<double>("max_angle", c.max_angle).first;
         c.vertical_min = el->Get<double>("vertical_min_angle", c.vertical_min).first;
         c.vertical_max = el->Get<double>("vertical_max_angle", c.vertical_max).first;
-        const std::string suffix = c.type == "lidar" ? "/points" : "/image";
+        const std::string suffix = c.type == "lidar" ? "/points" :
+          c.type == "depth_camera" ? "/depth" : "/image";
         c.topic = el->Get<std::string>("topic", "/" + c.name + suffix).first;
-        if (c.type != "lidar" && (c.width * 3) % 4 != 0) {
+        // rgb8 rows are packed into 4-byte texels; 32FC1 rows always fit.
+        const bool rgb = c.type == "camera" || c.type == "rgbd_camera";
+        if (rgb && (c.width * 3) % 4 != 0) {
           gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": width * 3 must be a multiple of 4\n";
           continue;
         }
         // qc_buffer storage is imported into GL as a dma-buf, which takes rows of a
-        // multiple of 64 bytes.
-        const int row_bytes = c.type == "lidar" ? c.samples * 24 : c.width * 3;
+        // multiple of 64 bytes (an rgbd_camera's depth rows then are too).
+        const int row_bytes = c.type == "lidar" ? c.samples * 24 :
+          c.type == "depth_camera" ? c.width * 4 : c.width * 3;
         if (mode_ == "gpu" && storage_ == "qc" && row_bytes % 64 != 0) {
           gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": with qc storage a row must be "
                 << "a multiple of 64 bytes (" << row_bytes << "): use a width that is a "
-                << "multiple of 64 pixels, or a multiple of 8 lidar samples\n";
+                << "multiple of 64 pixels (16 for a depth_camera), or a multiple of 8 lidar "
+                << "samples\n";
           continue;
         }
         configs_.push_back(c);
@@ -441,8 +453,9 @@ private:
         s->camera->SetLocalPose(c.pose);
         parent->AddChild(s->camera);
         s->outputs.push_back(image_output(Kind::kRgbFromCamera, c, c.topic, "rgb8"));
-      } else if (c.type == "rgbd_camera") {
-        // As gz-sensors' RgbdCameraSensor: one depth camera gives both images.
+      } else if (c.type == "rgbd_camera" || c.type == "depth_camera") {
+        // As gz-sensors' RgbdCameraSensor and DepthCameraSensor: one depth camera gives
+        // both images of the first, the depth image of the second.
         s->depth = scene_->CreateDepthCamera("rosidl_buffer_" + c.name);
         s->depth->SetImageWidth(c.width);
         s->depth->SetImageHeight(c.height);
@@ -454,22 +467,28 @@ private:
         s->depth->SetHFOV(c.hfov);
         s->depth->CreateDepthTexture();
         parent->AddChild(s->depth);
-        // Connected from the start: the depth camera renders color only while
-        // someone wants the RGB point cloud.
         s->c1 = s->depth->ConnectNewDepthFrame(
           [sp](const float * d, unsigned int w, unsigned int h, unsigned int, const std::string &) {
             sp->depth_frame.assign(d, d + static_cast<size_t>(w) * h);
           });
-        s->c2 = s->depth->ConnectNewRgbPointCloud(
-          [sp](const float * d, unsigned int w, unsigned int h, unsigned int ch,
-          const std::string &) {
-            sp->cloud_frame.assign(d, d + static_cast<size_t>(w) * h * ch);
-          });
         s->source_texture = s->depth->Name() + "_depth1";
-        s->outputs.push_back(image_output(Kind::kRgbFromDepth, c, "/" + c.name + "/image",
-          "rgb8"));
-        s->outputs.push_back(image_output(Kind::kDepthFromDepth, c, "/" + c.name + "/depth",
-          "32FC1"));
+        if (c.type == "rgbd_camera") {
+          // Connected from the start: the depth camera renders color only while
+          // someone wants the RGB point cloud.
+          s->c2 = s->depth->ConnectNewRgbPointCloud(
+            [sp](const float * d, unsigned int w, unsigned int h, unsigned int ch,
+            const std::string &) {
+              sp->cloud_frame.assign(d, d + static_cast<size_t>(w) * h * ch);
+            });
+          s->outputs.push_back(image_output(Kind::kRgbFromDepth, c, "/" + c.name + "/image",
+            "rgb8"));
+          s->outputs.push_back(image_output(Kind::kDepthFromDepth, c, "/" + c.name + "/depth",
+            "32FC1"));
+        } else {
+          // Never connected to the RGB point cloud, so its color passes are skipped:
+          // the same texture, with depth (x) and no color.
+          s->outputs.push_back(image_output(Kind::kDepthFromDepth, c, c.topic, "32FC1"));
+        }
       } else {
         // As gz-sensors' GpuLidarSensor.
         s->rays = scene_->CreateGpuRays("rosidl_buffer_" + c.name);
