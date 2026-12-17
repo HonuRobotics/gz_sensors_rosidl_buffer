@@ -26,6 +26,9 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(OGRE_NEXT REQUIRED IMPORTED_TARGET OGRE-Next)
 # The bounding box camera's boxes.
 find_package(vision_msgs REQUIRED)
+# The point clouds' <cloud>/cloudini (point_cloud_transport's cloudini format).
+find_package(point_cloud_interfaces REQUIRED)
+find_package(cloudini_lib REQUIRED)
 find_package(gz_plugin_vendor REQUIRED)
 find_package(gz-plugin REQUIRED COMPONENTS register loader)
 find_package(OpenGL REQUIRED COMPONENTS OpenGL EGL)
@@ -75,13 +78,20 @@ if(NOT cuda_buffer_FOUND AND NOT _qc_usable)
     "GZ_SENSORS_ROSIDL_BUFFER_WITH_QC=1 so that colcon builds them first, and rebuild")
 endif()
 
+# The cloudini encoder, apart so that its test links it without Gazebo.
+add_library(${PROJECT_NAME}-cloudini STATIC src/cloudini_encoder.cpp)
+set_target_properties(${PROJECT_NAME}-cloudini PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(${PROJECT_NAME}-cloudini PUBLIC
+  cloudini_lib::cloudini_lib ${point_cloud_interfaces_TARGETS} ${sensor_msgs_TARGETS})
+
 add_library(${PROJECT_NAME}-system SHARED src/rosidl_buffer_sensors.cpp src/gl_packer.cpp
   src/compression.cpp)
 target_link_libraries(${PROJECT_NAME}-system
   gz-sim::gz-sim gz-rendering::gz-rendering PkgConfig::OGRE_NEXT gz-plugin::register
   OpenGL::OpenGL OpenGL::EGL
   rclcpp::rclcpp rosidl_buffer::rosidl_buffer ${sensor_msgs_TARGETS}
-  ${geometry_msgs_TARGETS} tf2_ros::tf2_ros ${vision_msgs_TARGETS} ${CMAKE_DL_LIBS})
+  ${geometry_msgs_TARGETS} tf2_ros::tf2_ros ${vision_msgs_TARGETS} ${CMAKE_DL_LIBS}
+  ${PROJECT_NAME}-cloudini)
 if(cuda_buffer_FOUND)
   find_package(CUDAToolkit REQUIRED)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
@@ -121,6 +131,12 @@ if(BUILD_TESTING)
   add_dependencies(test_plugin ${PROJECT_NAME}-system)
   ament_add_gtest(test_range_noise test/test_range_noise.cpp)
   target_include_directories(test_range_noise PRIVATE src)
+  # Decoded with cloudini_lib and with point_cloud_transport's cloudini plugin (cloudini_ros).
+  find_package(point_cloud_transport REQUIRED)
+  ament_add_gtest(test_cloudini_encoder test/test_cloudini_encoder.cpp)
+  target_include_directories(test_cloudini_encoder PRIVATE src)
+  target_link_libraries(test_cloudini_encoder ${PROJECT_NAME}-cloudini
+    point_cloud_transport::point_cloud_transport)
 endif()
 ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/${PROJECT_NAME}.dsv.in")
 ament_package()
