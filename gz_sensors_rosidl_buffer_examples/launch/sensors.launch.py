@@ -22,6 +22,9 @@ Topics:
     /thermal/image
   sensor_msgs/PointCloud2: /rgbd/points (while subscribed), /lidar/points, /laser/points
   sensor_msgs/LaserScan: /laser/scan
+  sensor_msgs/CameraInfo: /camera/camera_info, /rgbd/camera_info, /depth/camera_info,
+    /fisheye/camera_info, /segmentation/camera_info, /boxes/camera_info,
+    /thermal/camera_info
   vision_msgs/Detection2DArray: /boxes/boxes
   /tf_static, from rig's link to each sensor.
 """
