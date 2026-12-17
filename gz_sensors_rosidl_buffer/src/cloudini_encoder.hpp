@@ -73,6 +73,11 @@ public:
   static void fill(
     const sensor_msgs::msg::PointCloud2 & raw,
     point_cloud_interfaces::msg::CompressedPointCloud2 & out);
+  // What cloudini_ros's ConvertToEncodingInfo makes of `raw`, with `settings`: version 6,
+  // LOSSY, the resolution on the FLOAT32 fields but packed colors (not refined yet).
+  static Cloudini::EncodingInfo encoding_info(
+    const sensor_msgs::msg::PointCloud2 & raw,
+    const CloudiniSettings & settings);
   // E.g. "cloudini v6 zstd 0.001 m, nonfinite keep".
   std::string describe() const;
 

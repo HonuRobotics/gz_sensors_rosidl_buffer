@@ -20,6 +20,12 @@
 #include <utility>
 #include <vector>
 
+#include <gz/common/Console.hh>
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CLOUDINI_GPU
+#include "cuda_buffer/cuda_buffer_api.hpp"
+#endif
+
 namespace gz_sensors_rosidl_buffer
 {
 namespace compression
@@ -47,6 +53,49 @@ void CloudiniCpuEncoder::encode(const Input & in, std::vector<uint8_t> & out, st
   encoder_.encode(c, in.host_bytes(), out);
   format = "cloudini";
 }
+
+bool have_cloudini_gpu()
+{
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CLOUDINI_GPU
+  return true;
+#else
+  return false;
+#endif
+}
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CLOUDINI_GPU
+void CloudiniGpuOutputEncoder::encode(
+  const Input & in, std::vector<uint8_t> & out, std::string & format)
+{
+  if (!in.cloud) {
+    throw std::runtime_error("cloudini encodes point clouds only");
+  }
+  const auto & c = *in.cloud;
+  if (in.size() < size_t(c.point_step) * c.width * c.height) {
+    throw std::runtime_error("point cloud data smaller than its size");
+  }
+  format = "cloudini";
+  std::string why;
+  const std::string backend = in.backend();
+  if (backend == "cuda" && CloudiniGpuEncoder::supports(c, &why)) {
+    {
+      // Waits (on the GPU) for the producer; records the read when released.
+      auto rh = cuda_buffer_backend::from_input_buffer(in.data(), gpu_.stream());
+      gpu_.encode(c, rh.get_ptr(), out);
+    }
+    copied_ = gpu_.last_copied();
+    return;
+  }
+  if (!logged_fallback_) {
+    logged_fallback_ = true;
+    gzmsg << "[gz_sensors_rosidl_buffer] cloudini: "
+          << (backend != "cuda" ? "a " + backend + " buffer" : why)
+          << ": encoded on the CPU (logged once)\n";
+  }
+  cpu_.encode(c, in.host_bytes(), out);
+  copied_ = backend == "cpu" ? 0 : in.size();
+}
+#endif
 
 CompressedCloudSink::CompressedCloudSink(
   rclcpp::Node & node, const std::string & raw_topic, const rclcpp::QoS & qos)

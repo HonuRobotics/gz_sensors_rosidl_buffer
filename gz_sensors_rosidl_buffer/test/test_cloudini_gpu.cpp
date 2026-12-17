@@ -1,0 +1,556 @@
+// Copyright 2026 Honu Robotics
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// The GPU cloudini encoder (skipped without a CUDA device):
+//   - stage 1, chunk by chunk, is byte for byte the one of the reference writer below (the
+//     phase-0 v6_mini: Previous predictor, NaN mask, raw geometry for +-inf, DeltaVarint),
+//     with the resolutions refined to the data exactly as the CPU encoder's;
+//   - the payload is decoded by cloudini_lib and by point_cloud_transport's cloudini plugin
+//     into exactly the values the CPU encoder's payload decodes to, within half a
+//     resolution of the cloud, +-inf / NaN as <nonfinite> says.
+// With GZ_SENSORS_ROSIDL_BUFFER_CLOUD_DATA=<dir>[:<dir>...] it also checks and times real
+// frames saved from the plugin (see cloudini_test_utils.hpp): lidar, rgbd_points,
+// depth_points.
+
+#include <cuda_runtime.h>
+#include <gtest/gtest.h>
+#include <time.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "cloudini_encoder.hpp"
+#include "cloudini_gpu.hpp"
+#include "cloudini_test_utils.hpp"
+
+using gz_sensors_rosidl_buffer::CloudiniEncoder;
+using gz_sensors_rosidl_buffer::CloudiniGpuEncoder;
+using gz_sensors_rosidl_buffer::CloudiniSettings;
+using point_cloud_interfaces::msg::CompressedPointCloud2;
+using namespace cloudini_test;  // NOLINT(build/namespaces)
+
+namespace
+{
+
+bool have_gpu()
+{
+  int n = 0;
+  return cudaGetDeviceCount(&n) == cudaSuccess && n > 0;
+}
+
+#define SKIP_WITHOUT_GPU() \
+  if (!have_gpu()) {GTEST_SKIP() << "no CUDA device";}
+
+// The cloud in device memory.
+class DeviceCloud
+{
+public:
+  explicit DeviceCloud(const std::vector<uint8_t> & bytes)
+  {
+    EXPECT_EQ(cudaMalloc(&ptr_, std::max<size_t>(1, bytes.size())), cudaSuccess);
+    EXPECT_EQ(cudaMemcpy(ptr_, bytes.data(), bytes.size(), cudaMemcpyHostToDevice), cudaSuccess);
+  }
+  ~DeviceCloud() {cudaFree(ptr_);}
+  DeviceCloud(const DeviceCloud &) = delete;
+  DeviceCloud & operator=(const DeviceCloud &) = delete;
+  const void * get() const {return ptr_;}
+
+private:
+  void * ptr_ = nullptr;
+};
+
+// ---- The reference writer: phase 0's v6_mini stage 1, on the CPU ----------------------
+
+using Cloudini::FieldType;
+
+void uvarint(std::vector<uint8_t> & o, uint64_t v)
+{
+  while (v > 0x7F) {
+    o.push_back(uint8_t((v & 0x7F) | 0x80));
+    v >>= 7;
+  }
+  o.push_back(uint8_t(v));
+}
+
+// encodeVarint64: zigzag, +1 (0 is the NaN marker), LEB128
+void svarint(std::vector<uint8_t> & o, int64_t v)
+{
+  uvarint(o, ((uint64_t(v) << 1) ^ uint64_t(v >> 63)) + 1);
+}
+
+float f32(const uint8_t * p)
+{
+  float f;
+  std::memcpy(&f, p, 4);
+  return f;
+}
+
+// q = round-half-even(v * (1/res)) in float precision (|q| < 2^22), else in double precision
+bool quantize(float v, float res, int64_t & q)
+{
+  const float inv_f = 1.0f / res;
+  const float s = std::nearbyint(v * inv_f);
+  if (std::fabs(s) < 4194304.0f) {
+    q = int64_t(s);
+    return true;
+  }
+  const double d = std::nearbyint(static_cast<double>(v) * (1.0 / static_cast<double>(res)));
+  if (!(std::fabs(d) < 1125899906842624.0)) {
+    return false;  // inf / too large -> raw
+  }
+  q = int64_t(d);
+  return true;
+}
+
+// one residual stream, Previous predictor; valid == nullptr: every point; NaN -> marker 0
+bool stream(
+  const uint8_t * pts, size_t step, uint32_t off, float res, size_t n,
+  const std::vector<uint8_t> * valid, std::vector<uint8_t> & out)
+{
+  int64_t prev = 0;
+  for (size_t i = 0; i < n; ++i) {
+    if (valid && !(*valid)[i]) {
+      continue;  // history repeats the previous value
+    }
+    const float v = f32(pts + i * step + off);
+    if (std::isnan(v)) {
+      out.push_back(0);
+      continue;
+    }
+    int64_t q;
+    if (!quantize(v, res, q)) {
+      return false;
+    }
+    svarint(out, q - prev);
+    prev = q;
+  }
+  return true;
+}
+
+bool is_int(FieldType t)
+{
+  return t == FieldType::INT16 || t == FieldType::UINT16 || t == FieldType::INT32 ||
+         t == FieldType::UINT32 || t == FieldType::INT64 || t == FieldType::UINT64;
+}
+
+std::vector<uint8_t> reference_chunk(
+  const Cloudini::EncodingInfo & info, const uint8_t * pts, size_t n)
+{
+  std::vector<uint8_t> o;
+  const size_t step = info.point_step;
+  std::vector<uint8_t> valid(n, 1);
+  size_t invalid = 0;
+  for (size_t i = 0; i < n; ++i) {
+    bool all_nan = true;
+    for (int a = 0; a < 3; ++a) {
+      all_nan &= std::isnan(f32(pts + i * step + info.fields[a].offset));
+    }
+    if (all_nan) {
+      valid[i] = 0;
+      ++invalid;
+    }
+  }
+  std::vector<uint8_t> s[3];
+  bool raw = false;
+  for (int a = 0; a < 3 && !raw; ++a) {
+    raw = !stream(
+      pts, step, info.fields[a].offset, *info.fields[a].resolution, n,
+      invalid ? &valid : nullptr, s[a]);
+  }
+  if (raw) {
+    o.push_back(0);
+    for (int a = 0; a < 3; ++a) {
+      for (size_t i = 0; i < n; ++i) {
+        const uint8_t * p = pts + i * step + info.fields[a].offset;
+        o.insert(o.end(), p, p + 4);
+      }
+    }
+  } else {
+    o.push_back(1);  // Predicted
+    o.push_back(0);  // predictor Previous
+    uvarint(o, 0);  // lag
+    o.push_back(invalid ? 1 : 0);  // mask kind NaN / None
+    if (invalid) {
+      std::vector<uint8_t> bits((n + 7) / 8, 0);
+      for (size_t i = 0; i < n; ++i) {
+        bits[i / 8] |= uint8_t(valid[i] << (i % 8));
+      }
+      o.insert(o.end(), bits.begin(), bits.end());
+    }
+    uvarint(o, s[0].size());
+    uvarint(o, s[1].size());
+    for (auto & v : s) {
+      o.insert(o.end(), v.begin(), v.end());
+    }
+  }
+  for (size_t k = 3; k < info.fields.size(); ++k) {
+    const auto & f = info.fields[k];
+    if (is_int(f.type)) {
+      continue;
+    }
+    if (f.type == FieldType::FLOAT32 && f.resolution) {
+      std::vector<uint8_t> col;
+      if (stream(pts, step, f.offset, *f.resolution, n, nullptr, col)) {
+        o.push_back(1);
+        o.insert(o.end(), col.begin(), col.end());
+      } else {
+        o.push_back(0);
+        for (size_t i = 0; i < n; ++i) {
+          const uint8_t * p = pts + i * step + f.offset;
+          o.insert(o.end(), p, p + 4);
+        }
+      }
+    } else {
+      const int sz = Cloudini::SizeOf(f.type);
+      for (size_t i = 0; i < n; ++i) {
+        const uint8_t * p = pts + i * step + f.offset;
+        o.insert(o.end(), p, p + sz);
+      }
+    }
+  }
+  for (size_t k = 3; k < info.fields.size(); ++k) {
+    const auto & f = info.fields[k];
+    if (!is_int(f.type)) {
+      continue;
+    }
+    o.push_back(0);  // DeltaVarint
+    int64_t prev = 0;
+    for (size_t i = 0; i < n; ++i) {
+      const uint8_t * p = pts + i * step + f.offset;
+      int64_t v = 0;
+      switch (f.type) {
+        case FieldType::UINT16: {uint16_t x; std::memcpy(&x, p, 2); v = x; break;}
+        case FieldType::INT16: {int16_t x; std::memcpy(&x, p, 2); v = x; break;}
+        case FieldType::UINT32: {uint32_t x; std::memcpy(&x, p, 4); v = x; break;}
+        case FieldType::INT32: {int32_t x; std::memcpy(&x, p, 4); v = x; break;}
+        default: std::memcpy(&v, p, 8);
+      }
+      svarint(o, int64_t(uint64_t(v) - uint64_t(prev)));
+      prev = v;
+    }
+  }
+  return o;
+}
+
+// The cloud as the encoders see it: +-inf as NaN in the lossy float fields with "nan".
+std::vector<uint8_t> as_encoded(const Cloud & c, const Cloudini::EncodingInfo & info, bool nan)
+{
+  std::vector<uint8_t> d = c.data;
+  if (!nan) {
+    return d;
+  }
+  for (const auto & f : info.fields) {
+    if (f.type != FieldType::FLOAT32 || !f.resolution) {
+      continue;
+    }
+    for (size_t p = f.offset; p + 4 <= d.size(); p += c.meta.point_step) {
+      if (std::isinf(f32(d.data() + p))) {
+        const float q = kNaN;
+        std::memcpy(d.data() + p, &q, 4);
+      }
+    }
+  }
+  return d;
+}
+
+std::string name(const CloudiniSettings & s)
+{
+  return std::string(s.lz4 ? "lz4" : "zstd") + (s.nonfinite_nan ? " nan" : " keep");
+}
+
+// Every field but FLOAT64: all_types without "time" (its bytes left as padding).
+Cloud int_types()
+{
+  Cloud c = all_types();
+  c.meta.fields.erase(
+    std::remove_if(
+      c.meta.fields.begin(), c.meta.fields.end(),
+      [](const PointField & f) {return f.name == "time";}), c.meta.fields.end());
+  return c;
+}
+
+// Values of the fields (not the padding) of two decoded clouds, bit for bit.
+std::string same_values(
+  const Cloud & c, const std::vector<uint8_t> & a,
+  const std::vector<uint8_t> & b)
+{
+  if (a.size() != b.size()) {
+    return "sizes differ";
+  }
+  const size_t n = c.data.size() / c.meta.point_step;
+  for (size_t i = 0; i < n; ++i) {
+    for (const auto & f : c.meta.fields) {
+      const size_t p = i * c.meta.point_step + f.offset;
+      if (std::memcmp(a.data() + p, b.data() + p, size_of(f.datatype)) != 0) {
+        return f.name + " of point " + std::to_string(i);
+      }
+    }
+  }
+  return "";
+}
+
+// Everything checked for one cloud and settings; returns the GPU payload's size.
+size_t check_cloud(
+  const Cloud & c, const CloudiniSettings & s, CloudiniGpuEncoder * reuse = nullptr,
+  CloudiniGpuEncoder::Output output = CloudiniGpuEncoder::Output::kAuto)
+{
+  SCOPED_TRACE(name(s));
+  DeviceCloud dev(c.data);
+  CloudiniGpuEncoder own(s, output);
+  CloudiniGpuEncoder & gpu = reuse ? *reuse : own;
+  CloudiniEncoder cpu(s);
+
+  // Resolutions refined as the CPU encoder does.
+  CompressedPointCloud2 cpu_msg;
+  cpu.encode(c.meta, c.data.data(), cpu_msg);
+  std::vector<std::vector<uint8_t>> chunks;
+  gpu.stage1(c.meta, dev.get(), chunks);
+  const auto & info = gpu.last_info();
+  EXPECT_EQ(info.fields.size(), cpu.last_info().fields.size());
+  for (size_t k = 0; k < info.fields.size(); ++k) {
+    EXPECT_EQ(info.fields[k].resolution,
+        cpu.last_info().fields[k].resolution) << info.fields[k].name;
+  }
+
+  // Stage 1 byte for byte as the reference writer.
+  const std::vector<uint8_t> data = as_encoded(c, info, s.nonfinite_nan);
+  const size_t points = size_t(c.meta.width) * c.meta.height;
+  EXPECT_EQ(chunks.size(), (points + 32767) / 32768);
+  for (size_t ch = 0; ch < chunks.size(); ++ch) {
+    const size_t first = ch * 32768;
+    const auto ref = reference_chunk(info, data.data() + first * c.meta.point_step,
+        std::min<size_t>(32768, points - first));
+    EXPECT_EQ(chunks[ch].size(), ref.size()) << "chunk " << ch;
+    if (chunks[ch] != ref) {
+      size_t at = 0;
+      while (at < std::min(ref.size(), chunks[ch].size()) && ref[at] == chunks[ch][at]) {
+        ++at;
+      }
+      ADD_FAILURE() << "chunk " << ch << " differs from the reference at byte " << at;
+    }
+  }
+
+  // The payload: decoded by both decoders into the CPU encoder's values.
+  CompressedPointCloud2 msg;
+  CloudiniEncoder::fill(c.meta, msg);
+  std::vector<uint8_t> payload;
+  gpu.encode(c.meta, dev.get(), payload);
+  msg.compressed_data = payload;
+  const Decoded d = decode(msg);
+  const Decoded ref = decode(cpu_msg);
+  EXPECT_EQ(d.header.version, 6u);
+  EXPECT_EQ(d.header.compression_opt, s.lz4 ? Cloudini::CompressionOption::LZ4 :
+    Cloudini::CompressionOption::ZSTD);
+  EXPECT_EQ(compare(c, info, d.lib.data(), d.lib.size(), s.nonfinite_nan), "");
+  EXPECT_EQ(same_values(c, d.lib, ref.lib), "");
+  const std::vector<uint8_t> ros = d.ros.data.to_vector();
+  EXPECT_EQ(compare(c, info, ros.data(), ros.size(), s.nonfinite_nan), "");
+  EXPECT_EQ(same_values(c, ros, ref.lib), "");
+  // Copied back: stage 1, the sizes and the statistics only.
+  size_t stage1 = 0;
+  for (const auto & ch : chunks) {
+    stage1 += ch.size();
+  }
+  EXPECT_LT(gpu.last_copied(), stage1 + 4096);
+  return payload.size();
+}
+
+// Checks `c` with every setting and prints the times (median of 15, wall and this thread's
+// CPU): the GPU encoder from device memory; the CPU one from host memory, after the copy of
+// the cloud to the CPU it needs in the gpu mode.
+void time_cloud(const Cloud & c)
+{
+  for (const auto & s : all_settings()) {
+    const size_t bytes = check_cloud(c, s);
+    DeviceCloud dev(c.data);
+    CloudiniGpuEncoder gpu(s);
+    CloudiniEncoder cpu(s);
+    std::vector<uint8_t> out, host(c.data.size());
+    std::vector<double> t[6];  // gpu wall, cpu; copy wall, cpu; cpu encoder wall, cpu
+    for (int k = 0; k < 16; ++k) {
+      double w[4], u[4];
+      auto stamp = [&](int i) {
+          w[i] = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+          timespec ts{};
+          clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+          u[i] = ts.tv_sec * 1e3 + ts.tv_nsec * 1e-6;
+        };
+      stamp(0);
+      gpu.encode(c.meta, dev.get(), out);
+      stamp(1);
+      EXPECT_EQ(cudaMemcpy(host.data(), dev.get(), host.size(), cudaMemcpyDeviceToHost),
+        cudaSuccess);
+      stamp(2);
+      cpu.encode(c.meta, host.data(), out);
+      stamp(3);
+      for (int i = 0; k > 0 && i < 3; ++i) {
+        t[2 * i].push_back(w[i + 1] - w[i]);
+        t[2 * i + 1].push_back(u[i + 1] - u[i]);
+      }
+    }
+    for (auto & v : t) {
+      std::sort(v.begin(), v.end());
+    }
+    std::printf(
+      "  %-9s: gpu %7.1f KB, %.2f ms (CPU %.2f), %6.1f KB copied | cpu %7.1f KB, "
+      "%.2f ms (CPU %.2f) + copy %.2f ms (CPU %.2f) of %zu KB\n", name(s).c_str(),
+      bytes / 1024.0, t[0][7], t[1][7], gpu.last_copied() / 1024.0, out.size() / 1024.0,
+      t[4][7], t[5][7], t[2][7], t[3][7], c.data.size() / 1024);
+  }
+}
+
+}  // namespace
+
+TEST(CloudiniGpuEncoder, Supports)
+{
+  std::string why;
+  EXPECT_TRUE(CloudiniGpuEncoder::supports(lidar(10, 2).meta));
+  EXPECT_TRUE(CloudiniGpuEncoder::supports(rgbd(10, 2).meta));
+  EXPECT_TRUE(CloudiniGpuEncoder::supports(int_types().meta));
+  EXPECT_FALSE(CloudiniGpuEncoder::supports(all_types(10).meta, &why));
+  EXPECT_NE(why.find("time"), std::string::npos) << why;
+  Cloud c = rgbd(10, 2);
+  std::swap(c.meta.fields[0], c.meta.fields[3]);  // rgb first
+  EXPECT_FALSE(CloudiniGpuEncoder::supports(c.meta, &why));
+}
+
+TEST(CloudiniGpuEncoder, Lidar)
+{
+  SKIP_WITHOUT_GPU();
+  const Cloud c = lidar();
+  for (const auto & s : all_settings()) {
+    EXPECT_LT(check_cloud(c, s), c.data.size() / 3);
+  }
+}
+
+TEST(CloudiniGpuEncoder, RgbdAndDepthCamera)
+{
+  SKIP_WITHOUT_GPU();
+  for (const Cloud & c : {rgbd(), rgbd(1280, 720), rgbd(33, 7)}) {
+    for (const auto & s : all_settings()) {
+      check_cloud(c, s);
+    }
+  }
+}
+
+// Every type but FLOAT64 (left to the CPU encoder); the reflectance's resolution is refined
+// to 0.01 (the gcd path of RefineResolutionsToData).
+// Stage 1 written in mapped host memory (as on a Jetson) or copied back from the device
+// (as on a discrete GPU): the same.
+TEST(CloudiniGpuEncoder, MappedOrCopied)
+{
+  SKIP_WITHOUT_GPU();
+  for (auto output : {CloudiniGpuEncoder::Output::kMapped, CloudiniGpuEncoder::Output::kCopied}) {
+    for (const Cloud & c : {rgbd(), lidar()}) {
+      for (const auto & s : all_settings()) {
+        check_cloud(c, s, nullptr, output);
+      }
+    }
+  }
+}
+
+TEST(CloudiniGpuEncoder, EveryFieldType)
+{
+  SKIP_WITHOUT_GPU();
+  const Cloud c = int_types();
+  for (const auto & s : all_settings()) {
+    check_cloud(c, s);
+  }
+}
+
+// Values too large for the integer streams make the chunk raw (the geometry, or a float
+// column), and a coarse resolution with integer-valued coordinates gets refined.
+TEST(CloudiniGpuEncoder, RawChunksAndRefinement)
+{
+  SKIP_WITHOUT_GPU();
+  Cloud c = lidar(1000, 40);  // 2 chunks
+  put<float>(c, 100, 0, 3e12f);      // |q| >= 2^50 in chunk 0: raw geometry
+  put<float>(c, 35000, 12, 2e15f);   // in chunk 1: raw intensity column
+  CloudiniSettings s;
+  s.nonfinite_nan = true;
+  check_cloud(c, s);
+  {
+    DeviceCloud dev(c.data);
+    CloudiniGpuEncoder gpu(s);
+    std::vector<std::vector<uint8_t>> chunks;
+    gpu.stage1(c.meta, dev.get(), chunks);
+    ASSERT_EQ(chunks.size(), 2u);
+    EXPECT_EQ(chunks[0][0], 0) << "chunk 0's geometry raw";
+    EXPECT_EQ(chunks[1][0], 1) << "chunk 1's geometry predicted";
+    EXPECT_FLOAT_EQ(*gpu.last_info().fields[3].resolution, 1.f);
+  }
+  Cloud grid = rgbd(64, 48);
+  for (size_t i = 0; i < 64 * 48; ++i) {
+    for (uint32_t a = 0; a < 3; ++a) {
+      const int k = static_cast<int>(i % 97) - 40 + static_cast<int>(a);
+      put<float>(grid, i, 4 * a, 0.25f * static_cast<float>(k));
+    }
+  }
+  check_cloud(grid, CloudiniSettings());
+  DeviceCloud dev(grid.data);
+  CloudiniGpuEncoder gpu;
+  std::vector<uint8_t> out;
+  gpu.encode(grid.meta, dev.get(), out);
+  EXPECT_FLOAT_EQ(*gpu.last_info().fields[0].resolution, 0.25f);
+}
+
+// One encoder per stream, clouds of other sizes in turn.
+TEST(CloudiniGpuEncoder, AStreamOfClouds)
+{
+  SKIP_WITHOUT_GPU();
+  CloudiniGpuEncoder gpu;
+  for (int frame = 0; frame < 6; ++frame) {
+    const Cloud c = frame % 3 == 0 ? lidar(900, 16) : frame % 3 == 1 ? rgbd(320, 240) : lidar();
+    check_cloud(c, gpu.settings(), &gpu);
+  }
+}
+
+TEST(CloudiniGpuEncoder, RealFrames)
+{
+  SKIP_WITHOUT_GPU();
+  const char * dirs = std::getenv("GZ_SENSORS_ROSIDL_BUFFER_CLOUD_DATA");
+  if (!dirs) {
+    GTEST_SKIP() << "set GZ_SENSORS_ROSIDL_BUFFER_CLOUD_DATA to directories of saved clouds";
+  }
+  std::stringstream list(dirs);
+  std::string dir;
+  while (std::getline(list, dir, ':')) {
+    for (const std::string cloud : {"lidar", "rgbd_points", "depth_points"}) {
+      Cloud c;
+      if (!load(dir + "/" + cloud, c)) {
+        continue;  // not every directory has every cloud
+      }
+      std::printf("%s/%s: %ux%u, %zu KB\n", dir.c_str(), cloud.c_str(), c.meta.width,
+        c.meta.height, c.data.size() / 1024);
+      time_cloud(c);
+    }
+  }
+}
+
+// The RGB-D camera's cloud at 1280x720 (synthetic: a third of sky, a few NaN points).
+TEST(CloudiniGpuEncoder, Times1280x720)
+{
+  SKIP_WITHOUT_GPU();
+  std::printf("synthetic rgbd 1280x720\n");
+  time_cloud(rgbd(1280, 720));
+}

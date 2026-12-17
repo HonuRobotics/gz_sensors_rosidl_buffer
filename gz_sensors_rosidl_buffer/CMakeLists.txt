@@ -2,7 +2,9 @@ cmake_minimum_required(VERSION 3.16)
 project(gz_sensors_rosidl_buffer LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
-add_compile_options(-Wall -Wextra -Wpedantic)
+# (CXX only: nvcc hands them to the host compiler for its generated code, which -Wpedantic
+# rejects.)
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>")
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
@@ -129,6 +131,42 @@ if(cuda_buffer_FOUND)
     message(STATUS "no nvJPEG (CUDA::nvjpeg): the compressed images are encoded on the CPU")
   endif()
 endif()
+# The GPU cloudini encoder (CUDA kernels, stage 2 with libzstd / liblz4 on the CPU): with
+# cuda_buffer and a CUDA compiler. CMAKE_CUDA_ARCHITECTURES defaults to every major
+# architecture of the toolkit (Jetson Thor: 110); pass e.g. 86 to build faster.
+set(_cloudini_gpu FALSE)
+if(cuda_buffer_FOUND)
+  # The nvcc of the toolkit found above (also when it is not in PATH), unless CUDACXX or
+  # CMAKE_CUDA_COMPILER say otherwise.
+  if(NOT CMAKE_CUDA_COMPILER AND NOT DEFINED ENV{CUDACXX} AND
+      EXISTS "${CUDAToolkit_NVCC_EXECUTABLE}")
+    set(CMAKE_CUDA_COMPILER "${CUDAToolkit_NVCC_EXECUTABLE}" CACHE FILEPATH "CUDA compiler" FORCE)
+  endif()
+  include(CheckLanguage)
+  check_language(CUDA)
+  if(CMAKE_CUDA_COMPILER)
+    if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+      set(CMAKE_CUDA_ARCHITECTURES all-major)
+    endif()
+    enable_language(CUDA)
+    pkg_check_modules(ZSTD REQUIRED IMPORTED_TARGET libzstd)
+    pkg_check_modules(LZ4 REQUIRED IMPORTED_TARGET liblz4)
+    add_library(${PROJECT_NAME}-cloudini-gpu STATIC
+      src/cloudini_gpu.cpp src/cloudini_gpu_kernels.cu)
+    set_target_properties(${PROJECT_NAME}-cloudini-gpu PROPERTIES
+      POSITION_INDEPENDENT_CODE ON CUDA_STANDARD 17)
+    target_link_libraries(${PROJECT_NAME}-cloudini-gpu PUBLIC
+      ${PROJECT_NAME}-cloudini CUDA::cudart PkgConfig::ZSTD PkgConfig::LZ4)
+    # The cloud encoders' outputs (cloudini_output.cpp) are in the compression library; the
+    # system selects the GPU one.
+    target_compile_definitions(${PROJECT_NAME}-compression PUBLIC
+      GZ_SENSORS_ROSIDL_BUFFER_HAVE_CLOUDINI_GPU)
+    target_link_libraries(${PROJECT_NAME}-compression PUBLIC ${PROJECT_NAME}-cloudini-gpu)
+    set(_cloudini_gpu TRUE)
+  else()
+    message(STATUS "no CUDA compiler: the GPU cloudini encoder is not built")
+  endif()
+endif()
 if(_qc_usable)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER)
   target_link_libraries(${PROJECT_NAME}-system qc_buffer::qc_buffer)
@@ -182,6 +220,13 @@ if(BUILD_TESTING)
   target_include_directories(test_cloudini_encoder PRIVATE src)
   target_link_libraries(test_cloudini_encoder ${PROJECT_NAME}-cloudini
     point_cloud_transport::point_cloud_transport)
+  if(_cloudini_gpu)
+    # Skipped at run time without a CUDA device.
+    ament_add_gtest(test_cloudini_gpu test/test_cloudini_gpu.cpp)
+    target_include_directories(test_cloudini_gpu PRIVATE src)
+    target_link_libraries(test_cloudini_gpu ${PROJECT_NAME}-cloudini-gpu
+      point_cloud_transport::point_cloud_transport)
+  endif()
 endif()
 ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/${PROJECT_NAME}.dsv.in")
 ament_package()

@@ -143,6 +143,8 @@ public:
 
   bool device_input() const override {return true;}
 
+  size_t copied_to_host() const override {return copied_;}
+
   void encode(const Input & in, std::vector<uint8_t> & out, std::string & format) override
   {
     if (!in.image) {
@@ -196,6 +198,7 @@ public:
     cuda_check(cudaEventRecord(done_, stream_), "record");
     cuda_check(cudaEventSynchronize(done_), "wait");
     out.assign(host_, host_ + length);
+    copied_ = length;
     format = gray() ? "mono8; jpeg compressed mono8" : "rgb8; jpeg compressed bgr8";
   }
 
@@ -279,6 +282,7 @@ private:
   cudaEvent_t done_ = nullptr;
   unsigned char * host_ = nullptr;
   size_t capacity_ = 0;
+  size_t copied_ = 0;  // the last bitstream's bytes
 };
 
 }  // namespace

@@ -36,6 +36,9 @@
        first and CMake requires them (see the README). -->
   <depend condition="$GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA == 1">cuda_buffer</depend>
   <depend condition="$GZ_SENSORS_ROSIDL_BUFFER_WITH_QC == 1">qc_buffer</depend>
+  <!-- stage 2 of the GPU cloudini encoder (built with cuda_buffer) -->
+  <depend condition="$GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA == 1">libzstd-dev</depend>
+  <depend condition="$GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA == 1">lz4</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
   <!-- The compressed images are decoded by the transport's own subscriber. -->

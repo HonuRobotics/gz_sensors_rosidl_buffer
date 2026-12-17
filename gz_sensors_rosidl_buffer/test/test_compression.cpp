@@ -382,8 +382,7 @@ TEST(Compression, PlainDecoders)
 /// The gpu mode: a CPU encoder gets the bytes of a cuda buffer, copied in its thread.
 TEST(Compression, CudaInputToTheCpu)
 {
-  int devices = 0;
-  if (cudaGetDeviceCount(&devices) != cudaSuccess || devices == 0) {
+  if (!cuda_device()) {
     GTEST_SKIP() << "no CUDA device";
   }
   const auto img = picture("rgb8");

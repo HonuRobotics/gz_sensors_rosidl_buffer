@@ -252,7 +252,12 @@
 // refined to the data as that plugin does; rgb and integers exact; <cloudini_compression>
 // zstd | lz4). <nonfinite>keep</nonfinite> keeps +-inf (sky, no return) exact, in raw
 // chunks; nan turns them into NaN, 5 to 9 times smaller; see cloudini_encoder.hpp. The
-// on-demand clouds render for a cloudini subscriber too.
+// on-demand clouds render for a cloudini subscriber too. <encoder>: in the gpu mode with
+// cuda storage, auto (default) and gpu take the GPU cloudini encoder (cloudini_gpu.hpp:
+// stage 1 in CUDA kernels reading the cloud's cuda_buffer, only its output, 1.5 to 7
+// times smaller, copied to the CPU for ZSTD / LZ4; same format and decoded values as the
+// CPU encoder); cpu (or a build without CUDA) copies the cloud to the CPU, in the worker
+// thread, for the CPU encoder.
 //
 // The world must load the Sensors system (gz-sim-sensors-system) before this one:
 // these sensors render in its events::Render callback (render thread, after Gazebo's
@@ -1910,13 +1915,32 @@ private:
     if (o.kind == Kind::kCloudFromRays || o.kind == Kind::kCloudFromDepth ||
       o.kind == Kind::kCloudFromDepthGray)
     {
-      // cloudini on the CPU (in the gpu mode, from a copy made in the worker thread).
-      if (set.encoder == "gpu") {
+      // cloudini with stage 1 on the GPU when the cloud is a cuda_buffer (gpu mode, cuda
+      // storage) and the encoder is auto or gpu; else on the CPU (in the gpu mode, from a
+      // copy made in the worker thread).
+      const bool gpu_input = mode_ == "gpu" && storage_ == "cuda";
+      const bool gpu = set.encoder != "cpu" && gpu_input && compression::have_cloudini_gpu();
+      if (set.encoder == "gpu" && !gpu) {
         gzwarn << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": " << raw
-               << ": no GPU cloudini encoder yet, using the CPU one\n";
+               << ": the GPU cloudini encoder needs "
+               << (compression::have_cloudini_gpu() ? "the gpu mode with cuda storage" :
+        "a build with cuda_buffer and a CUDA compiler") << ", using the CPU one\n";
       }
-      encoder = std::make_unique<compression::CloudiniCpuEncoder>(
-        compression::cloudini_settings(set));
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CLOUDINI_GPU
+      if (gpu) {
+        try {
+          encoder = std::make_unique<compression::CloudiniGpuOutputEncoder>(
+            compression::cloudini_settings(set));
+        } catch (const std::exception & e) {
+          gzwarn << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": " << raw
+                 << ": no GPU cloudini encoder (" << e.what() << "), using the CPU one\n";
+        }
+      }
+#endif
+      if (!encoder) {
+        encoder = std::make_unique<compression::CloudiniCpuEncoder>(
+          compression::cloudini_settings(set));
+      }
       sink = std::make_unique<compression::CompressedCloudSink>(*node_, raw, qos);
     } else {
       // A labels map is data: lossless. The GPU encoder (nvJPEG) where the frames are

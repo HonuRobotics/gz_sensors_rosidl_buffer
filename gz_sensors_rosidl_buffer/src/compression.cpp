@@ -14,10 +14,11 @@
 
 #include "compression.hpp"
 
+#include <time.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstring>
-#include <ctime>
 #include <exception>
 #include <stdexcept>
 #include <sstream>
@@ -47,7 +48,8 @@ uint64_t micros(Clock::duration d)
   return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(d).count());
 }
 
-/// The calling thread's CPU time, microseconds.
+// The calling thread's CPU time: what a job costs the CPU, without its waits (a GPU
+// encoder's blocking waits on its stream).
 uint64_t thread_cpu_us()
 {
   timespec t{};
@@ -271,10 +273,12 @@ void Channel::run(Input && in)
     sink_->publish(in, std::move(payload_), format);
     payload_ = std::vector<uint8_t>();
     const double copy_ms = in.copy_ms();
-    stats_.cpu_us += thread_cpu_us() - cpu0;
     stats_.published++;
     stats_.bytes_in += in.size();
     stats_.bytes_out += out_bytes;
+    stats_.cpu_us += thread_cpu_us() - cpu0;
+    stats_.to_host += encoder_->device_input() ? encoder_->copied_to_host() :
+      (in.backend() == "cpu" ? 0 : in.size());
     stats_.copy_us += static_cast<uint64_t>(copy_ms * 1000.0);
     stats_.encode_us += micros(t1 - t0) - static_cast<uint64_t>(copy_ms * 1000.0);
     if (!logged_first_) {
@@ -305,7 +309,7 @@ std::string Channel::report()
   const uint64_t now[7] = {stats_.published, stats_.dropped, stats_.encode_us, stats_.copy_us,
     stats_.latency_us, stats_.post_ns, stats_.cpu_us};
   const uint64_t posted = stats_.posted;
-  const uint64_t bytes[2] = {stats_.bytes_in, stats_.bytes_out};
+  const uint64_t bytes[3] = {stats_.bytes_in, stats_.bytes_out, stats_.to_host};
   const uint64_t n = now[0] - reported_[0];
   if (n == 0 && now[1] == reported_[1]) {
     return "";
@@ -319,8 +323,11 @@ std::string Channel::report()
     if (now[3] != reported_[3]) {
       m << " + copy to CPU " << (now[3] - reported_[3]) / 1000.0 / n << " ms";
     }
-    m << " (worker CPU " << (now[6] - reported_[6]) / 1000.0 / n << " ms)";
-    m << ", post to publish " << (now[4] - reported_[4]) / 1000.0 / n << " ms, ratio 1:"
+    m << " (CPU " << (now[6] - reported_[6]) / 1000.0 / n << " ms";
+    if (bytes[2] != reported_bytes_[2]) {
+      m << ", " << (bytes[2] - reported_bytes_[2]) / 1024.0 / n << " KB from the device";
+    }
+    m << "), post to publish " << (now[4] - reported_[4]) / 1000.0 / n << " ms, ratio 1:"
       << static_cast<double>(bytes[0] - reported_bytes_[0]) /
       std::max<uint64_t>(1, bytes[1] - reported_bytes_[1]);
   }
@@ -330,7 +337,7 @@ std::string Channel::report()
   }
   reported_posted_ = posted;
   std::copy(now, now + 7, reported_);
-  std::copy(bytes, bytes + 2, reported_bytes_);
+  std::copy(bytes, bytes + 3, reported_bytes_);
   return m.str();
 }
 

@@ -70,6 +70,29 @@ void CloudiniEncoder::fill(
   out.format = "cloudini";
 }
 
+Cloudini::EncodingInfo CloudiniEncoder::encoding_info(
+  const sensor_msgs::msg::PointCloud2 & raw, const CloudiniSettings & settings)
+{
+  Cloudini::EncodingInfo info;
+  info.width = raw.width;
+  info.height = raw.height;
+  info.point_step = raw.point_step;
+  info.encoding_opt = Cloudini::EncodingOptions::LOSSY;
+  info.compression_opt = settings.lz4 ? Cloudini::CompressionOption::LZ4 :
+    Cloudini::CompressionOption::ZSTD;
+  info.use_threads = false;
+  info.version = 6;
+  for (const auto & f : raw.fields) {
+    Cloudini::PointField field;
+    field.name = f.name;
+    field.offset = f.offset;
+    field.type = static_cast<Cloudini::FieldType>(f.datatype);
+    field.resolution = Cloudini::defaultFieldResolution(field, settings.resolution);
+    info.fields.push_back(field);
+  }
+  return info;
+}
+
 void CloudiniEncoder::encode(
   const sensor_msgs::msg::PointCloud2 & raw, const uint8_t * data,
   point_cloud_interfaces::msg::CompressedPointCloud2 & out)
@@ -84,26 +107,7 @@ void CloudiniEncoder::encode(
   const sensor_msgs::msg::PointCloud2 & raw, const uint8_t * data, std::vector<uint8_t> & out)
 {
   const size_t size = size_t(raw.point_step) * raw.width * raw.height;
-
-  // What cloudini_ros's ConvertToEncodingInfo makes of the message, but the options above.
-  Cloudini::EncodingInfo info;
-  info.width = raw.width;
-  info.height = raw.height;
-  info.point_step = raw.point_step;
-  info.encoding_opt = Cloudini::EncodingOptions::LOSSY;
-  info.compression_opt = settings_.lz4 ? Cloudini::CompressionOption::LZ4 :
-    Cloudini::CompressionOption::ZSTD;
-  info.use_threads = false;
-  info.version = 6;
-  for (const auto & f : raw.fields) {
-    Cloudini::PointField field;
-    field.name = f.name;
-    field.offset = f.offset;
-    field.type = static_cast<Cloudini::FieldType>(f.datatype);
-    field.resolution = Cloudini::defaultFieldResolution(field, settings_.resolution);
-    info.fields.push_back(field);
-  }
-
+  Cloudini::EncodingInfo info = encoding_info(raw, settings_);
   if (settings_.nonfinite_nan) {
     // +-inf -> NaN in the lossy float fields, on a copy (the raw message may be published
     // with these same bytes). Packed colors are bits, not numbers: left alone.
