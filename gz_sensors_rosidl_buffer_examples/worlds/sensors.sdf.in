@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!-- Copyright 2026 Honu Robotics. Licensed under the Apache License, Version 2.0.
 
-     A camera, an RGB-D camera and a lidar on a rig, published in ROS 2 by
+     A camera, an RGB-D camera, a 3D lidar and a 2D lidar on a rig, published in ROS 2 by
      gz_sensors_rosidl_buffer. launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
 <sdf version="1.9">
   <world name="sensors">
@@ -40,6 +40,15 @@
         <vertical_samples>16</vertical_samples>
         <vertical_min_angle>-0.26</vertical_min_angle><vertical_max_angle>0.26</vertical_max_angle>
         <near>0.1</near><far>30</far>
+      </lidar>
+      <!-- A 2D lidar: its LaserScan on /laser/scan, and its points on /laser/points. -->
+      <lidar name="laser">
+        <parent>rig::link</parent>
+        <pose>0.15 0 0.1 0 0 0</pose>
+        <samples>720</samples><min_angle>-2.35619</min_angle><max_angle>2.35619</max_angle>
+        <vertical_samples>1</vertical_samples>
+        <near>0.1</near><far>12</far>
+        <laser_scan>true</laser_scan>
       </lidar>
     </plugin>
 
