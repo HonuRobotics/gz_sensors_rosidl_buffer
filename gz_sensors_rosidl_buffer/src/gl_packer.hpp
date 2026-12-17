@@ -84,6 +84,10 @@ public:
   /// Bytes of a converted image, read back through GL (for checking).
   static std::vector<uint8_t> read(unsigned int tex, Kind kind, int elements, int rows);
 
+  /// Range and intensity of the `elements` rays of row `row` of a GPU lidar texture
+  /// (RGBA32F), read back to the CPU: 2 floats per ray. Empty on a GL error.
+  static std::vector<float> read_rays_row(unsigned int tex, int row, int elements);
+
   /// What the source texture of each kind's first conversion looked like.
   const std::string & source_info(Kind kind) const {return src_info_[kind];}
 

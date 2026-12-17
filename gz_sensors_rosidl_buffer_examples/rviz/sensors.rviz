@@ -23,6 +23,15 @@ Visualization Manager:
       Size (Pixels): 3
       Color Transformer: AxisColor
       Axis: Z
+    - Class: rviz_default_plugins/LaserScan
+      Name: Laser scan
+      Enabled: true
+      Topic:
+        Value: /laser/scan
+      Style: Points
+      Size (Pixels): 4
+      Color Transformer: FlatColor
+      Color: 255; 85; 0
     - Class: rviz_default_plugins/Image
       Name: Camera
       Enabled: true

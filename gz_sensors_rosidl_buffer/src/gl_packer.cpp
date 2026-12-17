@@ -433,31 +433,64 @@ void GlPacker::finish()
   glDeleteSync(sync);
 }
 
+namespace
+{
+
+/// Packs pixels into client memory with no padding, row length or skips, whatever
+/// the context had set, and restores the context's settings when it goes.
+class TightPacking
+{
+public:
+  TightPacking()
+  {
+    for (int i = 0; i < 8; ++i) {
+      glGetIntegerv(kParams[i], &saved_[i]);
+      glPixelStorei(kParams[i], i == 0 ? 1 : 0);
+    }
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack_buffer_);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    while (glGetError() != GL_NO_ERROR) {}
+  }
+  ~TightPacking()
+  {
+    for (int i = 0; i < 8; ++i) {
+      glPixelStorei(kParams[i], saved_[i]);
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, pack_buffer_);
+  }
+
+private:
+  static constexpr GLenum kParams[8] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH,
+    GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS, GL_PACK_IMAGE_HEIGHT, GL_PACK_SKIP_IMAGES,
+    GL_PACK_SWAP_BYTES, GL_PACK_LSB_FIRST};
+  GLint saved_[8];
+  GLint pack_buffer_ = 0;
+};
+
+}  // namespace
+
 std::vector<uint8_t> GlPacker::read(unsigned int tex, Kind kind, int elements, int rows)
 {
   std::vector<uint8_t> out(static_cast<size_t>(elements) * element_bytes(kind) * rows);
-  // Pack with no padding, row length or skips, whatever the context had set.
-  const GLenum params[] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS,
-    GL_PACK_SKIP_PIXELS, GL_PACK_IMAGE_HEIGHT, GL_PACK_SKIP_IMAGES, GL_PACK_SWAP_BYTES,
-    GL_PACK_LSB_FIRST};
-  GLint saved[8];
-  for (int i = 0; i < 8; ++i) {
-    glGetIntegerv(params[i], &saved[i]);
-    glPixelStorei(params[i], i == 0 ? 1 : 0);
-  }
-  GLint pack_buffer = 0;
-  glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack_buffer);
-  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-  while (glGetError() != GL_NO_ERROR) {}
+  TightPacking packing;
   glGetTextureImage(tex, 0, GL_RGBA, GL_UNSIGNED_BYTE, static_cast<GLsizei>(out.size()),
     out.data());
   if (glGetError() != GL_NO_ERROR) {
     out.clear();
   }
-  for (int i = 0; i < 8; ++i) {
-    glPixelStorei(params[i], saved[i]);
+  return out;
+}
+
+std::vector<float> GlPacker::read_rays_row(unsigned int tex, int row, int elements)
+{
+  // Only the red (range) and green (intensity) channels of one row: 8 bytes a ray.
+  std::vector<float> out(static_cast<size_t>(elements) * 2);
+  TightPacking packing;
+  glGetTextureSubImage(tex, 0, 0, row, 0, elements, 1, 1, GL_RG, GL_FLOAT,
+    static_cast<GLsizei>(out.size() * sizeof(float)), out.data());
+  if (glGetError() != GL_NO_ERROR) {
+    out.clear();
   }
-  glBindBuffer(GL_PIXEL_PACK_BUFFER, pack_buffer);
   return out;
 }
 

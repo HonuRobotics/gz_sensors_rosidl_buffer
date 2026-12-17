@@ -13,6 +13,7 @@ through the CPU.
 |---|---|
 | `gz_sensors_rosidl_buffer` | The Gazebo system `gz_sensors_rosidl_buffer::RosidlBufferSensors` |
 | `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D and a depth camera and a lidar, and its launch file |
+| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a 3D lidar and a 2D lidar, and its launch file |
 | `gz_sensors_rosidl_buffer_tools` | A probe for measuring sensor plugins: the simulation clock against the wall clock, and the cost of a render event subscriber |
 
 Contents: [Sensors and messages](#sensors-and-messages) · [Modes](#modes) · [Build](#build) ·
@@ -30,6 +31,15 @@ uses them works unchanged:
 | `<rgbd_camera>` | `/<name>/image`, `/<name>/depth` | `sensor_msgs/Image`, `rgb8` and `32FC1` |
 | `<depth_camera>` | `/<name>/depth` | `sensor_msgs/Image`, `32FC1` |
 | `<lidar>` | `/<name>/points` | `sensor_msgs/PointCloud2`: x, y, z, intensity, ring |
+| `<lidar>` with `<laser_scan>true</laser_scan>` | also `/<name>/scan` (`<scan_topic>`) | `sensor_msgs/LaserScan` |
+
+The LaserScan is the one `ros_gz_bridge` makes of a Gazebo `gpu_lidar`: the middle ring
+(`vertical_samples / 2`, the only one of a 2D lidar), `range_min`/`range_max` from
+`<near>`/`<far>`, ranges clamped as Gazebo does (into `[near, far]`; no return within
+`<far>` stays `+inf`; NaN becomes `range_max`), `time_increment` and `scan_time` 0. Its
+`ranges` and `intensities` are `float32[]`, not `rosidl::Buffer`s, so they are always in
+CPU memory: in the `gpu` mode that ring alone is read back from the GPU (8 bytes a ray:
+5.8 kB a frame for 720 rays), while the lidar's point cloud stays on the GPU.
 
 A depth camera renders depth alone, skipping the color passes an RGB-D camera renders. It
 publishes no point cloud: Gazebo's depth camera also has `<topic>/points`, but its color is the
@@ -47,6 +57,11 @@ A sensor with a `<parent>` link moves with it, and its pose is published in `/tf
   `qc_buffer` each row of a message must be a multiple of 64 bytes (the storage is imported
   into GL as a dma-buf): camera widths that are multiples of 64 pixels (16 for a depth
   camera), lidars with a multiple of 8 samples.
+  (`<storage>`); a LaserScan, which has no `rosidl::Buffer`, is read back (one ring). The
+  first frame of each sensor is checked against a CPU read back. With `qc_buffer` each row
+  of a message must be a multiple of 64 bytes (the storage is imported into GL as a
+  dma-buf): camera widths that are multiples of 64 pixels, lidars with a multiple of 8
+  samples.
 
 What the `gpu` mode does with each frame, in Gazebo's render thread:
 
@@ -132,6 +147,9 @@ source ~/ws/install/setup.bash
 
 The example world has a camera (1280 x 720), an RGB-D camera and a depth camera (640 x 480)
 and a lidar (1800 x 16) on a rig, looking at a few shapes, all at 30 Hz.
+The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a lidar
+(1800 x 16) and a 2D lidar with a LaserScan (720 rays over 270 degrees) on a rig, looking
+at a few shapes, all at 30 Hz.
 
 ```bash
 # cpu mode, with Gazebo's window
@@ -153,11 +171,14 @@ ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=gpu storag
 | `storage` | `cuda`, `qc` (gpu mode) | `cuda` |
 | `headless` | `true`: only the server, rendering without a display | `false` |
 | `rviz` | `true`: RViz with the four images and the point cloud (`rviz/sensors.rviz`) | `false` |
+| `rviz` | `true`: RViz with the three images, the point cloud and the laser scan (`rviz/sensors.rviz`) | `false` |
 
 In another terminal (sourced the same way):
 
 ```bash
 ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /depth/depth /lidar/points
+ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /lidar/points
+                                      # /laser/points /laser/scan
 ros2 topic hz /camera/image           # about 30 Hz
 ros2 topic echo --once /lidar/points --field fields
 ros2 run tf2_ros tf2_echo link lidar  # the sensors' poses on /tf_static

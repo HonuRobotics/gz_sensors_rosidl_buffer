@@ -42,6 +42,8 @@
 //       <vertical_samples>32</vertical_samples>
 //       <vertical_min_angle>-0.26</vertical_min_angle><vertical_max_angle>0.26</vertical_max_angle>
 //       <near>0.1</near><far>30</far>
+//       <laser_scan>true</laser_scan>         <!-- optional: also sensor_msgs/LaserScan -->
+//       <scan_topic>/lidar0/scan</scan_topic>  <!-- optional, default /<name>/scan -->
 //     </lidar>
 //   </plugin>
 //
@@ -58,6 +60,14 @@
 // gives the point cloud of a gpu_lidar (x, y, z, intensity, ring; 24-byte points).
 // The depth_camera has no point cloud: Gazebo's colors it with the depth as gray,
 // scaled by each frame's farthest point, and needs the color passes rendered.
+// rgbd_camera gives the color and depth images of one depth camera render, a lidar
+// gives the point cloud of a gpu_lidar (x, y, z, intensity, ring; 24-byte points)
+// and, with <laser_scan>, the LaserScan ros_gz_bridge makes of a gpu_lidar's scan: its
+// middle ring (vertical_samples / 2; the only one of a 2D lidar), ranges clamped as
+// gz-sensors' Lidar does (NaN -> far, finite ranges into [near, far], +-inf kept),
+// time_increment and scan_time 0. LaserScan has no rosidl::Buffer (ranges and
+// intensities are float32[], always CPU memory): in the gpu mode that one ring is read
+// back from the GPU (8 bytes a ray), the point cloud still stays on the GPU.
 //
 // A sensor with a <parent> link moves with it (it is a child of the link's visual in
 // the render scene, as Gazebo's sensors are) and the plugin publishes its pose in
@@ -79,6 +89,7 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -117,6 +128,7 @@
 #include "gl_packer.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/image.hpp"
+#include "sensor_msgs/msg/laser_scan.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 #include "sensor_msgs/msg/point_field.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
@@ -237,6 +249,8 @@ struct Config
   // lidar
   int samples = 1800, vertical_samples = 1;
   double min_angle = -M_PI, max_angle = M_PI, vertical_min = 0, vertical_max = 0;
+  bool laser_scan = false;
+  std::string scan_topic;
 };
 
 }  // namespace
@@ -261,6 +275,7 @@ public:
       for (auto & o : s->outputs) {
         o.pub.reset();
       }
+      s->scan_pub.reset();
     }
     tf_static_.reset();
     node_.reset();
@@ -312,6 +327,10 @@ public:
         const std::string suffix = c.type == "lidar" ? "/points" :
           c.type == "depth_camera" ? "/depth" : "/image";
         c.topic = el->Get<std::string>("topic", "/" + c.name + suffix).first;
+        if (c.type == "lidar") {
+          c.laser_scan = el->Get<bool>("laser_scan", false).first;
+          c.scan_topic = el->Get<std::string>("scan_topic", "/" + c.name + "/scan").first;
+        }
         // rgb8 rows are packed into 4-byte texels; 32FC1 rows always fit.
         const bool rgb = c.type == "camera" || c.type == "rgbd_camera";
         if (rgb && (c.width * 3) % 4 != 0) {
@@ -412,6 +431,9 @@ private:
     // Latest CPU readback (depth frame, rgb point cloud, lidar frame).
     std::vector<float> depth_frame, cloud_frame, rays_frame;
     bool checked = false;
+    // LaserScan of a lidar (<laser_scan>): not a rosidl::Buffer, so not an Output.
+    rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr scan_pub;
+    bool scan_checked = false;
   };
 
   // --- setup --------------------------------------------------------------
@@ -521,6 +543,15 @@ private:
           static_cast<float>((c.vertical_max - c.vertical_min) / (o.rows - 1)) : 0.f;
         s->geometry = {static_cast<float>(c.min_angle), hstep,
           static_cast<float>(c.vertical_min), vstep};
+        if (c.laser_scan) {
+          s->scan_pub = node_->create_publisher<sensor_msgs::msg::LaserScan>(c.scan_topic, 3);
+          if (mode_ == "gpu") {
+            gzmsg << "[gz_sensors_rosidl_buffer] " << c.name << ": " << c.scan_topic
+                  << " (LaserScan) has no rosidl::Buffer field: in the gpu mode its ring "
+                  << o.rows / 2 << " is read back to the CPU (" << o.elements * 8
+                  << " bytes a frame)\n";
+          }
+        }
       }
       sensors_.push_back(std::move(s));
     }
@@ -601,6 +632,9 @@ private:
         const auto t1 = Clock::now();
         for (size_t i = 0; i < s->outputs.size(); ++i) {
           publish(*s, s->outputs[i], sim_ns);
+        }
+        if (s->scan_pub) {
+          publish_scan(*s, sim_ns);
         }
         const auto t2 = Clock::now();
         timing_[0] += std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -689,6 +723,74 @@ private:
       std::static_pointer_cast<rclcpp::Publisher<sensor_msgs::msg::Image>>(o.pub)
       ->publish(std::move(msg));
     }
+  }
+
+  /// The middle ring of a lidar as ros_gz_bridge makes a LaserScan of a gpu_lidar:
+  /// from the CPU readback, or (gpu mode) from that one row of the lidar texture.
+  void publish_scan(Sensor & s, int64_t sim_ns)
+  {
+    const Output & cloud = s.outputs.front();
+    const int count = cloud.elements;
+    const int ring = cloud.rows / 2;
+    // Range and intensity of each ray of the ring.
+    std::vector<float> rays;
+    auto from_readback = [&]() {
+        std::vector<float> out(static_cast<size_t>(count) * 2, NAN);
+        for (int i = 0; i < count; ++i) {
+          const size_t idx = (static_cast<size_t>(ring) * count + i) * 3;
+          if (idx + 1 < s.rays_frame.size()) {
+            out[i * 2] = s.rays_frame[idx];
+            out[i * 2 + 1] = s.rays_frame[idx + 1];
+          }
+        }
+        return out;
+      };
+    if (mode_ == "cpu") {
+      rays = from_readback();
+    } else {
+      // The point cloud's conversion found the row order on the first frame.
+      const int row = cloud.flip.value_or(false) ? cloud.rows - 1 - ring : ring;
+      rays = GlPacker::read_rays_row(source(s), row, count);
+      if (rays.empty()) {
+        throw std::runtime_error(s.cfg.name + ": cannot read the lidar texture back");
+      }
+    }
+    auto msg = header<sensor_msgs::msg::LaserScan>(s, sim_ns);
+    const auto & c = s.cfg;
+    msg->angle_min = static_cast<float>(c.min_angle);
+    msg->angle_max = static_cast<float>(c.max_angle);
+    msg->angle_increment = s.geometry.angle_step;
+    // Not in gz::msgs::LaserScan: ros_gz_bridge sets them to 0.
+    msg->time_increment = 0.0f;
+    msg->scan_time = 0.0f;
+    msg->range_min = static_cast<float>(c.near);
+    msg->range_max = static_cast<float>(c.far);
+    msg->ranges.resize(count);
+    msg->intensities.resize(count);
+    for (int i = 0; i < count; ++i) {
+      // As gz::sensors::Lidar::Clamp (the ray texture is not clamped: SetClamp(false)).
+      double r = rays[i * 2];
+      if (std::isnan(r)) {
+        r = c.far;
+      } else if (std::isfinite(r)) {
+        r = std::clamp(r, c.near, c.far);
+      }
+      msg->ranges[i] = static_cast<float>(r);
+      msg->intensities[i] = rays[i * 2 + 1];
+    }
+    if (mode_ == "gpu" && !s.scan_checked) {
+      // This frame was also read back (PostRender): compare the ring with it.
+      const std::vector<float> expected = from_readback();
+      Bytes a(rays.size() * 4), b(expected.size() * 4);
+      std::memcpy(a.data(), rays.data(), a.size());
+      std::memcpy(b.data(), expected.data(), b.size());
+      gzmsg << "[gz_sensors_rosidl_buffer] " << c.name << " LaserScan ring " << ring
+            << " (row " << (cloud.flip.value_or(false) ? cloud.rows - 1 - ring : ring)
+            << " of the texture): first message: " << mismatches(a, b, true, 1e-5f) << " of "
+            << rays.size() << " floats differ from the CPU readback\n";
+      s.scan_checked = true;
+    }
+    s.scan_pub->publish(std::move(msg));
   }
 
   /// The message bytes from the CPU readback (camera: read back here).
