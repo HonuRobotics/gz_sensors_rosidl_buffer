@@ -261,7 +261,7 @@ cell is the mean of 3 runs of 30 s.
 | 8 | 0.92 | 0.50 | 0.48 | 0.77 | 0.98 | 1.00 |
 | 16 | 0.48 | 0.34 | 0.32 | 0.63 | 0.59 | 1.00 |
 
-**RGB-D cameras, 640x480 at 30 Hz** (image, depth and point cloud)
+**RGB-D cameras, 640x480 at 30 Hz** (image and depth)
 
 | RGB-D cameras | bridge | cpu | gpu | cpu, on demand | gpu, on demand |
 |---|---|---|---|---|---|
