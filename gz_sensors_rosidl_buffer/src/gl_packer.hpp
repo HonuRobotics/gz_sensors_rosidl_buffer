@@ -54,6 +54,9 @@ struct LidarGeometry
 ///   kLabelsFromSegmentation  segmentation camera texture rendered as a labels map
 ///                    (RGBA8) -> rgb8 labels map, as gz-rendering computes it from the
 ///                    colored map (background label 0 in every channel), 3 bytes/pixel.
+///   kRgbBoxesFromCamera  as kRgbFromCamera, with the pixels an overlay (RGB8, in
+///                    message row order) sets replaced by the overlay's: the boxes
+///                    gz-sensors' BoundingBoxCameraSensor draws on its image.
 ///
 /// Every call needs the render thread's GL context to be current. The GL state a
 /// draw changes is restored afterwards, so Ogre's own state tracking stays valid.
@@ -63,7 +66,8 @@ public:
   enum Kind
   {
     kRgbFromCamera = 0, kRgbFromDepth, kDepthFromDepth, kCloudFromRays, kCloudFromDepth,
-    kMono16FromThermal, kMono8FromThermal, kLabelsFromSegmentation, kKinds
+    kMono16FromThermal, kMono8FromThermal, kLabelsFromSegmentation, kRgbBoxesFromCamera,
+    kKinds
   };
 
   /// Bytes per element (pixel or point) of the output of a conversion.
@@ -85,10 +89,20 @@ public:
     int fd, Kind kind, int elements, int rows, std::string & error);
 
   /// Convert `src` (elements x rows) into `dst`. `flip` reverses the row order.
-  /// Returns false and sets `error` on a GL error.
+  /// `overlay` is the overlay texture of kRgbBoxesFromCamera. Returns false and sets
+  /// `error` on a GL error.
   bool convert(
     Kind kind, unsigned int src, int elements, int rows, bool flip, unsigned int dst,
-    std::string & error, const Rays & rays = Rays());
+    std::string & error, const Rays & rays = Rays(), unsigned int overlay = 0);
+
+  /// An overlay texture for kRgbBoxesFromCamera: RGB8, width x height, all zero
+  /// (no pixel replaced).
+  static unsigned int make_overlay(int width, int height);
+
+  /// Upload rows [`first`, `first` + `count`) of `rgb` (width x height RGB8, tightly
+  /// packed, message row order) into the overlay texture.
+  static void upload_overlay(
+    unsigned int tex, int width, const uint8_t * rgb, int first, int count);
 
   /// Wait until the GPU has finished every command issued so far.
   void finish();
@@ -107,7 +121,7 @@ private:
   struct Program
   {
     unsigned int id = 0;
-    int src = -1, size = -1, flip = -1, rays = -1;
+    int src = -1, size = -1, flip = -1, rays = -1, overlay = -1;
   };
 
   unsigned int framebuffer_for(unsigned int texture);

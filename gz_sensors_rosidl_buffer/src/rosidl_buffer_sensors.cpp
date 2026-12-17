@@ -54,6 +54,10 @@
 //       (same elements as camera, but anti_aliasing; <topic> defaults to /<name>)
 //       <segmentation_type>semantic</segmentation_type>  <!-- semantic | panoptic (instance) -->
 //     </segmentation_camera>
+//     <bounding_box_camera name="cam2">        <!-- rgb8 /<name>/image, boxes /<name>/boxes -->
+//       (same elements as camera; anti_aliasing defaults to 0, as the sensor's camera)
+//       <box_type>2d</box_type>  <!-- 2d (visible_2d) | full_2d | 3d, as Gazebo's <box_type> -->
+//     </bounding_box_camera>
 //     <lidar name="lidar0">                    <!-- sensor_msgs/PointCloud2 /<name>/points -->
 //       <pose>0 0 1 0 0 0</pose>
 //       <samples>1800</samples><min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle>
@@ -116,6 +120,13 @@
 // semantic, every pixel of the labels map is its item's label (R = G = B); panoptic, the
 // item's instance (R low byte, G high byte) and label (B). Labels come from Gazebo's Label
 // system (gz-sim-label-system, <label> 0-255); unlabeled items and the background are 0.
+// A bounding_box_camera is gz-sensors' BoundingBoxCameraSensor: a camera image with the
+// boxes drawn on it in green, and the boxes of the objects with a label (gz-sim's Label
+// system) in vision_msgs/Detection2DArray (2d, full_2d: pixels) or Detection3DArray (3d:
+// in the camera's view frame, x right, y up, z backwards), as ros_gz_bridge converts
+// them. gz-rendering computes the boxes on the CPU, so they are published from the CPU
+// in both modes; in the gpu mode the image, boxes drawn, stays on the GPU. It needs
+// vision_msgs at build time (GZ_SENSORS_ROSIDL_BUFFER_HAVE_VISION_MSGS).
 //
 // A sensor with a <parent> link moves with it (it is a child of the link's visual in
 // the render scene, as Gazebo's sensors are) and the plugin publishes its pose in
@@ -164,8 +175,10 @@
 #include <OgreTextureGpuManager.h>
 
 #include <gz/common/Console.hh>
+#include <gz/math/Color.hh>
 #include <gz/math/Pose3.hh>
 #include <gz/plugin/Register.hh>
+#include <gz/rendering/BoundingBoxCamera.hh>
 #include <gz/rendering/Camera.hh>
 #include <gz/rendering/DepthCamera.hh>
 #include <gz/rendering/GpuRays.hh>
@@ -190,6 +203,10 @@
 #include "sensor_msgs/msg/point_field.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "tf2_ros/static_transform_broadcaster.hpp"
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_VISION_MSGS
+#include "vision_msgs/msg/detection2_d_array.hpp"
+#include "vision_msgs/msg/detection3_d_array.hpp"
+#endif
 
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
 #include <cuda_gl_interop.h>
@@ -378,7 +395,7 @@ void make_lens(const sdf::ElementConstPtr & el, gz::rendering::CameraLens & lens
 struct Config
 {
   std::string type;  // camera | rgbd_camera | depth_camera | wide_angle_camera | lidar |
-  // thermal_camera | segmentation_camera
+  // thermal_camera | segmentation_camera | bounding_box_camera
   std::string name;
   std::string parent;  // <model>::<link>, empty: the world
   gz::math::Pose3d pose;
@@ -388,6 +405,8 @@ struct Config
   bool points = true;  // rgbd_camera: also publish the point cloud
   std::string topic;
   bool panoptic = false;  // segmentation_camera
+  // bounding_box_camera
+  gz::rendering::BoundingBoxType box_type = gz::rendering::BoundingBoxType::BBT_VISIBLEBOX2D;
   // lidar
   int samples = 1800, vertical_samples = 1;
   double min_angle = -M_PI, max_angle = M_PI, vertical_min = 0, vertical_max = 0;
@@ -426,6 +445,7 @@ public:
         o.pub.reset();
       }
       s->scan_pub.reset();
+      s->boxes_pub.reset();
     }
     tf_static_.reset();
     node_.reset();
@@ -463,12 +483,34 @@ public:
     }
     for (const char * type :
       {"camera", "rgbd_camera", "depth_camera", "wide_angle_camera", "lidar",
-        "thermal_camera", "segmentation_camera"})
+        "thermal_camera", "segmentation_camera", "bounding_box_camera"})
     {
       for (auto el = sdf->FindElement(type); el; el = el->GetNextElement(type)) {
         Config c;
         c.type = type;
         c.name = el->Get<std::string>("name");
+#ifndef GZ_SENSORS_ROSIDL_BUFFER_HAVE_VISION_MSGS
+        if (c.type == "bounding_box_camera") {
+          gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": this build has no "
+                << "bounding_box_camera: it needs vision_msgs when the plugin is built\n";
+          continue;
+        }
+#endif
+        if (c.type == "bounding_box_camera") {
+          // As gz-sensors' BoundingBoxCameraSensor reads <box_type>.
+          const auto box = el->Get<std::string>("box_type", "2d").first;
+          if (box == "full_2d" || box == "full_box_2d") {
+            c.box_type = gz::rendering::BoundingBoxType::BBT_FULLBOX2D;
+          } else if (box == "2d" || box == "visible_2d" || box == "visible_box_2d") {
+            c.box_type = gz::rendering::BoundingBoxType::BBT_VISIBLEBOX2D;
+          } else if (box == "3d") {
+            c.box_type = gz::rendering::BoundingBoxType::BBT_BOX3D;
+          } else {
+            gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": unknown box_type [" << box
+                  << "] (2d, visible_2d, full_2d or 3d)\n";
+            continue;
+          }
+        }
         c.parent = el->Get<std::string>("parent", "").first;
         c.pose = el->Get<gz::math::Pose3d>("pose", gz::math::Pose3d()).first;
         c.width = el->Get<int>("width", c.width).first;
@@ -476,8 +518,10 @@ public:
         c.hfov = el->Get<double>("horizontal_fov", c.hfov).first;
         c.near = el->Get<double>("near", c.near).first;
         c.far = el->Get<double>("far", c.far).first;
-        // The defaults of gz-sensors' RGB-D, depth and wide angle camera sensors.
-        c.anti_aliasing = el->Get<int>("anti_aliasing", c.type == "camera" ? 4 : 2).first;
+        // The defaults of Gazebo's sensors: the RGB-D, depth and wide angle sensors' cameras
+        // have 2, the bounding box sensor's camera none.
+        const int aa = c.type == "camera" ? 4 : c.type == "bounding_box_camera" ? 0 : 2;
+        c.anti_aliasing = el->Get<int>("anti_aliasing", aa).first;
         if (c.type == "wide_angle_camera" && el->HasElement("lens")) {
           c.lens = el->FindElement("lens");
           c.env_texture_size = c.lens->Get<int>("env_texture_size", c.env_texture_size).first;
@@ -640,6 +684,14 @@ private:
     gz::rendering::ThermalCameraPtr thermal;
     // Segmentation: the colored map; in the gpu mode also the labels map.
     gz::rendering::SegmentationCameraPtr segmentation, labels;
+    gz::rendering::BoundingBoxCameraPtr boxes_camera;  // bounding_box_camera (and `camera`)
+    std::vector<gz::rendering::BoundingBox> boxes;  // its boxes in the latest frame
+    rclcpp::PublisherBase::SharedPtr boxes_pub;
+    // gpu mode: the boxes drawn as gz-sensors draws them, uploaded as the overlay of
+    // kRgbBoxesFromCamera; the rows the GPU copy has boxes in.
+    Bytes overlay;
+    unsigned int overlay_texture = 0;
+    int overlay_first = 0, overlay_end = 0;
     std::vector<Output> outputs;
     std::string source_texture;  // Ogre texture name (depth, wide angle, lidar, thermal)
     GlPacker::Rays geometry;
@@ -684,17 +736,32 @@ private:
       Sensor * sp = s.get();
       if (c.type == "camera") {
         s->camera = scene_->CreateCamera("rosidl_buffer_" + c.name);
-        s->camera->SetImageWidth(c.width);
-        s->camera->SetImageHeight(c.height);
-        s->camera->SetImageFormat(gz::rendering::PF_R8G8B8);
-        s->camera->SetAspectRatio(static_cast<double>(c.width) / c.height);
-        s->camera->SetHFOV(c.hfov);
-        s->camera->SetNearClipPlane(c.near);
-        s->camera->SetFarClipPlane(c.far);
-        s->camera->SetAntiAliasing(c.anti_aliasing);
-        s->camera->SetLocalPose(c.pose);
+        set_camera(*s->camera, c);
         parent->AddChild(s->camera);
         s->outputs.push_back(image_output(Kind::kRgbFromCamera, c, c.topic, "rgb8"));
+      } else if (c.type == "bounding_box_camera") {
+        // As gz-sensors' BoundingBoxCameraSensor: a bounding box camera for the boxes
+        // and a camera, at the same pose, for the image they are drawn on.
+        s->boxes_camera = scene_->CreateBoundingBoxCamera("rosidl_buffer_" + c.name);
+        set_camera(*s->boxes_camera, c);
+        s->boxes_camera->SetBoundingBoxType(c.box_type);
+        parent->AddChild(s->boxes_camera);
+        // Its PostRender computes the boxes only for a subscriber.
+        s->c1 = s->boxes_camera->ConnectNewBoundingBoxes(
+          [sp](const std::vector<gz::rendering::BoundingBox> & boxes) {sp->boxes = boxes;});
+        s->camera = scene_->CreateCamera("rosidl_buffer_" + c.name + "_rgbCamera");
+        set_camera(*s->camera, c);
+        parent->AddChild(s->camera);
+        s->outputs.push_back(image_output(Kind::kRgbBoxesFromCamera, c, "/" + c.name + "/image",
+          "rgb8"));
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_VISION_MSGS
+        const std::string boxes = "/" + c.name + "/boxes";
+        if (c.box_type == gz::rendering::BoundingBoxType::BBT_BOX3D) {
+          s->boxes_pub = node_->create_publisher<vision_msgs::msg::Detection3DArray>(boxes, 3);
+        } else {
+          s->boxes_pub = node_->create_publisher<vision_msgs::msg::Detection2DArray>(boxes, 3);
+        }
+#endif
       } else if (c.type == "rgbd_camera" || c.type == "depth_camera") {
         // As gz-sensors' RgbdCameraSensor and DepthCameraSensor: one depth camera gives
         // both images of the first, the depth image of the second.
@@ -914,6 +981,20 @@ private:
     return cam;
   }
 
+  /// The image properties of a camera sensor.
+  static void set_camera(gz::rendering::Camera & camera, const Config & c)
+  {
+    camera.SetImageWidth(c.width);
+    camera.SetImageHeight(c.height);
+    camera.SetImageFormat(gz::rendering::PF_R8G8B8);
+    camera.SetAspectRatio(static_cast<double>(c.width) / c.height);
+    camera.SetHFOV(c.hfov);
+    camera.SetNearClipPlane(c.near);
+    camera.SetFarClipPlane(c.far);
+    camera.SetAntiAliasing(c.anti_aliasing);
+    camera.SetLocalPose(c.pose);
+  }
+
   Output image_output(Kind kind, const Config & c, const std::string & topic,
     const std::string & encoding)
   {
@@ -974,6 +1055,9 @@ private:
         if (s->scan_pub) {
           publish_scan(*s, sim_ns);
         }
+        if (s->boxes_pub) {
+          publish_boxes(*s, sim_ns);
+        }
         const auto t2 = Clock::now();
         timing_[0] += std::chrono::duration<double, std::milli>(t1 - t0).count();
         timing_[1] += std::chrono::duration<double, std::milli>(t2 - t1).count();
@@ -1001,6 +1085,13 @@ private:
         s.segmentation->PostRender();
       }
       return;
+    }
+    if (s.boxes_camera) {
+      // PostRender reads the camera's labels back and computes the boxes (into
+      // s.boxes): on the CPU, in both modes.
+      s.boxes.clear();
+      s.boxes_camera->Render();
+      s.boxes_camera->PostRender();
     }
     if (s.camera) {
       s.camera->Render();
@@ -1153,6 +1244,59 @@ private:
     s.scan_pub->publish(std::move(msg));
   }
 
+  /// The boxes as ros_gz_bridge converts gz-sensors' messages: a detection per box,
+  /// its label as class_id with score 1, and no header of its own.
+  void publish_boxes(const Sensor & s, int64_t sim_ns)
+  {
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_VISION_MSGS
+    if (s.cfg.box_type == gz::rendering::BoundingBoxType::BBT_BOX3D) {
+      auto msg = header<vision_msgs::msg::Detection3DArray>(s, sim_ns);
+      msg->detections.resize(s.boxes.size());
+      for (size_t i = 0; i < s.boxes.size(); ++i) {
+        const auto & box = s.boxes[i];
+        auto & d = msg->detections[i];
+        d.results.resize(1);
+        d.results[0].hypothesis.class_id = std::to_string(box.Label());
+        d.results[0].hypothesis.score = 1.0;
+        d.bbox.center.position.x = box.Center().X();
+        d.bbox.center.position.y = box.Center().Y();
+        d.bbox.center.position.z = box.Center().Z();
+        d.bbox.center.orientation.x = box.Orientation().X();
+        d.bbox.center.orientation.y = box.Orientation().Y();
+        d.bbox.center.orientation.z = box.Orientation().Z();
+        d.bbox.center.orientation.w = box.Orientation().W();
+        d.bbox.size.x = box.Size().X();
+        d.bbox.size.y = box.Size().Y();
+        d.bbox.size.z = box.Size().Z();
+      }
+      std::static_pointer_cast<rclcpp::Publisher<vision_msgs::msg::Detection3DArray>>(
+        s.boxes_pub)->publish(std::move(msg));
+    } else {
+      auto msg = header<vision_msgs::msg::Detection2DArray>(s, sim_ns);
+      msg->detections.resize(s.boxes.size());
+      for (size_t i = 0; i < s.boxes.size(); ++i) {
+        const auto & box = s.boxes[i];
+        auto & d = msg->detections[i];
+        d.results.resize(1);
+        d.results[0].hypothesis.class_id = std::to_string(box.Label());
+        d.results[0].hypothesis.score = 1.0;
+        // Through the corners, as gz-sensors sends them and ros_gz_bridge takes them.
+        const auto min = box.Center() - box.Size() * 0.5;
+        const auto max = box.Center() + box.Size() * 0.5;
+        d.bbox.center.position.x = (min.X() + max.X()) / 2;
+        d.bbox.center.position.y = (min.Y() + max.Y()) / 2;
+        d.bbox.size_x = max.X() - min.X();
+        d.bbox.size_y = max.Y() - min.Y();
+      }
+      std::static_pointer_cast<rclcpp::Publisher<vision_msgs::msg::Detection2DArray>>(
+        s.boxes_pub)->publish(std::move(msg));
+    }
+#else
+    (void)s;
+    (void)sim_ns;
+#endif
+  }
+
   /// The message bytes from the CPU readback (camera: read back here).
   void fill_cpu(Sensor & s, const Output & o, uint8_t * out)
   {
@@ -1175,6 +1319,18 @@ private:
             o.elements, o.rows, gz::rendering::PF_R8G8B8, out, o.bytes());
           if (!s.camera->CopyTo(buffer)) {
             throw std::runtime_error("CopyTo failed");
+          }
+          break;
+        }
+      case Kind::kRgbBoxesFromCamera: {
+          gz::rendering::PixelBuffer buffer(
+            o.elements, o.rows, gz::rendering::PF_R8G8B8, out, o.bytes());
+          if (!s.camera->CopyTo(buffer)) {
+            throw std::runtime_error("CopyTo failed");
+          }
+          // As BoundingBoxCameraSensor::Update.
+          for (const auto & box : s.boxes) {
+            s.boxes_camera->DrawBoundingBox(out, gz::math::Color::Green, box);
           }
           break;
         }
@@ -1287,7 +1443,9 @@ private:
       const bool floats = o.kind == Kind::kCloudFromRays;
       size_t best = SIZE_MAX;
       for (bool f : {false, true}) {
-        if (!packer_.convert(o.kind, src, o.elements, o.rows, f, dst, error, s.geometry)) {
+        if (!packer_.convert(o.kind, src, o.elements, o.rows, f, dst, error, s.geometry,
+          s.overlay_texture))
+        {
           throw std::runtime_error(error);
         }
         const Bytes got = GlPacker::read(dst, o.kind, o.elements, o.rows);
@@ -1302,8 +1460,47 @@ private:
       }
       reference_[&o] = std::move(expected);
     }
-    if (!packer_.convert(o.kind, src, o.elements, o.rows, *o.flip, dst, error, s.geometry)) {
+    if (!packer_.convert(o.kind, src, o.elements, o.rows, *o.flip, dst, error, s.geometry,
+      s.overlay_texture))
+    {
       throw std::runtime_error(error);
+    }
+  }
+
+  /// The overlay of a bounding_box_camera's image: its boxes drawn by gz-rendering, as
+  /// on the CPU image, into a black image whose changed rows are uploaded (with the
+  /// rows of the previous frame's boxes, to clear them). Then the boxes are drawn
+  /// again in black, which clears that image for the next frame.
+  void update_overlay(Sensor & s, const Output & o)
+  {
+    if (!s.overlay_texture) {
+      s.overlay.assign(o.bytes(), 0);
+      s.overlay_texture = GlPacker::make_overlay(o.elements, o.rows);
+    }
+    int first = o.rows, end = 0;
+    for (const auto & box : s.boxes) {
+      s.boxes_camera->DrawBoundingBox(s.overlay.data(), gz::math::Color::Green, box);
+      if (s.cfg.box_type == gz::rendering::BoundingBoxType::BBT_BOX3D) {
+        // Lines between projected corners: anywhere in the image.
+        first = 0;
+        end = o.rows;
+      } else {
+        // The rows DrawBoundingBox draws a 2D box on.
+        const double half = box.Size().Y() / 2;
+        first = std::min(first, std::max(0, static_cast<int>(box.Center().Y() - half)));
+        end = std::max(end, std::min(o.rows, static_cast<int>(box.Center().Y() + half) + 1));
+      }
+    }
+    const int up_first = std::min(first, s.overlay_first);
+    const int up_end = std::max(end, s.overlay_end);
+    if (up_first < up_end) {
+      GlPacker::upload_overlay(s.overlay_texture, o.elements, s.overlay.data(), up_first,
+        up_end - up_first);
+    }
+    s.overlay_first = first;
+    s.overlay_end = end;
+    for (const auto & box : s.boxes) {
+      s.boxes_camera->DrawBoundingBox(s.overlay.data(), gz::math::Color::Black, box);
     }
   }
 
@@ -1331,6 +1528,9 @@ private:
   {
     ensure_gpu();
     const unsigned int src = source(s, o);
+    if (o.kind == Kind::kRgbBoxesFromCamera) {
+      update_overlay(s, o);
+    }
     const size_t bytes = o.bytes();
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
     if (storage_ == "cuda") {

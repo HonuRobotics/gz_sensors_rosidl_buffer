@@ -79,6 +79,10 @@ Visualization Manager:
       Enabled: true
       Topic:
         Value: /segmentation/colored_map
+      Name: Bounding boxes
+      Enabled: true
+      Topic:
+        Value: /boxes/image
   Global Options:
     Fixed Frame: link
     Background Color: 48; 48; 48

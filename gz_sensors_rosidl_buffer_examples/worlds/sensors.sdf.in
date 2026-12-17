@@ -10,6 +10,9 @@
      launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
      A camera, an RGB-D camera, a segmentation camera and a lidar on a rig, published in
      ROS 2 by gz_sensors_rosidl_buffer. launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
+     A camera, an RGB-D camera, a bounding box camera and a lidar on a rig, published in
+     ROS 2 by gz_sensors_rosidl_buffer. The shapes have labels (the Label system), for the
+     bounding box camera. launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
 <sdf version="1.9">
   <world name="sensors">
     <physics name="1ms" type="ignored">
@@ -67,6 +70,14 @@
         <horizontal_fov>1.2</horizontal_fov><near>0.1</near><far>20</far>
         <segmentation_type>semantic</segmentation_type>
       </segmentation_camera>
+      <!-- Needs a plugin built with vision_msgs. -->
+      <bounding_box_camera name="boxes">
+        <parent>rig::link</parent>
+        <pose>0.1 -0.15 0.3 0 0.1 0.3</pose>
+        <width>640</width><height>480</height>
+        <horizontal_fov>1.2</horizontal_fov><near>0.1</near><far>20</far>
+        <box_type>2d</box_type>
+      </bounding_box_camera>
       <lidar name="lidar">
         <parent>rig::link</parent>
         <pose>0 0 0.5 0 0 0</pose>
@@ -135,6 +146,7 @@
       </link>
       <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label">
         <label>10</label>
+        <label>1</label>
       </plugin>
     </model>
     <model name="green_cylinder">
@@ -151,6 +163,7 @@
       </link>
       <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label">
         <label>20</label>
+        <label>2</label>
       </plugin>
     </model>
     <model name="blue_sphere">
@@ -167,6 +180,7 @@
       </link>
       <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label">
         <label>30</label>
+        <label>3</label>
       </plugin>
     </model>
   </world>

@@ -17,6 +17,7 @@ through the CPU.
 | `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a wide angle camera and a lidar, and its launch file |
 | `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a lidar and a thermal camera, and its launch file |
 | `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a segmentation camera and a lidar, and its launch file |
+| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a bounding box camera and a lidar, and its launch file |
 | `gz_sensors_rosidl_buffer_tools` | A probe for measuring sensor plugins: the simulation clock against the wall clock, and the cost of a render event subscriber |
 
 Contents: [Sensors and messages](#sensors-and-messages) · [Modes](#modes) · [Build](#build) ·
@@ -36,6 +37,7 @@ uses them works unchanged:
 | `<wide_angle_camera>` | `/<name>/image` | `sensor_msgs/Image`, `rgb8` |
 | | `/<name>/points` | `sensor_msgs/PointCloud2`: x, y, z, rgb, organized (width x height) |
 | `<segmentation_camera>` | `/<name>/colored_map`, `/<name>/labels_map` | `sensor_msgs/Image`, `rgb8` |
+| `<bounding_box_camera>` | `/<name>/image`, `/<name>/boxes` | `sensor_msgs/Image`, `rgb8`, with the boxes drawn in green; `vision_msgs/Detection2DArray` (`<box_type>` `2d`, `full_2d`) or `Detection3DArray` (`3d`) |
 | `<lidar>` | `/<name>/points` | `sensor_msgs/PointCloud2`: x, y, z, intensity, ring |
 | `<lidar>` with `<laser_scan>true</laser_scan>` | also `/<name>/scan` (`<scan_topic>`) | `sensor_msgs/LaserScan` |
 
@@ -97,6 +99,16 @@ A wide angle camera is Gazebo's `wide_angle_camera`: it renders the six faces of
 the axis the image is black. It costs about six cameras' renders per frame. Unlike
 gz-sensors, the plugin also applies `scale_to_hfov`, `cutoff_angle` and
 `env_texture_size` (gz-sensors leaves gz-rendering's defaults: `true`, pi/2 and 512).
+The bounding box camera is Gazebo's `boundingbox_camera` sensor: the boxes of the objects
+that have a label, given by gz-sim's Label system
+(`<plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>1</label></plugin>`
+in the model). A detection has the label as `class_id`, with score 1, as `ros_gz_bridge`
+gives them: 2D boxes in pixels; 3D boxes in the camera's view frame (x right, y up, z
+backwards), as gz-rendering computes them. gz-rendering computes the boxes on the CPU, from a
+read back of a labels image, so in both modes they are published from CPU memory; in the
+`gpu` mode the image stays on the GPU, its boxes drawn by the conversion. It needs
+`vision_msgs` when the plugin is built (rosdep installs it); a plugin built without it
+logs an error for a `<bounding_box_camera>` and leaves it out.
 
 ## Modes
 
@@ -131,7 +143,8 @@ What the `gpu` mode does with each frame, in Gazebo's render thread:
 ### Requirements
 
 - ROS 2 Rolling (where `rosidl::Buffer` is), on Ubuntu, with its Gazebo vendor packages
-  (`gz_sim_vendor`, `gz_rendering_vendor`, ...). rosdep installs them.
+  (`gz_sim_vendor`, `gz_rendering_vendor`, ...) and `vision_msgs` (for the bounding box
+  camera; without it the plugin is built without that sensor). rosdep installs them.
 - For the `gpu` mode, at least one accelerator storage from
   [rosidl_buffer_backends](https://github.com/ros2/rosidl_buffer_backends):
   - `cuda_buffer`, for NVIDIA GPUs: also the CUDA toolkit (`nvcc`, `cudart`);
@@ -217,6 +230,9 @@ The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a lida
 The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a semantic
 segmentation camera (640 x 480) and a lidar (1800 x 16) on a rig, looking at a few shapes
 with labels 10, 20 and 30, all at 30 Hz.
+The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a bounding box
+camera (640 x 480, 2D boxes) and a lidar (1800 x 16) on a rig, looking at a few shapes with
+labels, all at 30 Hz.
 
 ```bash
 # cpu mode, with Gazebo's window
@@ -252,8 +268,10 @@ ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /f
 ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /rgbd/points /lidar/points
 ros2 topic list    # /camera/image /rgbd/image /rgbd/depth /lidar/points /thermal/image
                                       # /segmentation/colored_map /segmentation/labels_map
+ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /boxes/image /boxes/boxes /lidar/points
 ros2 topic hz /camera/image           # about 30 Hz
 ros2 topic echo --once /lidar/points --field fields
+ros2 topic echo --once /boxes/boxes   # a detection per labelled shape in view
 ros2 run tf2_ros tf2_echo link lidar  # the sensors' poses on /tf_static
 rviz2 -d $(ros2 pkg prefix gz_sensors_rosidl_buffer_examples)/share/gz_sensors_rosidl_buffer_examples/rviz/sensors.rviz
 ```
