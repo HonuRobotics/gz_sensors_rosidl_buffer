@@ -10,8 +10,8 @@
     in CPU memory, or left in accelerator memory (cuda_buffer, qc_buffer).
   </description>
   <maintainer email="acordero@honurobotics.com">Alejandro Hernandez Cordero</maintainer>
-  <author email="acordero@honurobotics.com">Alejandro Hernandez Cordero</author>
   <license>Apache-2.0</license>
+  <author email="acordero@honurobotics.com">Alejandro Hernandez Cordero</author>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
@@ -32,6 +32,8 @@
   <depend condition="$GZ_SENSORS_ROSIDL_BUFFER_WITH_QC == 1">qc_buffer</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

@@ -2,11 +2,13 @@
 <!-- Copyright 2026 Honu Robotics. Licensed under the Apache License, Version 2.0.
 
      Every kind of sensor of gz_sensors_rosidl_buffer on a rig, published in ROS 2: a camera,
-     an RGB-D camera (with its point cloud), a depth camera, a wide angle camera, a
+     an RGB-D camera and a depth camera (with their point clouds), a wide angle camera, a
      segmentation camera, a bounding box camera, a thermal camera, a 3D lidar and a 2D lidar
      with a LaserScan. The shapes have labels (gz-sim's Label system: box 10, cylinder 20,
      sphere 30) for the segmentation and bounding box cameras, and temperatures (gz-sim's
-     Thermal system: 310 K, 373.15 K, 500 K) for the thermal camera.
+     Thermal system: 310 K, 373.15 K, 500 K) for the thermal camera. The sensors publish at
+     30 Hz, the 3D lidar at 10 Hz and the thermal camera at 5 Hz (<update_rate>); the 2D
+     lidar has a little Gaussian noise.
      launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
 <sdf version="1.9">
   <world name="sensors">
@@ -25,7 +27,7 @@
             name="gz_sensors_rosidl_buffer::RosidlBufferSensors">
       <mode>@MODE@</mode>
       <storage>@STORAGE@</storage>
-      <rate>30</rate>
+      <rate>30</rate>  <!-- every sensor's, but the 3D lidar's and the thermal camera's -->
       <camera name="camera">
         <parent>rig::link</parent>
         <pose>0.1 0 0.3 0 0.2 0</pose>
@@ -44,6 +46,7 @@
         <pose>0.1 -0.15 0.3 0 0.2 -0.4</pose>
         <width>640</width><height>480</height>
         <horizontal_fov>1.2</horizontal_fov><near>0.1</near><far>20</far>
+        <points>true</points>  <!-- /depth/points, the depth as gray, while subscribed -->
       </depth_camera>
       <wide_angle_camera name="fisheye">
         <parent>rig::link</parent>
@@ -74,6 +77,7 @@
       </bounding_box_camera>
       <lidar name="lidar">
         <parent>rig::link</parent>
+        <update_rate>10</update_rate>
         <pose>0 0 0.5 0 0 0</pose>
         <samples>1800</samples><min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle>
         <vertical_samples>16</vertical_samples>
@@ -88,9 +92,15 @@
         <vertical_samples>1</vertical_samples>
         <near>0.1</near><far>12</far>
         <laser_scan>true</laser_scan>
+        <!-- 1 cm of Gaussian noise on its ranges, as Gazebo's lidar <noise>. -->
+        <noise type="gaussian">
+          <mean>0</mean>
+          <stddev>0.01</stddev>
+        </noise>
       </lidar>
       <thermal_camera name="thermal">
         <parent>rig::link</parent>
+        <update_rate>5</update_rate>
         <pose>0.1 -0.15 0.3 0 0.1 0.3</pose>
         <width>320</width><height>240</height>
         <horizontal_fov>1.2</horizontal_fov><near>0.1</near><far>50</far>

@@ -12,21 +12,26 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef GZ_SENSORS_ROSIDL_BUFFER__GL_PACKER_HPP_
-#define GZ_SENSORS_ROSIDL_BUFFER__GL_PACKER_HPP_
+#ifndef GL_PACKER_HPP_
+#define GL_PACKER_HPP_
 
 #include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
 
+#include "range_noise.hpp"
+
 namespace gz_sensors_rosidl_buffer
 {
 
-/// Angles of a lidar's rays: first ray and step, horizontal and vertical.
+/// Angles of a lidar's rays: first ray and step, horizontal and vertical; and the noise
+/// of its ranges, with the seed of the frame.
 struct LidarGeometry
 {
   float angle_min = 0, angle_step = 0, vertical_min = 0, vertical_step = 0;
+  RangeNoise noise;
+  uint32_t seed = 0;
 };
 
 /// Turns what Gazebo renders into the bytes of a ROS message, on the GPU.
@@ -47,7 +52,8 @@ struct LidarGeometry
 ///   kCloudFromDepth  same texture -> PointCloud2 points x, y, z (float32, the
 ///                    texture's own bits) and rgb (bytes B, G, R, 0), 16 bytes.
 ///   kCloudFromRays   GPU lidar texture (RGBA32F: range, intensity) -> PointCloud2
-///                    points x, y, z, intensity (float32), ring (uint16), 24 bytes.
+///                    points x, y, z, intensity (float32), ring (uint16), 24 bytes;
+///                    with the lidar's range noise (range_noise.hpp), if it has one.
 ///   kMono16FromThermal  thermal camera texture (R16_UNORM: temperature / resolution)
 ///                    -> mono16, 2 bytes/pixel (little endian).
 ///   kMono8FromThermal   thermal camera texture (R8_UNORM) -> mono8, 1 byte/pixel.
@@ -57,6 +63,11 @@ struct LidarGeometry
 ///   kRgbBoxesFromCamera  as kRgbFromCamera, with the pixels an overlay (RGB8, in
 ///                    message row order) sets replaced by the overlay's: the boxes
 ///                    gz-sensors' BoundingBoxCameraSensor draws on its image.
+///   kCloudFromDepthGray  depth camera texture (no color) -> PointCloud2 points as
+///                    kCloudFromDepth, but rgb is the depth as a gray, scaled by the
+///                    frame's farthest depth (gz-sensors' DepthCameraSensor). A compute
+///                    pass finds that depth first (GL 4.3); the gray is computed in double
+///                    precision where the GL has it (GL_ARB_gpu_shader_fp64).
 ///
 /// Every call needs the render thread's GL context to be current. The GL state a
 /// draw changes is restored afterwards, so Ogre's own state tracking stays valid.
@@ -67,7 +78,7 @@ public:
   {
     kRgbFromCamera = 0, kRgbFromDepth, kDepthFromDepth, kCloudFromRays, kCloudFromDepth,
     kMono16FromThermal, kMono8FromThermal, kLabelsFromSegmentation, kRgbBoxesFromCamera,
-    kKinds
+    kCloudFromDepthGray, kKinds
   };
 
   /// Bytes per element (pixel or point) of the output of a conversion.
@@ -125,14 +136,18 @@ private:
   struct Program
   {
     unsigned int id = 0;
-    int src = -1, size = -1, flip = -1, rays = -1, overlay = -1;
+    int src = -1, size = -1, flip = -1, rays = -1, overlay = -1, noise = -1, limits = -1,
+      seed = -1, depth_max = -1;
   };
 
   unsigned int framebuffer_for(unsigned int texture);
+  /// The farthest depth of depth camera texture `src` into depth_max_ (compute pass).
+  bool reduce_depth_max(unsigned int src, int width, int height, std::string & error);
   static int texels(Kind kind, int elements) {return elements * element_bytes(kind) / 4;}
 
   Program programs_[kKinds];
   unsigned int vao_ = 0;
+  unsigned int reduce_ = 0, depth_max_ = 0;  // kCloudFromDepthGray's reduction
   std::map<unsigned int, unsigned int> framebuffers_;
   std::map<unsigned int, unsigned int> views_;
   std::string src_info_[kKinds];
@@ -140,4 +155,4 @@ private:
 
 }  // namespace gz_sensors_rosidl_buffer
 
-#endif  // GZ_SENSORS_ROSIDL_BUFFER__GL_PACKER_HPP_
+#endif  // GL_PACKER_HPP_

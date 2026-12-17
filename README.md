@@ -32,16 +32,18 @@ name is the `frame_id` of its messages. The plugin can also take the standard SD
 |---|---|---|---|---|
 | `<camera>` | `camera` | `/<name>/image` | `sensor_msgs/Image` `rgb8` | stays on the GPU |
 | `<rgbd_camera>` | `rgbd_camera`, `rgbd` | `/<name>/image`, `/<name>/depth`, `/<name>/points` (while subscribed; `<points>`) | `sensor_msgs/Image` `rgb8` and `32FC1`; `sensor_msgs/PointCloud2` x, y, z, rgb | stays on the GPU |
-| `<depth_camera>` | `depth_camera`, `depth` | `/<name>/depth` | `sensor_msgs/Image` `32FC1` | stays on the GPU |
+| `<depth_camera>` | `depth_camera`, `depth` | `/<name>/depth`, `/<name>/points` (while subscribed; `<points>`) | `sensor_msgs/Image` `32FC1`; `sensor_msgs/PointCloud2` x, y, z, rgb (the depth as gray) | stays on the GPU |
 | `<wide_angle_camera>` | `wideanglecamera` | `/<name>/image` | `sensor_msgs/Image` `rgb8` | stays on the GPU |
 | `<thermal_camera>` | `thermal_camera`, `thermal` | `/<name>/image` | `sensor_msgs/Image` `mono16` (`<format>L8</format>`: `mono8`) | stays on the GPU |
 | `<segmentation_camera>` | `segmentation_camera`, `segmentation` | `/<name>/colored_map`, `/<name>/labels_map` | `sensor_msgs/Image` `rgb8` | stays on the GPU (renders twice) |
 | `<bounding_box_camera>` | `boundingbox_camera` | `/<name>/image`, `/<name>/boxes` | `sensor_msgs/Image` `rgb8`, boxes drawn; `vision_msgs/Detection2DArray` or `Detection3DArray` | the image stays on the GPU; the boxes come from the CPU |
 | `<lidar>` | `gpu_lidar`, `gpu_ray` | `/<name>/points` | `sensor_msgs/PointCloud2` x, y, z, intensity, ring | stays on the GPU |
 | `<lidar>` with `<laser_scan>true</laser_scan>` | `gpu_lidar` (2D or its middle ring) | also `/<name>/scan` | `sensor_msgs/LaserScan` | one ring read back (no `rosidl::Buffer` in the message) |
+| every camera (all but `<lidar>`) | its `camera_info` | also `/<name>/camera_info` (segmentation: `<topic>/camera_info`; `<camera_info_topic>`) | `sensor_msgs/CameraInfo` | from the CPU (no `rosidl::Buffer` in the message) |
 
 Only `uint8[]` fields are `rosidl::Buffer`s: those of `Image` and `PointCloud2` can stay in
-GPU memory; `LaserScan` (`float32[]`) and the `vision_msgs` boxes are always in CPU memory.
+GPU memory; `LaserScan` (`float32[]`), `CameraInfo` and the `vision_msgs` boxes are always
+in CPU memory.
 
 A sensor with a `<parent>` link moves with it, and its pose is published in `/tf_static`
 (from the link to the sensor, the `frame_id` of its messages).
@@ -58,10 +60,48 @@ mode (the points are never looked at on the CPU).
 
 ### Depth camera
 
-It renders depth alone, skipping the color passes an RGB-D camera renders. It publishes
-no point cloud: Gazebo's depth camera also has `<topic>/points`, but its color is the
-depth as gray, scaled by each frame's farthest point, and making it turns the color passes
-on.
+It renders depth alone, skipping the color passes an RGB-D camera renders. Its point
+cloud, `/<name>/points`, is the one of Gazebo's depth camera (`<topic>/points` there,
+through `ros_gz_bridge`): the RGB-D camera's layout (16-byte points, `x`, `y`, `z`, `rgb` in bytes
+B, G, R, 0), with the depth as a gray for color: `255 - depth * 255 / farthest`, where
+`farthest` is the largest finite depth of that frame, so 255 at the camera, 0 at the
+farthest point and for the sky (`+inf`). The points need no color pass (they are in the
+depth texture). As in Gazebo it is converted and published only while it has subscribers;
+`<points>false</points>` removes the topic.
+
+In the `gpu` mode a compute pass (GL 4.3) finds `farthest` on the GPU (an atomic max over
+the frame), then the conversion computes the gray in double precision, as Gazebo does on
+the CPU (`GL_ARB_gpu_shader_fp64`; a GL without it uses single precision, and a gray can
+then be one level off where `255 - depth * 255 / farthest` is within rounding of an
+integer). Out of range (the `inf` depths), Gazebo's conversion to `unsigned char` is
+undefined in C++: the gray is 0, as gcc's code gives on x86-64. `is_dense` is as for the
+RGB-D camera: computed in the `cpu` mode, `false` in the `gpu` mode. On an RTX 3080, at
+640 x 480, the reduction and the conversion take about 0.2 ms of GPU time a frame (the
+depth image's 0.08 ms); in the `cpu` mode the points cost about 5 ms a frame of the render
+thread (filling and publishing 4.9 MB).
+
+### Camera info
+
+Every camera publishes a `sensor_msgs/CameraInfo` with each frame, with the stamp and
+`frame_id` of its images, as Gazebo's camera sensors and `ros_gz_bridge` do: on
+`<camera_info_topic>`, by default next to the image, where gz-sensors puts it
+(`/<name>/camera_info`; for a segmentation camera `<topic>/camera_info`). An RGB-D camera
+has one for both images, which have the same intrinsics.
+
+- `K` and `P` are those of the rendering camera, computed as gz-sensors does (from its
+  projection matrix: `fx = fy = width / 2 / tan(hfov / 2)`, `cx`, `cy` the image center),
+  `R` is the identity, `D` five zeros with `plumb_bob`. Checked against Gazebo's own
+  cameras through `ros_gz_bridge`, for every kind of camera: the same `K`, `P`, `R`, `D`,
+  bit for bit.
+- An SDF-style `<lens>` with `<intrinsics>` (`fx`, `fy`, `cx`, `cy`, `s`) and/or
+  `<projection>` (`p_fx`, `p_fy`, `p_cx`, `p_cy`, `tx`, `ty`) inside the camera's element
+  sets `K` and `P` and the camera's projection, as in Gazebo (the images are the same as
+  those of Gazebo's camera with that `<lens>`).
+- `<distortion>` is not supported (the images are not distorted), so `D` is always zero.
+- A wide angle camera's `K` and `P` use its lens's focal length at the image center (as
+  gz-sensors since [gz-sensors#702](https://github.com/gazebosim/gz-sensors/pull/702));
+  `D` is `equidistant` with four zeros for an `equidistant` lens, else `plumb_bob` zeros.
+  Only the `gnomonical` and `equidistant` lenses match those models exactly.
 
 ### Wide angle camera
 
@@ -131,6 +171,32 @@ The one `ros_gz_bridge` makes of a Gazebo `gpu_lidar`: the middle ring
 CPU memory: in the `gpu` mode that ring alone is read back from the GPU (8 bytes a ray:
 5.8 kB a frame for 720 rays), while the lidar's point cloud stays on the GPU.
 `<scan_topic>` changes its topic.
+
+### Noise
+
+A sensor takes SDF's `<noise>`, Gaussian only, where Gazebo's sensors have one, and gets
+it as they do:
+
+```xml
+<noise type="gaussian">
+  <mean>0</mean>
+  <stddev>0.01</stddev>
+</noise>
+```
+
+| Sensor | Noise on | How (as in Gazebo) |
+|---|---|---|
+| `<camera>` | the image (color, 0 to 1) | gz-rendering's Gaussian noise render pass: a sample `z` per pixel, `sign(z) * abs(z)^2.1` added to R, G and B |
+| `<rgbd_camera>`, `<depth_camera>` | the depth and the points (meters); an RGB-D camera's color gets `abs(z)^2.1` too | the depth camera's Gaussian noise render pass: a sample per pixel added to the point's x, y and z |
+| `<lidar>` | the ranges (meters) of the point cloud and the LaserScan | gz-sensors' `Lidar::ApplyNoise`: range + bias + N(`mean`, `stddev`), rounded to `<precision>` if set, then clamped (NaN to `<far>`, finite ranges into `[near, far]`); `<bias_mean>`, `<bias_stddev>` (the bias is drawn once, with a random sign) |
+| the others | no noise in Gazebo: `<noise>` is ignored, with a warning | |
+
+The cameras' noise is gz-rendering's own render pass, in the texture both modes read, so
+the `cpu` and `gpu` modes publish the same noisy frame. gz-sensors adds a lidar's noise on
+the CPU, after the read back; here its samples are a hash of the ray and the frame,
+computed with the same operations by the conversion shader in the `gpu` mode and on the CPU
+in the `cpu` mode (`range_noise.hpp`), so the lidar's point cloud stays on the GPU. Like
+Gazebo, a camera with a zero `mean` and `stddev` gets no noise pass.
 
 ## Modes
 
@@ -217,6 +283,14 @@ colcon test-result --verbose
 
 The test loads the system and checks its interfaces; it needs no GPU.
 
+The tests also run the ROS 2 linters (`ament_lint_common`: copyright, cpplint,
+uncrustify, lint_cmake, xmllint, flake8, pep257) on the three packages, with 100-column
+lines. To format the C++ code as uncrustify wants it:
+
+```bash
+ament_uncrustify --reformat gz_sensors_rosidl_buffer gz_sensors_rosidl_buffer_tools
+```
+
 ## Run the example
 
 Source the workspace first: it puts the plugin on `GZ_SIM_SYSTEM_PLUGIN_PATH`, where
@@ -228,7 +302,7 @@ source ~/ws/install/setup.bash
 
 The example world has every kind of sensor on a rig, looking at a box, a cylinder and a
 sphere with labels (10, 20, 30) and temperatures (310, 373.15 and 500 K), all at 30 Hz: a
-camera (1280 x 720), an RGB-D camera with its point cloud, a depth camera, a semantic
+camera (1280 x 720), an RGB-D camera and a depth camera with their point clouds, a semantic
 segmentation camera, a bounding box camera (2D boxes; all 640 x 480), a wide angle camera
 (640 x 640, equidistant lens, 195 degrees), a thermal camera (320 x 240), a lidar
 (1800 x 16) and a 2D lidar with a LaserScan (720 rays over 270 degrees).
@@ -259,9 +333,12 @@ In another terminal (sourced the same way):
 
 ```bash
 ros2 topic list    # /camera/image /rgbd/image /rgbd/depth /rgbd/points /depth/depth
+                   # /depth/points
                    # /fisheye/image /thermal/image /segmentation/colored_map
                    # /segmentation/labels_map /boxes/image /boxes/boxes
                    # /lidar/points /laser/points /laser/scan
+                   # and each camera's camera_info: /camera/camera_info ...
+ros2 topic echo --once /camera/camera_info --field k
 ros2 topic hz /camera/image           # about 30 Hz
 ros2 topic echo --once /lidar/points --field fields
 ros2 topic echo --once /boxes/boxes   # a detection per labelled shape in view
@@ -269,7 +346,9 @@ ros2 run tf2_ros tf2_echo link lidar  # the sensors' poses on /tf_static
 rviz2 -d $(ros2 pkg prefix gz_sensors_rosidl_buffer_examples)/share/gz_sensors_rosidl_buffer_examples/rviz/sensors.rviz
 ```
 
-![The example in RViz: the camera, the RGB-D camera's color and depth images, and the lidar's point cloud](docs/rviz.png)
+![The example in RViz (gpu mode, cuda storage): the lidar's point cloud, the laser scan (magenta) and the RGB-D camera's colored point cloud in the 3D view; on the right the camera, wide angle, RGB-D color and depth, thermal, segmentation, depth camera and bounding box images](docs/rviz.png)
+
+*The example in RViz (`mode:=gpu storage:=cuda`): the lidar's points, the laser scan (magenta) and the RGB-D points in the 3D view; the image of every camera on the right.*
 
 In the `gpu` mode the messages stay in GPU memory: a subscriber that does not take that
 storage, such as `ros2 topic` or RViz, gets a copy in CPU memory from the backend. A node
@@ -317,8 +396,17 @@ All the elements are described at the top of
 of sensor. `<log_timing>true</log_timing>` logs the mean render and publish times every
 300 frames.
 
-If gz-sim can render on demand (gz-sim pull request 4405), the system asks for the frames
-its sensors need and the scene is not rendered at every simulation step.
+`<rate>` is the rate of every sensor; a sensor's own `<update_rate>` (Hz, as in SDF's
+`<sensor>`) overrides it, so a camera can run at 30 Hz, a lidar at 10 Hz and a thermal
+camera at 5 Hz in one world. Each sensor renders and publishes at the first simulation step
+of each of its periods, as Gazebo's sensors do: the periods start at sim time 0 (or at a
+reset), messages are stamped with the step's sim time, and a rate that does not divide the
+step (7 Hz with 1 ms steps) keeps its mean rate. `<update_rate>0</update_rate>` renders at
+every step.
+
+If gz-sim can render on demand (gz-sim pull request 4405), the system asks for a frame only
+at the steps where some sensor's period starts (30 Hz and 10 Hz sensors: 30 frames per sim
+second), and the scene is not rendered at every simulation step.
 
 ## Use the SDF sensors of a world/robot
 
@@ -368,42 +456,50 @@ Each SDF sensor is made as Gazebo's Sensors system and gz-sensors make it, so it
 are those `ros_gz_bridge` would give for Gazebo's sensor:
 
 - **Properties**: `<camera>` image size, `<horizontal_fov>`, `<clip>`, `<anti_aliasing>`
-  (a camera), `<lens>` (a wide angle camera), `<segmentation_type>`, `<box_type>`,
-  `<format>` `L8`/`L16` of a thermal camera and the `<resolution>`, `<min_temp>` and
-  `<max_temp>` of gz-sim's ThermalSensor system in it; `<lidar>` `<scan>` samples and angles
-  and `<range>`.
+  (a camera), `<lens>` (`<intrinsics>` and `<projection>`, which set the projection and the
+  CameraInfo; a wide angle camera's mapping), `<noise>` (camera, RGB-D and depth cameras),
+  `<segmentation_type>`, `<box_type>`, `<format>` `L8`/`L16` of a thermal camera and the
+  `<resolution>`, `<min_temp>` and `<max_temp>` of gz-sim's ThermalSensor system in it;
+  `<lidar>` `<scan>` samples and angles, `<range>` and `<noise>`. They are applied as for
+  the plugin's own elements (see the sections above).
 - **Pose**: the sensor's pose in its link, resolved by gz-sim (`relative_to` included); the
   sensor moves with the link.
 - **Topics**: those of Gazebo's sensor, from `<topic>` (relative to the model's namespace) or,
   without it, Gazebo's default (`/world/<world>/model/<model>/link/<link>/sensor/<sensor>/image`, ...):
 
-  | SDF type | Topics, from the base topic `T` |
-  |---|---|
-  | `camera`, `wideanglecamera`, `thermal_camera`, `depth_camera` | `T` |
-  | `rgbd_camera` | `T/image`, `T/depth_image`, `T/points` (while subscribed) |
-  | `segmentation_camera` | `T/colored_map`, `T/labels_map` |
-  | `boundingbox_camera` | `T` (boxes), `T_image` |
-  | `gpu_lidar` | `T` (`LaserScan`, the middle ring), `T/points` |
+  | SDF type | Topics, from the base topic `T` | `CameraInfo` |
+  |---|---|---|
+  | `camera`, `wideanglecamera`, `thermal_camera` | `T` | `T` with its last part replaced by `camera_info` |
+  | `depth_camera` | `T`, `T/points` (while subscribed) | the same |
+  | `rgbd_camera` | `T/image`, `T/depth_image`, `T/points` (while subscribed) | `T/camera_info` |
+  | `segmentation_camera` | `T/colored_map`, `T/labels_map` | `T/camera_info` |
+  | `boundingbox_camera` | `T` (boxes), `T_image` | `T` with its last part replaced by `camera_info` |
+  | `gpu_lidar` | `T` (`LaserScan`, the middle ring), `T/points` | |
 
+  A camera's `<camera_info_topic>` (relative to the model's namespace) replaces the default
+  `CameraInfo` topic. As in Gazebo, a camera that is not the first one of its link gets a
+  stereo baseline, the Y distance to the first one, in its `CameraInfo` (`P`'s
+  `tx = -fx * baseline`), for stereo pairs.
   Characters that ROS names do not allow (`-`, `.`, a digit starting a token) become `_`.
-- **Frames**: the `frame_id` is the sensor's `<frame_id>` (or `<gz_frame_id>`) if it has
-  one, which the robot's TF tree (robot_state_publisher) is expected to have; else, as in
+- **Frames**: the `frame_id` (of every message, `CameraInfo` too) is the sensor's
+  `<frame_id>` (or `<gz_frame_id>`) if it has one, which the robot's TF tree (robot_state_publisher) is expected to have; else, as in
   Gazebo, its scoped name `<model>::<link>::<sensor>`, and the plugin publishes its pose in
   `/tf_static` from the link's frame (the link's name).
-- **Rate**: its `<update_rate>`, up to the plugin's `<rate>`, which is the most frames per
-  second the plugin renders (0 or no `<update_rate>`: the plugin's `<rate>`).
+- **Rate**: its `<update_rate>`, as a plugin element's (see
+  [Use it in a world](#use-it-in-a-world)); 0, SDF's default, renders at every simulation
+  step, as in Gazebo. The plugin's `<rate>` does not apply to SDF sensors.
 
-What the plugin does not do yet is logged for each sensor and left out: `<noise>`,
-`<distortion>`, a camera's `<lens>` `<intrinsics>`/`<projection>` (the projection comes from
-`<horizontal_fov>`), `<triggered>`, `<depth_camera><clip>`, camera image formats other than
-`R8G8B8` (the image is `rgb8`), a lidar `<resolution>` other than 1, and a depth camera's
-`T/points`. As in the rest of the plugin, a wide angle camera applies `<cutoff_angle>` and
+What the plugin does not do yet is logged for each sensor and left out: `<distortion>`,
+`<triggered>`, `<depth_camera><clip>`, camera image formats other than `R8G8B8` (the image
+is `rgb8`), and a lidar `<resolution>` other than 1. `<noise>` is applied where Gazebo's
+sensor has it (see above), else ignored with a warning. As in the rest of the plugin, a wide angle camera applies `<cutoff_angle>` and
 `<env_texture_size>`, which gz-sensors ignores.
 
 Checked on the example robot (`world:=sdf_sensors`): with the same SDF, each message is
 byte for byte the one of Gazebo's own sensor at the same sim time (camera, RGB-D image and
 depth, depth camera, thermal camera, the LaserScan; the wide angle camera with gz-sensors'
-cutoff angle), in both modes.
+cutoff angle), in both modes, and so are the `CameraInfo`s' K and P but the wide angle
+camera's (Gazebo gives it SDF's default intrinsics; here they come from its lens).
 
 **Gazebo's own sensors.** Gazebo's Sensors system also makes its own sensor of each SDF
 sensor, but renders a sensor only while it has gz-transport subscribers: its

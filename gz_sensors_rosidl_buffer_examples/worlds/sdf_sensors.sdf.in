@@ -3,10 +3,13 @@
 
      gz_sensors_rosidl_buffer taking the standard SDF <sensor>s of a robot, as a world or a
      robot (or a URDF, through <gazebo> tags) has them: <sdf_sensors>true</sdf_sensors>.
-     Their topics, frames and rates are those of Gazebo's sensors (and ros_gz_bridge):
+     Their topics, frames and rates are those of Gazebo's sensors (and ros_gz_bridge), with
+     a sensor_msgs/CameraInfo for each camera (as Gazebo: /camera/camera_info,
+     /rgbd/camera_info, ...; depth and boxes set theirs with <camera_info_topic>, which by
+     default would both be /camera_info):
        camera        /camera/image                       sensor_msgs/Image rgb8
        rgbd          /rgbd/image, /rgbd/depth_image, /rgbd/points (while subscribed)
-       depth         /depth                              32FC1, frame_id depth_optical
+       depth         /depth, /depth/points (while subscribed)  32FC1, frame_id depth_optical
        fisheye       /fisheye/image                      wide angle camera
        thermal       /world/sdf_sensors/model/robot/link/head/sensor/thermal/image
                                                          (no <topic>: Gazebo's default)
@@ -102,6 +105,7 @@
           <update_rate>30</update_rate>
           <topic>boxes</topic>
           <camera>
+            <camera_info_topic>boxes/camera_info</camera_info_topic>
             <box_type>2d</box_type>
             <horizontal_fov>1.2</horizontal_fov>
             <image><width>640</width><height>480</height></image>
@@ -117,6 +121,7 @@
           <topic>depth</topic>
           <frame_id>depth_optical</frame_id>
           <camera>
+            <camera_info_topic>depth/camera_info</camera_info_topic>
             <horizontal_fov>1.2</horizontal_fov>
             <image><width>640</width><height>480</height><format>R_FLOAT32</format></image>
             <clip><near>0.1</near><far>20</far></clip>

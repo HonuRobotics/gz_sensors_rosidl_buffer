@@ -20,23 +20,36 @@
 //           name="gz_sensors_rosidl_buffer::RosidlBufferSensors">
 //     <mode>gpu</mode>          <!-- cpu | gpu -->
 //     <storage>cuda</storage>   <!-- gpu mode: cuda | qc -->
-//     <rate>30</rate>           <!-- Hz, every sensor -->
+//     <rate>30</rate>           <!-- Hz, the sensors' default <update_rate> -->
 //     <log_timing>false</log_timing>           <!-- optional: render and publish times -->
 //     <sdf_sensors>false</sdf_sensors>  <!-- optional: also the SDF <sensor>s (see below) -->
 //     <camera name="cam0">                     <!-- sensor_msgs/Image rgb8 -->
 //       <parent>robot::base_link</parent>       <!-- optional: <model>::<link> -->
 //       <pose>0 0 0.5 0 0.1 0</pose>            <!-- in the parent link, or the world -->
+//       <update_rate>30</update_rate>  <!-- optional, Hz (every sensor); default <rate> -->
 //       <width>1280</width><height>720</height>
 //       <horizontal_fov>1.5</horizontal_fov><near>0.1</near><far>30</far>
 //       <anti_aliasing>4</anti_aliasing>
 //       <topic>/cam0/image</topic>
+//       <camera_info_topic>/cam0/camera_info</camera_info_topic>  <!-- optional -->
+//       <lens>                    <!-- optional, as SDF's camera <lens>: the projection -->
+//         <intrinsics><fx>277</fx><fy>277</fy><cx>160</cx><cy>120</cy><s>0</s></intrinsics>
+//         <projection><p_fx>277</p_fx><p_fy>277</p_fy><p_cx>160</p_cx><p_cy>120</p_cy>
+//           <tx>0</tx><ty>0</ty></projection>
+//       </lens>
+//       <noise type="gaussian">                 <!-- optional, as SDF's camera <noise> -->
+//         <mean>0</mean><stddev>0.007</stddev>  <!-- color, 0 to 1 -->
+//       </noise>
 //     </camera>
 //     <rgbd_camera name="cam1">                <!-- rgb8 /<name>/image, 32FC1 /<name>/depth -->
-//       (same elements as camera; anti_aliasing defaults to 2, as the RGB-D sensor)
+//       (same elements as camera; anti_aliasing defaults to 2, as the RGB-D sensor;
+//        <noise> in meters, on the depth and the points)
 //       <points>true</points>                  <!-- optional: PointCloud2 /<name>/points -->
 //     </rgbd_camera>
 //     <depth_camera name="cam2">               <!-- 32FC1 /<name>/depth -->
-//       (same elements as camera; anti_aliasing defaults to 2, as the depth sensor)
+//       (same elements as camera; anti_aliasing defaults to 2, as the depth sensor;
+//        <noise> in meters)
+//       <points>true</points>                  <!-- optional: PointCloud2 /<name>/points -->
 //     </depth_camera>
 //     <wide_angle_camera name="cam3">       <!-- sensor_msgs/Image rgb8 /<name>/image -->
 //       (same elements as camera; horizontal_fov can be over pi, anti_aliasing defaults to 2)
@@ -67,6 +80,11 @@
 //       <near>0.1</near><far>30</far>
 //       <laser_scan>true</laser_scan>         <!-- optional: also sensor_msgs/LaserScan -->
 //       <scan_topic>/lidar0/scan</scan_topic>  <!-- optional, default /<name>/scan -->
+//       <noise type="gaussian">                <!-- optional, as SDF's lidar <noise> -->
+//         <mean>0</mean><stddev>0.01</stddev>  <!-- m, on the ranges -->
+//         <bias_mean>0</bias_mean><bias_stddev>0</bias_stddev>  <!-- optional, m -->
+//         <precision>0</precision>             <!-- optional: ranges rounded to it, m -->
+//       </noise>
 //     </lidar>
 //     <thermal_camera name="cam6">         <!-- sensor_msgs/Image mono16 /<name>/image -->
 //       (the elements of camera but anti_aliasing, and:)
@@ -91,9 +109,12 @@
 //                        it has subscribers (16 bytes a pixel), the colored point cloud
 //                        (x, y, z, rgb; 16-byte points, organized as the image);
 //                        <points>false</points> removes it.
-//   depth_camera         the depth image alone: its render skips the color passes. No
-//                        point cloud: Gazebo's colors it with the depth as gray, scaled by
-//                        each frame's farthest point, and needs the color passes rendered.
+//   depth_camera         the depth image: its render skips the color passes. While it has
+//                        subscribers, the point cloud (x, y, z, rgb; 16-byte points,
+//                        organized as the image) with the depth as a gray for color, 255 at
+//                        the camera to 0 at the frame's farthest finite depth (and the sky),
+//                        as Gazebo's; <points>false</points> removes it. In the gpu mode a
+//                        compute pass finds that farthest depth on the GPU.
 //   wide_angle_camera    the image of a wide angle camera: a cube map projected through
 //                        the lens.
 //   thermal_camera       each pixel the temperature in Kelvin divided by <resolution> (L16
@@ -123,11 +144,46 @@
 //                        intensities): in the gpu mode that one ring is read back from the
 //                        GPU (8 bytes a ray); the point cloud stays on the GPU.
 //
+// Every camera (all but lidar) also publishes sensor_msgs/CameraInfo with the stamp and
+// frame_id of its images, every frame, as gz-sensors' camera sensors and ros_gz_bridge:
+// on <camera_info_topic>, by default next to the image (/cam0/image: /cam0/camera_info;
+// the rgbd_camera's and bounding_box_camera's /<name>/camera_info, the
+// segmentation_camera's <topic>/camera_info). K and P are those of the rendering camera
+// (from horizontal_fov and the size: f = width / 2 / tan(hfov / 2), c = the image center)
+// or of <lens><intrinsics> and <projection>, which set the camera's projection as in
+// Gazebo; R the identity; D plumb_bob zeros (<distortion> is not supported). A
+// wide_angle_camera's K and P use the focal length of its lens at the center, its D is
+// equidistant zeros for an equidistant lens (its <lens> has no <intrinsics>). CameraInfo
+// has no rosidl::Buffer: it is published from the CPU in both modes.
+//
+// Each sensor renders and publishes once per period of its <update_rate>, at the first
+// simulation step of the period, as Gazebo's sensors (gz-sensors' Sensor::Update): the
+// periods start at sim time 0 or at a reset, and the messages are stamped with the sim
+// time of the step. A rate that does not divide the step size keeps its mean rate (7 Hz
+// with 1 ms steps: frames 142 or 143 ms apart); <update_rate> 0 renders at every step.
+//
+// Noise (<noise>, Gaussian only) where Gazebo's sensors have it, as they add it:
+//   camera               gz-rendering's Gaussian noise render pass (ImageGaussianNoiseModel):
+//                        a sample z per pixel, sign(z) |z|^2.1 added to R, G and B (0 to 1)
+//                        in the shader.
+//   rgbd_camera,         the depth camera's Gaussian noise pass: a sample per pixel (m)
+//   depth_camera         added to the point's x, y and z, so to the depth (and |sample|^2.1
+//                        to the color of an rgbd_camera).
+//   lidar                as gz-sensors' Lidar::ApplyNoise: range + bias + N(mean, stddev),
+//                        rounded to <precision>, then clamped (NaN -> far, finite ranges
+//                        into [near, far]), in the point cloud and the LaserScan. gz-sensors
+//                        does it on the CPU after the readback; here the samples are a
+//                        hash of the ray and the frame (range_noise.hpp), computed by the
+//                        conversion shader in the gpu mode and on the CPU in the cpu mode.
+// The render passes noise the texture itself, so both modes publish the same frame, and
+// the gpu mode's first frame check compares like with like. The other sensors have no
+// noise in Gazebo; their <noise> is ignored, with a warning.
+//
 // A sensor with a <parent> link moves with it (it is a child of the link's visual in
 // the render scene, as Gazebo's sensors are) and the plugin publishes its pose in
 // /tf_static, from the link frame (the link name) to the sensor frame (its name,
-// the frame_id of its messages; x forward, as Gazebo's sensors). The sensors are
-// created once every parent link is in the render scene.
+// the frame_id of its messages; x forward, as Gazebo's sensors). Each sensor is
+// created once its parent link is in the render scene.
 //
 // SDF sensors: with <sdf_sensors>true</sdf_sensors> the plugin also makes the standard SDF
 // <sensor>s of the world (on links, in models included or spawned later, and those of a URDF
@@ -146,11 +202,17 @@
 //             <topic>/colored_map, <topic>/labels_map; bounding box <topic> (boxes) and
 //             <topic>_image; gpu_lidar <topic> (LaserScan, always) and <topic>/points.
 //             Characters ROS does not allow become `_`.
-//   rate      <update_rate>, up to the plugin's <rate> (0: the plugin's <rate>).
-// Not applied, and logged: <noise>, <distortion>, a camera's <lens> intrinsics and
-// projection, <triggered>, <depth_camera><clip>, camera image formats other than R8G8B8
-// (the image is rgb8), a lidar <resolution> other than 1. A thermal camera takes
+//             A depth camera also <topic>/points. CameraInfo on <camera_info_topic>, else
+//             as gz-sensors: <topic>/camera_info for RGB-D and segmentation cameras, the
+//             image topic's last part replaced by camera_info for the others; a camera
+//             that is not the first of its link has the stereo baseline Gazebo's Sensors
+//             system gives it (P's tx = -fx * the Y distance to the first one).
+//   rate      <update_rate> (SDF's default 0: every simulation step, as in Gazebo).
+// Applied as for the plugin's elements: <noise> (camera, RGB-D and depth cameras, lidar),
+// <lens> (<intrinsics>, <projection>; a wide angle camera's mapping). A thermal camera takes
 // <resolution>, <min_temp> and <max_temp> from gz-sim's ThermalSensor system in it.
+// Not applied, and logged: <distortion>, <triggered>, <depth_camera><clip>, camera image
+// formats other than R8G8B8 (the image is rgb8), a lidar <resolution> other than 1.
 // In a model (a <plugin> of the model, or a URDF's <gazebo><plugin>) <sdf_sensors> is true by
 // default and takes that model's sensors (with its nested models'); a world's plugin then
 // leaves them to it. Gazebo's Sensors system also makes its own sensor of each of them, but
@@ -164,7 +226,8 @@
 // makes the Sensors system update the scene at every simulation step, unless
 //   - gz-sim has events::OnDemandRenderConnections (gz-sim pull request 4405;
 //     GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER, found by CMake): the plugin then
-//     asks for the frames it needs with ForceRender; or
+//     asks for the frames it needs with ForceRender, at the steps where some sensor's
+//     period starts (camera 30 Hz and lidar 10 Hz: 30 frames per sim second); or
 //   - the Sensors system is told how often to emit the event (<render_event_rate>,
 //     where Gazebo has it): set it to the highest sensor rate.
 
@@ -188,6 +251,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -203,18 +267,26 @@
 
 #include <gz/common/Console.hh>
 #include <gz/math/Color.hh>
+#include <gz/math/Helpers.hh>
+#include <gz/math/Matrix3.hh>
+#include <gz/math/Matrix4.hh>
 #include <gz/math/Pose3.hh>
+#include <gz/math/Rand.hh>
 #include <gz/plugin/Register.hh>
 #include <gz/rendering/BoundingBoxCamera.hh>
 #include <gz/rendering/Camera.hh>
 #include <gz/rendering/DepthCamera.hh>
+#include <gz/rendering/GaussianNoisePass.hh>
 #include <gz/rendering/GpuRays.hh>
 #include <gz/rendering/PixelBuffer.hh>
+#include <gz/rendering/RenderEngine.hh>
+#include <gz/rendering/RenderPassSystem.hh>
 #include <gz/rendering/RenderingIface.hh>
 #include <gz/rendering/Scene.hh>
 #include <gz/rendering/WideAngleCamera.hh>
 #include <gz/rendering/ThermalCamera.hh>
 #include <gz/rendering/SegmentationCamera.hh>
+#include <gz/rendering/Utils.hh>
 #include <gz/sim/EventManager.hh>
 #include <gz/sim/Util.hh>
 #include <gz/sim/components/Atmosphere.hh>
@@ -240,6 +312,7 @@
 
 #include "gl_packer.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "sensor_msgs/msg/camera_info.hpp"
 #include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
@@ -433,6 +506,43 @@ void make_lens(const sdf::ElementConstPtr & el, gz::rendering::CameraLens & lens
   }
 }
 
+/// Simulation time in nanoseconds.
+int64_t to_ns(const std::chrono::steady_clock::duration & t)
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(t).count();
+}
+
+/// The period of a rate as gz-sensors' Sensor computes it: 1 / rate truncated to the
+/// clock's ticks (nanoseconds), at least one. 0 for a rate of 0 or less: as in SDF, the
+/// sensor then updates at every simulation step.
+int64_t period_of(double rate)
+{
+  if (!(rate > 0.0)) {
+    return 0;
+  }
+  return std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::duration<double>(1.0 / rate)).count());
+}
+
+/// The period a sim time `t` is in, counted from `origin`. A sensor renders at the first
+/// time of each period: the same times as gz-sensors' Sensor::Update, whose
+/// nextUpdateTime starts at the origin (0, or the time of a reset) and advances by whole
+/// periods, catching up to the current time. Rates that do not divide the step (7 Hz
+/// with 1 ms steps) still give `rate` frames per sim second, each at the first step of
+/// its period, never drifting.
+int64_t slot_of(int64_t t, int64_t origin, int64_t period)
+{
+  return period > 0 ? (t - origin) / period : t - origin;
+}
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
+/// The start of the period after the one `t` is in: when the sensor is due again.
+int64_t next_due(int64_t t, int64_t origin, int64_t period)
+{
+  return period > 0 ? origin + (slot_of(t, origin, period) + 1) * period : t + 1;
+}
+#endif
+
 struct Config
 {
   std::string type;  // camera | rgbd_camera | depth_camera | wide_angle_camera | lidar |
@@ -445,7 +555,8 @@ struct Config
   // robot's TF tree already).
   std::string frame_id;
   bool publish_tf = true;
-  double rate = 0;  // Hz, an SDF sensor's <update_rate>; 0: the plugin's <rate>
+  double rate = 30.0;  // <update_rate>, Hz; the plugin's <rate> by default
+  int64_t period_ns = 0;  // of `rate`, see period_of
   int width = 1280, height = 720;
   double hfov = 1.5, near = 0.1, far = 30.0;
   int anti_aliasing = 4;
@@ -453,8 +564,13 @@ struct Config
   // camera, depth_camera, wide_angle_camera, thermal_camera: the image; lidar: the points;
   // segmentation_camera: the base of its two topics.
   std::string topic;
-  // rgbd_camera: image, depth and points; bounding_box_camera: image and boxes.
+  // rgbd_camera: image, depth and points; depth_camera: points; bounding_box_camera: image
+  // and boxes.
   std::string image_topic, depth_topic, points_topic, boxes_topic;
+  std::string info_topic;  // cameras: sensor_msgs/CameraInfo
+  // An SDF camera's stereo baseline, as Gazebo's Sensors system sets it (P's tx).
+  bool has_baseline = false;
+  double baseline = 0;
   bool panoptic = false;  // segmentation_camera
   // bounding_box_camera
   gz::rendering::BoundingBoxType box_type = gz::rendering::BoundingBoxType::BBT_VISIBLEBOX2D;
@@ -463,7 +579,8 @@ struct Config
   double min_angle = -M_PI, max_angle = M_PI, vertical_min = 0, vertical_max = 0;
   bool laser_scan = false;
   std::string scan_topic;
-  // wide_angle_camera: the <lens> element; the face size gz-rendering uses by default
+  // Cameras: the <lens> element (wide_angle_camera: its mapping; the others: <intrinsics>
+  // and <projection>); a wide angle camera's cube map face size, gz-rendering's default
   sdf::ElementConstPtr lens;
   int env_texture_size = 512;
   // thermal_camera
@@ -471,6 +588,10 @@ struct Config
   double resolution = 0.01, ambient = 288.15, ambient_range = 0;
   double min_temp = -std::numeric_limits<double>::infinity();
   double max_temp = std::numeric_limits<double>::infinity();
+  // <noise>, Gaussian: camera, rgbd_camera, depth_camera (a render pass), lidar (ranges;
+  // with the bias, sampled once, and the precision)
+  bool noise = false;
+  double noise_mean = 0, noise_stddev = 0, noise_bias = 0, noise_precision = 0;
 };
 
 /// A <box_type> as gz-sensors' BoundingBoxCameraSensor reads it; false if unknown.
@@ -524,6 +645,48 @@ std::string ros_topic(const std::string & topic)
     out.pop_back();
   }
   return out.empty() || out.front() != '/' ? "/" + out : out;
+}
+
+/// Where a camera's CameraInfo goes by default, as gz-sensors advertises it: next to the
+/// image (CameraSensor::AdvertiseInfo: the image topic's last part replaced), or, for the
+/// sensors whose topic is the base of theirs (RGB-D, segmentation), under it.
+std::string default_info_topic(const Config & c)
+{
+  std::string base;
+  if (c.type == "segmentation_camera") {
+    base = c.topic;
+  } else if (c.type == "rgbd_camera" || c.type == "bounding_box_camera") {
+    base = "/" + c.name;  // their outputs are /<name>/...
+  } else {
+    base = c.topic.substr(0, c.topic.rfind('/'));
+  }
+  return base + "/camera_info";
+}
+
+/// gz-sensors' buildProjectionMatrix (CameraSensorUtil): the OpenGL projection of a
+/// pinhole camera with these intrinsics. Computed as it does, to the last bit.
+gz::math::Matrix4d projection_matrix(
+  double width, double height, double fx, double fy, double cx, double cy, double s,
+  double near, double far)
+{
+  const double iw = 1.0 / width, ih = 1.0 / height, id = 1.0 / (far - near);
+  const gz::math::Matrix4d ndc(
+    2.0 * iw, 0.0, 0.0, -width * iw,
+    0.0, 2.0 * ih, 0.0, -height * ih,
+    0.0, 0.0, -2.0 * id, -(far + near) * id,
+    0.0, 0.0, 0.0, 1.0);
+  const gz::math::Matrix4d perspective(
+    fx, s, -cx, 0.0,
+    0.0, fy, -(height - cy), 0.0,
+    0.0, 0.0, near + far, near * far,
+    0.0, 0.0, -1.0, 0.0);
+  return ndc * perspective;
+}
+
+/// The frame_id of a sensor's messages.
+const std::string & frame_of(const Config & c)
+{
+  return c.frame_id.empty() ? c.name : c.frame_id;
 }
 
 }  // namespace
@@ -584,8 +747,7 @@ public:
   {
     mode_ = sdf->Get<std::string>("mode", "cpu").first;
     storage_ = sdf->Get<std::string>("storage", "cpu").first;
-    rate_ = sdf->Get<double>("rate", 30.0).first;
-    period_ns_ = static_cast<int64_t>(1e9 / rate_);
+    const double rate = sdf->Get<double>("rate", 30.0).first;
     log_timing_ = sdf->Get<bool>("log_timing", false).first;
     if (mode_ != "cpu" && mode_ != "gpu") {
       gzerr << "[gz_sensors_rosidl_buffer] unknown mode [" << mode_ << "] (cpu or gpu)\n";
@@ -619,7 +781,7 @@ public:
       std::lock_guard<std::mutex> lock(models_mutex());
       own_models().insert(scope_);
     }
-    size_t plugin_sensors = 0;
+    std::vector<Config> configs;
     for (const char * type :
       {"camera", "rgbd_camera", "depth_camera", "wide_angle_camera", "lidar",
         "thermal_camera", "segmentation_camera", "bounding_box_camera"})
@@ -629,6 +791,7 @@ public:
         c.type = type;
         c.name = el->Get<std::string>("name");
         if (c.type == "bounding_box_camera") {
+          // As gz-sensors' BoundingBoxCameraSensor reads <box_type>.
           const auto box = el->Get<std::string>("box_type", "2d").first;
           if (!box_type_of(box, c.box_type)) {
             gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": unknown box_type [" << box
@@ -636,6 +799,8 @@ public:
             continue;
           }
         }
+        c.rate = el->Get<double>("update_rate", rate).first;
+        c.period_ns = period_of(c.rate);
         c.parent = el->Get<std::string>("parent", "").first;
         c.pose = el->Get<gz::math::Pose3d>("pose", gz::math::Pose3d()).first;
         c.width = el->Get<int>("width", c.width).first;
@@ -647,7 +812,7 @@ public:
         // have 2, the bounding box sensor's camera none.
         const int aa = c.type == "camera" ? 4 : c.type == "bounding_box_camera" ? 0 : 2;
         c.anti_aliasing = el->Get<int>("anti_aliasing", aa).first;
-        if (c.type == "wide_angle_camera" && el->HasElement("lens")) {
+        if (el->HasElement("lens")) {
           c.lens = el->FindElement("lens");
           c.env_texture_size = c.lens->Get<int>("env_texture_size", c.env_texture_size).first;
         }
@@ -658,9 +823,10 @@ public:
         c.max_angle = el->Get<double>("max_angle", c.max_angle).first;
         c.vertical_min = el->Get<double>("vertical_min_angle", c.vertical_min).first;
         c.vertical_max = el->Get<double>("vertical_max_angle", c.vertical_max).first;
-        if (c.type == "thermal_camera" && !configure_thermal(*el, c)) {
+        if (c.type == "thermal_camera" && !configure_thermal(*el, ambient_, gradient_, c)) {
           continue;
         }
+        configure_noise(*el, c);
         const std::string suffix = c.type == "lidar" ? "/points" :
           c.type == "depth_camera" ? "/depth" : c.type == "segmentation_camera" ? "" : "/image";
         c.topic = el->Get<std::string>("topic", "/" + c.name + suffix).first;
@@ -671,6 +837,8 @@ public:
         if (c.type == "lidar") {
           c.laser_scan = el->Get<bool>("laser_scan", false).first;
           c.scan_topic = el->Get<std::string>("scan_topic", "/" + c.name + "/scan").first;
+        } else {
+          c.info_topic = el->Get<std::string>("camera_info_topic", default_info_topic(c)).first;
         }
         if (c.type == "segmentation_camera") {
           const auto seg = el->Get<std::string>("segmentation_type", "semantic").first;
@@ -681,8 +849,7 @@ public:
           }
         }
         if (valid(c)) {
-          pending_.push_back(c);
-          ++plugin_sensors;
+          configs.push_back(c);
         }
       }
     }
@@ -712,22 +879,101 @@ public:
     // sensor; these are not Gazebo sensors, so ask for it (Sensors must come before
     // this system in the world file, to be listening already).
     events.Emit<gz::sim::events::ForceRender>();
+    std::string rates;
+    for (const auto & c : configs) {
+      if (c.rate != rate) {
+        std::ostringstream r;
+        r << (rates.empty() ? " (" : ", ") << c.name << " ";
+        if (c.period_ns > 0) {
+          r << c.rate << " Hz";
+        } else {
+          r << "every step";
+        }
+        rates += r.str();
+      }
+    }
     gzmsg << "[gz_sensors_rosidl_buffer] RosidlBufferSensors"
-          << (scope_name_.empty() ? "" : " of model " + scope_name_) << ": mode " << mode_
-          << ", storage " << storage_ << ", " << plugin_sensors << " sensors at " << rate_
-          << " Hz"
+          << (scope_name_.empty() ? "" : " of model " + scope_name_)
+          << ": mode " << mode_ << ", storage " << storage_ << ", "
+          << configs.size() << " sensors at " << rate << " Hz"
+          << (rates.empty() ? "" : rates + ")")
           << (sdf_sensors_ ? std::string(" and the SDF sensors of ") +
-      (scope_name_.empty() ? "the world" : "the model") : std::string())
+    (scope_name_.empty() ? "the world" : "the model") : std::string())
           << ", frames "
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
           << "on demand\n";
 #else
           << "paced by the Sensors system\n";
 #endif
+    queue(std::move(configs));
+  }
+
+  /// Hands sensors to the render thread to make, and their rates to PreUpdate's frame
+  /// requests (simulation thread).
+  void queue(std::vector<Config> configs)
+  {
+    if (configs.empty()) {
+      return;
+    }
+    for (const auto & c : configs) {
+      periods_.push_back(c.period_ns);
+    }
+    // Ask for a frame at the next step: the new sensors' first.
+    next_due_ns_ = std::numeric_limits<int64_t>::min();
+    std::lock_guard<std::mutex> lock(pending_mutex_);
+    pending_.insert(pending_.end(), configs.begin(), configs.end());
+  }
+
+  /// A sensor's <noise>, as gz-sensors takes SDF's <noise> of the sensors it applies one
+  /// to (its camera's for the cameras, its lidar's for the lidar): only Gaussian noise
+  /// (`type` an attribute, as in SDF, or an element), and none when it would change
+  /// nothing.
+  static void configure_noise(const sdf::Element & el, Config & c)
+  {
+    if (!el.HasElement("noise")) {
+      return;
+    }
+    const auto n = el.FindElement("noise");
+    const std::string type = n->Get<std::string>("type", "none").first;
+    const bool lidar = c.type == "lidar";
+    if (!lidar && c.type != "camera" && c.type != "rgbd_camera" && c.type != "depth_camera") {
+      gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": Gazebo's " << c.type
+             << " has no noise; <noise> ignored\n";
+      return;
+    }
+    if (type == "none") {
+      return;
+    }
+    if (type != "gaussian") {
+      gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": only Gaussian noise is "
+             << "supported, as in Gazebo; noise type [" << type << "] ignored\n";
+      return;
+    }
+    c.noise_mean = n->Get<double>("mean", 0.0).first;
+    c.noise_stddev = n->Get<double>("stddev", 0.0).first;
+    if (lidar) {
+      // As GaussianNoiseModel::Load: the bias is drawn once, with a random sign.
+      const double bias_mean = n->Get<double>("bias_mean", 0.0).first;
+      const double bias_stddev = n->Get<double>("bias_stddev", 0.0).first;
+      c.noise_bias = bias_stddev > 0.0 ?
+        gz::math::Rand::DblNormal(bias_mean, bias_stddev) : bias_mean;
+      if (gz::math::Rand::DblUniform() < 0.5) {
+        c.noise_bias = -c.noise_bias;
+      }
+      c.noise_precision = std::max(0.0, n->Get<double>("precision", 0.0).first);
+      if (n->HasElement("dynamic_bias_stddev")) {
+        // gz-sensors' lidar applies its noise without a time step: no dynamic bias.
+        gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": a lidar's noise has no "
+               << "dynamic bias in Gazebo; dynamic_bias_stddev ignored\n";
+      }
+    }
+    c.noise = c.noise_mean != 0.0 || c.noise_stddev != 0.0 || c.noise_bias != 0.0 ||
+      c.noise_precision > 0.0;
   }
 
   /// The elements of a thermal_camera; false if they are not valid.
-  bool configure_thermal(const sdf::Element & el, Config & c) const
+  static bool configure_thermal(
+    const sdf::Element & el, double ambient, double gradient, Config & c)
   {
     const std::string format = el.Get<std::string>("format", "L16").first;
     if (format != "L16" && format != "L8") {
@@ -737,12 +983,20 @@ public:
     }
     c.eight_bit = format == "L8";
     c.resolution = el.Get<double>("resolution", c.eight_bit ? 3.0 : 0.01).first;
+    if (c.eight_bit && c.resolution < 1.0) {
+      // As ThermalCameraSensor: 255 steps of 0.01 K would span 2.55 K only.
+      gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": an L8 thermal camera needs a "
+             << "resolution of at least 1 K; using 3 (0 to 765 K)\n";
+      c.resolution = 3.0;
+    }
     c.min_temp = el.Get<double>("min_temp", c.min_temp).first;
     c.max_temp = el.Get<double>("max_temp", c.max_temp).first;
-    c.ambient = el.Get<double>("ambient_temperature", ambient_).first;
+    c.ambient = el.Get<double>("ambient_temperature", ambient).first;
+    // As Gazebo's Sensors system: the atmosphere's gradient over the height the
+    // camera sees at its far plane.
+    const double vfov = 2.0 * std::atan(std::tan(c.hfov / 2.0) * c.height / c.width);
     c.ambient_range = el.Get<double>("ambient_temperature_range",
-        ambient_range_of(c, gradient_)).first;
-    check_thermal_resolution(c);
+        std::fabs(gradient * std::tan(vfov / 2.0) * c.far * 2.0)).first;
     return true;
   }
 
@@ -814,9 +1068,11 @@ public:
     return false;
   }
 
-  /// Queue the new SDF sensors of a type (`C`, a gz-sim sensor component).
+  /// The new SDF sensors of a type (`C`, a gz-sim sensor component), into `found`.
   template<typename C>
-  void find(const gz::sim::EntityComponentManager & ecm, const char * type)
+  void find(
+    const gz::sim::EntityComponentManager & ecm, const char * type,
+    std::vector<std::pair<gz::sim::Entity, Config>> & found)
   {
     ecm.Each<C, gz::sim::components::ParentEntity>(
       [&](const gz::sim::Entity & e, const C * sensor,
@@ -827,20 +1083,51 @@ public:
         }
         Config c;
         if (sdf_config(ecm, e, link->Data(), sensor->Data(), type, c) && valid(c)) {
-          if (scope_ == gz::sim::kNullEntity) {
-            candidates_.emplace_back(e, std::move(c));
-          } else {
-            std::lock_guard<std::mutex> lock(pending_mutex_);
-            pending_.push_back(std::move(c));
-          }
+          found.emplace_back(e, std::move(c));
         }
         return true;
       });
   }
 
+  /// The stereo baseline Gazebo's Sensors system gives a camera sensor (all but lidars)
+  /// that is not the first one of its link: the Y distance to that first one, in the
+  /// CameraInfo's P (tx = -fx baseline), for stereo pairs. If the first one's topic has
+  /// "right" and the other's "left", the first one gets it.
+  void stereo_baselines(std::vector<std::pair<gz::sim::Entity, Config>> & found)
+  {
+    std::map<std::string, Config *> firsts;  // those of `found`
+    for (auto & [e, c] : found) {
+      (void)e;
+      if (c.type == "lidar") {
+        continue;
+      }
+      auto first = first_cameras_.find(c.parent);
+      if (first == first_cameras_.end()) {
+        first_cameras_[c.parent] = {c.pose.Pos().Y(), c.topic};
+        firsts[c.parent] = &c;
+        continue;
+      }
+      const double baseline = std::fabs(c.pose.Pos().Y() - first->second.first);
+      Config * right = &c;
+      if (first->second.second.find("right") != std::string::npos &&
+        c.topic.find("left") != std::string::npos)
+      {
+        auto in_found = firsts.find(c.parent);
+        if (in_found == firsts.end()) {
+          gzwarn << "[gz_sensors_rosidl_buffer] SDF sensor " << c.name << ": the stereo "
+                 << "baseline of the right camera of its link, made earlier, is not set\n";
+          continue;
+        }
+        right = in_found->second;
+      }
+      right->has_baseline = true;
+      right->baseline = baseline;
+    }
+  }
+
   /// The Config of an SDF <sensor> as Gazebo's Sensors system and gz-sensors make that
   /// sensor (name, topics, frame, camera and lidar properties); false if the plugin cannot
-  /// make it. What the plugin does not do (noise, distortion, ...) is logged.
+  /// make it. What the plugin does not do (distortion, ...) is logged.
   bool sdf_config(
     const gz::sim::EntityComponentManager & ecm, gz::sim::Entity entity, gz::sim::Entity link,
     const sdf::Sensor & sensor, const std::string & type, Config & c) const
@@ -861,14 +1148,12 @@ public:
       c.frame_id = el->Get<std::string>("gz_frame_id");
     }
     c.publish_tf = c.frame_id.empty();
+    // As Gazebo: 0 (SDF's default) updates at every simulation step.
     c.rate = sensor.UpdateRate();
+    c.period_ns = period_of(c.rate);
     auto warn = [&c](const std::string & what) {
         gzwarn << "[gz_sensors_rosidl_buffer] SDF sensor " << c.name << ": " << what << "\n";
       };
-    if (c.rate > rate_) {
-      warn("update_rate " + std::to_string(c.rate) + " Hz is over the plugin's <rate> (" +
-        std::to_string(rate_) + " Hz): it publishes at the plugin's rate");
-    }
 
     // The base topic, as gz-sim's RenderUtil (AddNewSensor): <topic>, relative to the
     // model's namespace, or /world/<world>/model/<model>/link/<link>/sensor/<name>/<suffix>
@@ -912,6 +1197,8 @@ public:
       c.scan_topic = topic("");
       c.topic = topic("/points");
       c.laser_scan = true;
+    } else if (type == "depth_camera") {
+      c.points_topic = topic("/points");
     }
 
     if (type == "lidar") {
@@ -932,8 +1219,8 @@ public:
       if (lidar->HorizontalScanResolution() != 1.0 || lidar->VerticalScanResolution() != 1.0) {
         warn("<resolution> other than 1 is not applied (a ray per sample)");
       }
-      if (lidar->LidarNoise().Type() != sdf::NoiseType::NONE) {
-        warn("<noise> is not applied");
+      if (lidar->Element()) {
+        configure_noise(*lidar->Element(), c);
       }
       return true;
     }
@@ -952,17 +1239,37 @@ public:
     // their own.
     c.anti_aliasing = type == "camera" ? static_cast<int>(cam->AntiAliasingValue()) :
       type == "bounding_box_camera" ? 0 : 2;
-    if (cam->ImageNoise().Type() != sdf::NoiseType::NONE) {
-      warn("<noise> is not applied");
+    if (cam->Element()) {
+      configure_noise(*cam->Element(), c);
+      // <intrinsics> and <projection> (the projection, and CameraInfo); a wide angle
+      // camera's mapping.
+      if (cam->Element()->HasElement("lens")) {
+        c.lens = cam->Element()->FindElement("lens");
+        c.env_texture_size = c.lens->Get<int>("env_texture_size", c.env_texture_size).first;
+      }
+    }
+    // CameraInfo, as gz-sim (<camera_info_topic>, relative to the namespace) and
+    // gz-sensors: RGB-D and segmentation cameras under their base topic, the others next
+    // to it (its last part replaced).
+    const std::string info = cam->CameraInfoTopic();
+    std::string info_base;
+    if (!info.empty() && info != "__default__" && cam->Element()) {
+      gz::sim::TopicNameOptions info_options;
+      info_options.sdfElementName = "camera_info_topic";
+      info_options.topicNamespace = topic_options.topicNamespace;
+      info_base = gz::sim::resolvedTopicName(cam->Element(), info_options);
+    }
+    if (!info_base.empty()) {
+      c.info_topic = ros_topic(info_base);
+    } else if (type == "rgbd_camera" || type == "segmentation_camera") {
+      c.info_topic = topic("/camera_info");
+    } else {
+      c.info_topic = ros_topic(base.substr(0, base.rfind('/')) + "/camera_info");
     }
     if (cam->DistortionK1() != 0 || cam->DistortionK2() != 0 || cam->DistortionK3() != 0 ||
       cam->DistortionP1() != 0 || cam->DistortionP2() != 0)
     {
       warn("<distortion> is not applied");
-    }
-    if (type != "wide_angle_camera" && (cam->HasLensIntrinsics() || cam->HasLensProjection())) {
-      warn("<lens> <intrinsics> and <projection> are not applied (the projection comes from "
-        "horizontal_fov)");
     }
     if (cam->Triggered()) {
       warn("<triggered> is not supported: it publishes at its rate");
@@ -973,20 +1280,19 @@ public:
     if (type == "camera" && cam->PixelFormat() != sdf::PixelFormatType::RGB_INT8) {
       warn("image format " + cam->PixelFormatStr() + " is not supported: it publishes rgb8");
     }
-    if (type == "wide_angle_camera" && cam->Element() && cam->Element()->HasElement("lens")) {
-      c.lens = cam->Element()->FindElement("lens");
-      c.env_texture_size = c.lens->Get<int>("env_texture_size", c.env_texture_size).first;
-    } else if (type == "segmentation_camera" && cam->HasSegmentationType() &&
+    if (type == "segmentation_camera" && cam->HasSegmentationType() &&
       !panoptic_of(cam->SegmentationType(), c.panoptic))
     {
       warn("unknown segmentation_type " + cam->SegmentationType());
       return false;
-    } else if (type == "bounding_box_camera" && cam->HasBoundingBoxType() &&
+    }
+    if (type == "bounding_box_camera" && cam->HasBoundingBoxType() &&
       !box_type_of(cam->BoundingBoxType(), c.box_type))
     {
       warn("unknown box_type " + cam->BoundingBoxType());
       return false;
-    } else if (type == "thermal_camera") {
+    }
+    if (type == "thermal_camera") {
       // As ThermalCameraSensor: L8 or else L16; the resolution and the temperature range
       // of gz-sim's ThermalSensor system, if the sensor has it.
       c.eight_bit = cam->PixelFormat() == sdf::PixelFormatType::L_INT8;
@@ -1012,21 +1318,33 @@ public:
   /// Keep the sensors and publishers across a reset of the simulation. (Gazebo
   /// destroys and recreates a system without this; the render scene, with these
   /// sensors in it, is not recreated.)
-  void Reset(const gz::sim::UpdateInfo &, gz::sim::EntityComponentManager &) override
+  /// The sensors' periods start again at the reset time, as gz-sensors' sensors do
+  /// (the Sensors system sets their next update time to it): every sensor renders at
+  /// the first frame after the reset.
+  void Reset(const gz::sim::UpdateInfo & info, gz::sim::EntityComponentManager &) override
   {
-    requested_slot_ = -1;
+    origin_ns_ = to_ns(info.simTime);
+    ++resets_;
+    next_due_ns_ = std::numeric_limits<int64_t>::min();
   }
 
+  /// On demand, a frame at the first step of any sensor's period: the next one is the
+  /// earliest of the sensors' next periods, so the steps in between render nothing.
   void PreUpdate(const gz::sim::UpdateInfo & info, gz::sim::EntityComponentManager &) override
   {
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
     if (!events_ || info.paused) {
       return;
     }
-    const int64_t slot = slot_of(info.simTime);
-    if (slot != requested_slot_) {
-      requested_slot_ = slot;
-      events_->Emit<gz::sim::events::ForceRender>();
+    const int64_t now = to_ns(info.simTime);
+    if (now < next_due_ns_) {
+      return;
+    }
+    events_->Emit<gz::sim::events::ForceRender>();
+    const int64_t origin = origin_ns_;
+    next_due_ns_ = std::numeric_limits<int64_t>::max();
+    for (const int64_t period : periods_) {
+      next_due_ns_ = std::min(next_due_ns_, next_due(now, origin, period));
     }
 #else
     (void)info;
@@ -1045,28 +1363,41 @@ public:
     // The world's plugin takes the sensors it found one step later, but those of a model
     // with its own plugin: gz-sim configures a spawned model's plugins at the start of
     // the step after the one that made the model.
+    std::vector<Config> taken;
     for (auto & [e, c] : candidates_) {
       if (in_own_model(ecm, e)) {
         gzmsg << "[gz_sensors_rosidl_buffer] SDF sensor " << c.name << ": left to its "
               << "model's own gz_sensors_rosidl_buffer plugin\n";
         continue;
       }
-      std::lock_guard<std::mutex> lock(pending_mutex_);
-      pending_.push_back(std::move(c));
+      taken.push_back(std::move(c));
     }
     candidates_.clear();
+    queue(std::move(taken));
     if (scanned_ && !ecm.HasNewEntities()) {
       return;
     }
     scanned_ = true;
-    find<gz::sim::components::Camera>(ecm, "camera");
-    find<gz::sim::components::RgbdCamera>(ecm, "rgbd_camera");
-    find<gz::sim::components::DepthCamera>(ecm, "depth_camera");
-    find<gz::sim::components::WideAngleCamera>(ecm, "wide_angle_camera");
-    find<gz::sim::components::ThermalCamera>(ecm, "thermal_camera");
-    find<gz::sim::components::SegmentationCamera>(ecm, "segmentation_camera");
-    find<gz::sim::components::BoundingBoxCamera>(ecm, "bounding_box_camera");
-    find<gz::sim::components::GpuLidar>(ecm, "lidar");
+    // In the order of gz-sim's RenderUtil, which decides the first camera of each link.
+    std::vector<std::pair<gz::sim::Entity, Config>> found;
+    find<gz::sim::components::Camera>(ecm, "camera", found);
+    find<gz::sim::components::DepthCamera>(ecm, "depth_camera", found);
+    find<gz::sim::components::RgbdCamera>(ecm, "rgbd_camera", found);
+    find<gz::sim::components::GpuLidar>(ecm, "lidar", found);
+    find<gz::sim::components::ThermalCamera>(ecm, "thermal_camera", found);
+    find<gz::sim::components::SegmentationCamera>(ecm, "segmentation_camera", found);
+    find<gz::sim::components::BoundingBoxCamera>(ecm, "bounding_box_camera", found);
+    find<gz::sim::components::WideAngleCamera>(ecm, "wide_angle_camera", found);
+    stereo_baselines(found);
+    if (scope_ == gz::sim::kNullEntity) {
+      candidates_.insert(candidates_.end(), found.begin(), found.end());
+    } else {
+      std::vector<Config> configs;
+      for (auto & f : found) {
+        configs.push_back(std::move(f.second));
+      }
+      queue(std::move(configs));
+    }
   }
 
 private:
@@ -1085,13 +1416,18 @@ private:
     cudaGraphicsResource_t resource = nullptr;
 #endif
     std::optional<bool> flip;
-    size_t bytes() const {return static_cast<size_t>(elements) * GlPacker::element_bytes(kind) *
-             rows;}
+    size_t bytes() const
+    {
+      return static_cast<size_t>(elements) * GlPacker::element_bytes(kind) *
+             rows;
+    }
   };
 
   struct Sensor
   {
     Config cfg;
+    // The period (slot_of) of its latest frame; none yet, or since a reset.
+    int64_t slot = std::numeric_limits<int64_t>::min();
     gz::rendering::CameraPtr camera;
     gz::rendering::DepthCameraPtr depth;
     gz::rendering::WideAngleCameraPtr wide;
@@ -1121,9 +1457,11 @@ private:
     // LaserScan of a lidar (<laser_scan>): not a rosidl::Buffer, so not an Output.
     rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr scan_pub;
     bool scan_checked = false;
+    // Cameras: their CameraInfo (no rosidl::Buffer), the same every frame but the stamp.
+    rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr info_pub;
+    sensor_msgs::msg::CameraInfo info;
     uint64_t created_event = 0;  // the render event it was created in
     gz::rendering::VisualPtr link;  // the parent link's visual, if any
-    int64_t period_ns = 0, slot = -1;  // its own rate (cfg.rate), when under the plugin's
   };
 
   // --- setup --------------------------------------------------------------
@@ -1179,13 +1517,11 @@ private:
       if (!c.parent.empty()) {
         s->link = parent;
       }
-      if (c.rate > 0 && 1e9 / c.rate > period_ns_) {
-        s->period_ns = static_cast<int64_t>(1e9 / c.rate);
-      }
       Sensor * sp = s.get();
       if (c.type == "camera") {
         s->camera = scene_->CreateCamera("rosidl_buffer_" + c.name);
         set_camera(*s->camera, c);
+        add_noise_pass(s->camera, c);
         parent->AddChild(s->camera);
         s->outputs.push_back(image_output(Kind::kRgbFromCamera, c, c.topic, "rgb8"));
       } else if (c.type == "bounding_box_camera") {
@@ -1222,6 +1558,7 @@ private:
         s->depth->SetAspectRatio(static_cast<double>(c.width) / c.height);
         s->depth->SetHFOV(c.hfov);
         s->depth->CreateDepthTexture();
+        add_noise_pass(s->depth, c);
         parent->AddChild(s->depth);
         s->c1 = s->depth->ConnectNewDepthFrame(
           [sp](const float * d, unsigned int w, unsigned int h, unsigned int, const std::string &) {
@@ -1253,8 +1590,18 @@ private:
           }
         } else {
           // Never connected to the RGB point cloud, so its color passes are skipped:
-          // the same texture, with depth (x) and no color.
+          // the same texture, with the points and no color.
           s->outputs.push_back(image_output(Kind::kDepthFromDepth, c, c.topic, "32FC1"));
+          if (c.points) {
+            // As DepthCameraSensor: the points, colored with the depth (no color pass).
+            Output o;
+            o.kind = Kind::kCloudFromDepthGray;
+            o.elements = c.width;
+            o.rows = c.height;
+            o.on_demand = true;
+            o.pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(c.points_topic, 3);
+            s->outputs.push_back(o);
+          }
         }
       } else if (c.type == "wide_angle_camera") {
         // As gz-sensors' WideAngleCameraSensor: six faces of a cube map, then one pass
@@ -1364,8 +1711,18 @@ private:
           static_cast<float>((c.max_angle - c.min_angle) / (o.elements - 1)) : 0.f;
         const float vstep = o.rows > 1 ?
           static_cast<float>((c.vertical_max - c.vertical_min) / (o.rows - 1)) : 0.f;
-        s->geometry = {static_cast<float>(c.min_angle), hstep,
-          static_cast<float>(c.vertical_min), vstep};
+        s->geometry.angle_min = static_cast<float>(c.min_angle);
+        s->geometry.angle_step = hstep;
+        s->geometry.vertical_min = static_cast<float>(c.vertical_min);
+        s->geometry.vertical_step = vstep;
+        if (c.noise) {
+          s->geometry.noise = {true, static_cast<float>(c.noise_mean + c.noise_bias),
+            static_cast<float>(c.noise_stddev), static_cast<float>(c.noise_precision),
+            static_cast<float>(c.near), static_cast<float>(c.far)};
+          gzmsg << "[gz_sensors_rosidl_buffer] " << c.name << ": range noise, mean "
+                << c.noise_mean << " m, stddev " << c.noise_stddev << " m, bias "
+                << c.noise_bias << " m, precision " << c.noise_precision << " m\n";
+        }
         if (c.laser_scan) {
           s->scan_pub = node_->create_publisher<sensor_msgs::msg::LaserScan>(c.scan_topic, 3);
           if (mode_ == "gpu") {
@@ -1376,8 +1733,114 @@ private:
           }
         }
       }
+      if (c.type != "lidar") {
+        camera_info(*s);
+      }
       sensors_.push_back(std::move(s));
     }
+  }
+
+  /// A camera's CameraInfo, as gz-sensors' CameraSensor fills it (PopulateInfo, after
+  /// UpdateLensIntrinsicsAndProjection) and ros_gz_bridge converts it. An SDF-style
+  /// <lens><intrinsics> or <projection> sets the projection of the camera(s) too.
+  void camera_info(Sensor & s)
+  {
+    const Config & c = s.cfg;
+    auto & info = s.info;
+    info.header.frame_id = frame_of(c);
+    info.width = c.width;
+    info.height = c.height;
+    info.r = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    // <distortion> is not applied to the images: no distortion, gz-sensors' default.
+    info.distortion_model = "plumb_bob";
+    info.d.assign(5, 0.0);
+    // fx, fy, cx, cy of K and of P, and P's tx, ty.
+    double k[4], p[4], tx = 0, ty = 0;
+    if (s.wide) {
+      // As WideAngleCameraSensor: the focal length is the slope of the lens mapping
+      // r = c1 f fun(theta / c2 + c3) (r in half image widths) at theta = 0.
+      gz::rendering::CameraLens lens;
+      make_lens(c.lens, lens);
+      double f = lens.F(), r = 1.0;
+      if (lens.ScaleToHFOV() && !gz::math::equal(lens.C2(), 0.0)) {
+        r = lens.C1() * lens.ApplyMappingFunction(static_cast<float>(
+              c.hfov / 2.0 / lens.C2() + lens.C3()));
+        if (!gz::math::equal(r, 0.0)) {
+          f = 1.0 / r;
+        }
+      }
+      double focal = c.width / 2.0 / std::tan(c.hfov / 2.0);  // a degenerate lens
+      if (!gz::math::equal(lens.C2(), 0.0) && !gz::math::equal(r, 0.0)) {
+        focal = c.width / 2.0 * lens.C1() * f / lens.C2();
+      }
+      k[0] = p[0] = k[1] = p[1] = focal;
+      k[2] = p[2] = c.width / 2.0;
+      k[3] = p[3] = c.height / 2.0;
+      // The equidistant and gnomonical lenses are these models with no distortion; the
+      // others have no exact match.
+      if (lens.Type() == gz::rendering::MFT_EQUIDISTANT) {
+        info.distortion_model = "equidistant";
+        info.d.assign(4, 0.0);
+      }
+    } else {
+      // The camera the intrinsics come from, and all the cameras of the sensor.
+      std::vector<gz::rendering::CameraPtr> cams;
+      for (gz::rendering::CameraPtr cam : {
+          std::static_pointer_cast<gz::rendering::Camera>(s.boxes_camera),
+          std::static_pointer_cast<gz::rendering::Camera>(s.depth),
+          std::static_pointer_cast<gz::rendering::Camera>(s.thermal),
+          std::static_pointer_cast<gz::rendering::Camera>(s.segmentation),
+          std::static_pointer_cast<gz::rendering::Camera>(s.labels), s.camera})
+      {
+        if (cam) {
+          cams.push_back(cam);
+        }
+      }
+      auto from_camera = [&](double * out) {
+          const auto m = gz::rendering::projectionToCameraIntrinsic(
+            cams.front()->ProjectionMatrix(), c.width, c.height);
+          out[0] = m(0, 0);
+          out[1] = m(1, 1);
+          out[2] = m(0, 2);
+          out[3] = m(1, 2);
+        };
+      auto set_projection = [&](const double * v, double skew) {
+          const auto m = projection_matrix(c.width, c.height, v[0], v[1], v[2], v[3], skew,
+              c.near, c.far);
+          for (auto & cam : cams) {
+            cam->SetProjectionMatrix(m);
+          }
+        };
+      const auto intrinsics = c.lens ? c.lens->FindElement("intrinsics") : nullptr;
+      if (intrinsics) {
+        // SDF's defaults.
+        k[0] = intrinsics->Get<double>("fx", 277).first;
+        k[1] = intrinsics->Get<double>("fy", 277).first;
+        k[2] = intrinsics->Get<double>("cx", 160).first;
+        k[3] = intrinsics->Get<double>("cy", 120).first;
+        set_projection(k, intrinsics->Get<double>("s", 0).first);
+      } else {
+        from_camera(k);
+      }
+      const auto projection = c.lens ? c.lens->FindElement("projection") : nullptr;
+      if (projection) {
+        p[0] = projection->Get<double>("p_fx", 277).first;
+        p[1] = projection->Get<double>("p_fy", 277).first;
+        p[2] = projection->Get<double>("p_cx", 160).first;
+        p[3] = projection->Get<double>("p_cy", 120).first;
+        tx = projection->Get<double>("tx", 0).first;
+        ty = projection->Get<double>("ty", 0).first;
+        set_projection(p, 0);
+      } else {
+        from_camera(p);
+      }
+    }
+    if (c.has_baseline) {
+      tx = -p[0] * c.baseline;  // CameraSensor::SetBaseline
+    }
+    info.k = {k[0], 0, k[2], 0, k[1], k[3], 0, 0, 1};
+    info.p = {p[0], 0, p[2], tx, 0, p[1], p[3], ty, 0, 0, 1, 0};
+    s.info_pub = node_->create_publisher<sensor_msgs::msg::CameraInfo>(c.info_topic, 3);
   }
 
   /// Stops a sensor's publishers.
@@ -1389,6 +1852,7 @@ private:
     }
     s.scan_pub.reset();
     s.boxes_pub.reset();
+    s.info_pub.reset();
   }
 
   /// Destroys a sensor's render objects, unless the scene destroyed them already (with
@@ -1418,7 +1882,7 @@ private:
   {
     geometry_msgs::msg::TransformStamped t;
     t.header.frame_id = c.parent.substr(c.parent.rfind("::") + 2);
-    t.child_frame_id = c.frame_id.empty() ? c.name : c.frame_id;
+    t.child_frame_id = frame_of(c);
     t.transform.translation.x = c.pose.Pos().X();
     t.transform.translation.y = c.pose.Pos().Y();
     t.transform.translation.z = c.pose.Pos().Z();
@@ -1448,6 +1912,31 @@ private:
     return cam;
   }
 
+  /// Gaussian noise as gz-sensors' ImageGaussianNoiseModel adds it to a camera: a render
+  /// pass of gz-rendering (color: sign(z) |z|^2.1 of a sample z per pixel added to R, G
+  /// and B, in 0-1; depth cameras: z added to the point, |z|^2.1 to the color). It is in
+  /// the texture both modes read, so they publish the same noisy frame.
+  void add_noise_pass(const gz::rendering::CameraPtr & camera, const Config & c)
+  {
+    if (!c.noise) {
+      return;
+    }
+    auto system = scene_->Engine()->RenderPassSystem();
+    auto pass = system ? std::dynamic_pointer_cast<gz::rendering::GaussianNoisePass>(
+      system->Create<gz::rendering::GaussianNoisePass>()) : nullptr;
+    if (!pass) {
+      gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": the render engine has no "
+             << "Gaussian noise pass; no noise\n";
+      return;
+    }
+    pass->SetMean(c.noise_mean);
+    pass->SetStdDev(c.noise_stddev);
+    pass->SetEnabled(true);
+    camera->AddRenderPass(pass);
+    gzmsg << "[gz_sensors_rosidl_buffer] " << c.name << ": Gaussian noise, mean "
+          << c.noise_mean << ", stddev " << c.noise_stddev << "\n";
+  }
+
   /// The image properties of a camera sensor.
   static void set_camera(gz::rendering::Camera & camera, const Config & c)
   {
@@ -1462,7 +1951,8 @@ private:
     camera.SetLocalPose(c.pose);
   }
 
-  Output image_output(Kind kind, const Config & c, const std::string & topic,
+  Output image_output(
+    Kind kind, const Config & c, const std::string & topic,
     const std::string & encoding)
   {
     Output o;
@@ -1475,13 +1965,6 @@ private:
   }
 
   // --- per frame ------------------------------------------------------------
-
-  /// Which sensor period a sim time is in. A sensor frame is the first one
-  /// rendered in its period; comparing with != also works after a reset.
-  int64_t slot_of(const std::chrono::steady_clock::duration & sim_time) const
-  {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(sim_time).count() / period_ns_;
-  }
 
   void on_render()
   {
@@ -1524,29 +2007,35 @@ private:
     // New sensors render from the next event on: the scene's PreRender must have taken
     // them into Ogre's scene graph first.
     add_pending();
-    const int64_t sim_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-      scene_->Time()).count();
-    // One frame per period, whatever else makes the scene render.
-    const int64_t slot = slot_of(scene_->Time());
-    if (slot == rendered_slot_) {
-      return;
+    const int64_t sim_ns = to_ns(scene_->Time());
+    const uint64_t resets = resets_;
+    if (resets != seen_resets_) {
+      seen_resets_ = resets;
+      for (auto & s : sensors_) {
+        s->slot = std::numeric_limits<int64_t>::min();
+      }
     }
-    rendered_slot_ = slot;
+    const int64_t origin = origin_ns_;
+    if (sim_ns < origin) {
+      return;  // a frame of the simulation before its reset
+    }
     using Clock = std::chrono::steady_clock;
     try {
-      for (auto & s : sensors_) {
+      for (size_t i = 0; i < sensors_.size(); ++i) {
+        auto & s = sensors_[i];
         if (s->created_event == render_events_) {
           continue;
         }
-        if (s->period_ns > 0) {
-          // A sensor with a lower rate than the plugin's: the first frame of each of its
-          // periods.
-          const int64_t own = sim_ns / s->period_ns;
-          if (own == s->slot) {
-            continue;
-          }
-          s->slot = own;
+        // One frame per period of the sensor, whatever else makes the scene render.
+        const int64_t slot = slot_of(sim_ns, origin, s->cfg.period_ns);
+        if (slot == s->slot) {
+          continue;
         }
+        s->slot = slot;
+        // The lidar noise of this frame: new for every frame and sensor, the same in
+        // both modes and runs.
+        s->geometry.seed = noise_hash(static_cast<uint32_t>(slot)) ^
+          noise_hash(static_cast<uint32_t>(i) + 0x9e3779b9u);
         const auto t0 = Clock::now();
         render(*s);
         const auto t1 = Clock::now();
@@ -1565,6 +2054,12 @@ private:
         }
         if (s->boxes_pub) {
           publish_boxes(*s, sim_ns);
+        }
+        if (s->info_pub) {
+          // The stamp of the frame's images.
+          s->info.header.stamp.sec = static_cast<int32_t>(sim_ns / 1000000000);
+          s->info.header.stamp.nanosec = static_cast<uint32_t>(sim_ns % 1000000000);
+          s->info_pub->publish(s->info);
         }
         const auto t2 = Clock::now();
         timing_[0] += std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -1625,7 +2120,7 @@ private:
     auto msg = std::make_unique<MsgT>();
     msg->header.stamp.sec = static_cast<int32_t>(sim_ns / 1000000000);
     msg->header.stamp.nanosec = static_cast<uint32_t>(sim_ns % 1000000000);
-    msg->header.frame_id = s.cfg.frame_id.empty() ? s.cfg.name : s.cfg.frame_id;
+    msg->header.frame_id = frame_of(s.cfg);
     return msg;
   }
 
@@ -1639,7 +2134,9 @@ private:
     } else {
       fill_gpu(s, o, data);
     }
-    if (o.kind == Kind::kCloudFromRays || o.kind == Kind::kCloudFromDepth) {
+    if (o.kind == Kind::kCloudFromRays || o.kind == Kind::kCloudFromDepth ||
+      o.kind == Kind::kCloudFromDepthGray)
+    {
       auto msg = header<sensor_msgs::msg::PointCloud2>(s, sim_ns);
       msg->height = o.rows;
       msg->width = o.elements;
@@ -1714,6 +2211,19 @@ private:
         throw std::runtime_error(s.cfg.name + ": cannot read the lidar texture back");
       }
     }
+    // The ranges of the point cloud's ring: with its noise (computed again here, the
+    // same samples), as gz-sensors makes both of the noisy ranges.
+    auto add_noise = [&](std::vector<float> & ranges) {
+        const auto & g = s.geometry;
+        if (!g.noise.on) {
+          return;
+        }
+        for (int i = 0; i < count; ++i) {
+          ranges[i * 2] = noisy_range(g.noise, ranges[i * 2],
+            static_cast<uint32_t>(ring) * static_cast<uint32_t>(count) + i, g.seed);
+        }
+      };
+    add_noise(rays);
     auto msg = header<sensor_msgs::msg::LaserScan>(s, sim_ns);
     const auto & c = s.cfg;
     msg->angle_min = static_cast<float>(c.min_angle);
@@ -1739,7 +2249,8 @@ private:
     }
     if (mode_ == "gpu" && !s.scan_checked) {
       // This frame was also read back (PostRender): compare the ring with it.
-      const std::vector<float> expected = from_readback();
+      std::vector<float> expected = from_readback();
+      add_noise(expected);
       Bytes a(rays.size() * 4), b(expected.size() * 4);
       std::memcpy(a.data(), rays.data(), a.size());
       std::memcpy(b.data(), expected.data(), b.size());
@@ -1861,6 +2372,33 @@ private:
           put_u32(p + 12, c >> 8);
         }
         break;
+      case Kind::kCloudFromDepthGray: {
+          // As DepthCameraSensor: x, y, z of the depth camera's points (all four channels
+          // are read back, with or without color), and the color of ConvertDepthToImage,
+          // in FillMsg's bytes B, G, R (the 4th byte is never written).
+          const float * points = s.depth->DepthData();
+          if (!points || s.depth_frame.size() < n) {
+            throw std::runtime_error(s.cfg.name + ": no depth frame read back");
+          }
+          float max_depth = 0;
+          for (size_t i = 0; i < n; ++i) {
+            if (s.depth_frame[i] > max_depth && !std::isinf(s.depth_frame[i])) {
+              max_depth = s.depth_frame[i];
+            }
+          }
+          const double factor = 255 / max_depth;
+          for (size_t i = 0; i < n; ++i) {
+            uint8_t * p = out + i * 16;
+            std::memcpy(p, points + i * 4, 12);
+            // Gazebo's expression as it is, so that it compiles the same: out of range
+            // (+-inf depths) the conversion is undefined; gcc on x86-64 gives 0, and so
+            // does the GPU conversion.
+            const auto d = static_cast<unsigned char>(255 - (s.depth_frame[i] * factor));
+            p[12] = p[13] = p[14] = d;
+            p[15] = 0;
+          }
+          break;
+        }
       case Kind::kMono16FromThermal:
         std::memcpy(out, s.thermal_frame.data(), std::min(n, s.thermal_frame.size()) * 2);
         break;
@@ -1885,7 +2423,11 @@ private:
                 continue;
               }
               const float az = g.angle_min + static_cast<float>(i) * g.angle_step;
-              const float r = s.rays_frame[idx];
+              float r = s.rays_frame[idx];
+              if (g.noise.on) {
+                r = noisy_range(g.noise, r,
+                  static_cast<uint32_t>(j) * static_cast<uint32_t>(o.elements) + i, g.seed);
+              }
               uint8_t * p = out + (static_cast<size_t>(j) * o.elements + i) * 24;
               put_f32(p, r * std::cos(incl) * std::cos(az));
               put_f32(p + 4, r * std::cos(incl) * std::sin(az));
@@ -1953,8 +2495,9 @@ private:
         }
         const Bytes got = GlPacker::read(dst, o.kind, o.elements, o.rows);
         const size_t n = mismatches(got, expected, floats, 1e-5f);
-        gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind << " (" << packer_.source_info(
-          o.kind) << ") flip=" << f << ": " << n << " of " << expected.size() / (floats ? 4 : 1)
+        gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind
+              << " (" << packer_.source_info(o.kind) << ") flip=" << f << ": " << n << " of "
+              << expected.size() / (floats ? 4 : 1)
               << (floats ? " floats" : " bytes") << " differ from the CPU readback\n";
         if (n < best) {
           best = n;
@@ -2015,8 +2558,9 @@ private:
       return;
     }
     const bool floats = o.kind == Kind::kCloudFromRays;
-    gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind << ": first message (" << storage_
-          << " storage): " << mismatches(got, it->second, floats, 1e-5f) << " of "
+    gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind
+          << ": first message (" << storage_ << " storage): " << mismatches(got, it->second, floats,
+        1e-5f) << " of "
           << it->second.size() / (floats ? 4 : 1) << (floats ? " floats" : " bytes")
           << " differ from the CPU readback\n";
     reference_.erase(it);
@@ -2110,18 +2654,24 @@ private:
   }
 
   std::string mode_, storage_;
-  int64_t period_ns_ = 0;
   gz::sim::EventManager * events_ = nullptr;
-  int64_t requested_slot_ = -1;  // simulation thread only
-  int64_t rendered_slot_ = -1;  // render thread only
+  // Where the sensors' periods start: 0, or the time of the latest reset. Set by Reset
+  // (simulation thread) before it counts the reset, for the render thread.
+  std::atomic<int64_t> origin_ns_{0};
+  std::atomic<uint64_t> resets_{0};
+  uint64_t seen_resets_ = 0;  // render thread only
+  // When a sensor is next due: PreUpdate asks for a frame then (simulation thread only).
+  int64_t next_due_ns_ = std::numeric_limits<int64_t>::min();
   uint64_t render_events_ = 0;  // render thread only
-  double rate_ = 30.0;
   double ambient_ = 288.15, gradient_ = -0.0065;  // the world's atmosphere
   // SDF sensors: whether the plugin takes them, and the model it is in (a world: none).
   bool sdf_sensors_ = false;
   gz::sim::Entity scope_ = gz::sim::kNullEntity;
   std::string scope_name_;
   bool scanned_ = false;  // simulation thread only
+  std::vector<int64_t> periods_;  // of every sensor queued; simulation thread only
+  // SDF cameras: the first one of each link (Y, topic), for stereo baselines.
+  std::map<std::string, std::pair<double, std::string>> first_cameras_;
   std::set<gz::sim::Entity> known_;  // simulation thread only
   // A world's plugin: the SDF sensors found in the last step (see PostUpdate).
   std::vector<std::pair<gz::sim::Entity, Config>> candidates_;
@@ -2155,6 +2705,7 @@ private:
   std::vector<std::unique_ptr<Sensor>> sensors_;
   gz::rendering::ScenePtr scene_;
   std::set<std::string> waiting_logged_;
+
   std::unique_ptr<tf2_ros::StaticTransformBroadcaster> tf_static_;
   GlPacker packer_;
   bool packer_ready_ = false;
@@ -2172,6 +2723,7 @@ private:
   /// initialized rclcpp. Systems are made and destroyed in the simulation thread.
   static int & instances() {static int n = 0; return n;}
   static bool & owns_context() {static bool owns = false; return owns;}
+
   gz::common::ConnectionPtr render_connection_;
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
   gz::common::ConnectionPtr on_demand_connection_;
@@ -2183,6 +2735,7 @@ private:
 
 GZ_ADD_PLUGIN(
   gz_sensors_rosidl_buffer::RosidlBufferSensors, gz::sim::System,
-  gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemConfigure, gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemReset,
+  gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemConfigure,
+  gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemReset,
   gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemPreUpdate,
   gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemPostUpdate)

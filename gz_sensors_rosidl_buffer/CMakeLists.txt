@@ -52,8 +52,9 @@ if(qc_buffer_FOUND)
   check_cxx_source_compiles("
 #include \"qc_buffer/qc_buffer_api.hpp\"
 int main() {
-  return (&qc_buffer_backend::get_block_mapping != nullptr) +
-    (&qc_buffer_backend::get_block_identity != nullptr) == 0;
+  auto mapping = &qc_buffer_backend::get_block_mapping;
+  auto identity = &qc_buffer_backend::get_block_identity;
+  return mapping == nullptr || identity == nullptr;
 }
 " GZ_SENSORS_ROSIDL_BUFFER_QC_HAS_BLOCK_MAPPING)
   unset(CMAKE_REQUIRED_LIBRARIES)
@@ -105,12 +106,20 @@ endif()
 install(TARGETS ${PROJECT_NAME}-system LIBRARY DESTINATION lib)
 
 if(BUILD_TESTING)
+  # The ROS 2 linters (ament_lint_common): copyright, cpplint, uncrustify, lint_cmake,
+  # xmllint (and cppcheck, which ament_lint_auto no longer runs by default). cpplint and
+  # uncrustify check 100-column lines, their default (ament_code_style.cfg, code_width).
+  find_package(ament_lint_auto REQUIRED)
+  ament_lint_auto_find_test_dependencies()
+
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_plugin test/test_plugin.cpp)
   target_link_libraries(test_plugin gz-plugin::loader gz-sim::gz-sim)
   target_compile_definitions(test_plugin PRIVATE
     PLUGIN_PATH="$<TARGET_FILE:${PROJECT_NAME}-system>")
   add_dependencies(test_plugin ${PROJECT_NAME}-system)
+  ament_add_gtest(test_range_noise test/test_range_noise.cpp)
+  target_include_directories(test_range_noise PRIVATE src)
 endif()
 ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/${PROJECT_NAME}.dsv.in")
 ament_package()

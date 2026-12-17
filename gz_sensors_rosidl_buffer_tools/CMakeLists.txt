@@ -14,5 +14,14 @@ add_library(${PROJECT_NAME}-probe SHARED src/probe.cpp)
 target_link_libraries(${PROJECT_NAME}-probe gz-sim::gz-sim gz-plugin::register)
 
 install(TARGETS ${PROJECT_NAME}-probe LIBRARY DESTINATION lib)
+
+if(BUILD_TESTING)
+  # The ROS 2 linters (ament_lint_common): copyright, cpplint, uncrustify, lint_cmake,
+  # xmllint (and cppcheck, which ament_lint_auto no longer runs by default). cpplint and
+  # uncrustify check 100-column lines, their default (ament_code_style.cfg, code_width).
+  find_package(ament_lint_auto REQUIRED)
+  ament_lint_auto_find_test_dependencies()
+endif()
+
 ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/${PROJECT_NAME}.dsv.in")
 ament_package()
