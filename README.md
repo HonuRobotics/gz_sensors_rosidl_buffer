@@ -343,7 +343,9 @@ ros2 run tf2_ros tf2_echo link lidar  # the sensors' poses on /tf_static
 rviz2 -d $(ros2 pkg prefix gz_sensors_rosidl_buffer_examples)/share/gz_sensors_rosidl_buffer_examples/rviz/sensors.rviz
 ```
 
-![The example in RViz: the camera, the RGB-D camera's color and depth images, and the lidar's point cloud](docs/rviz.png)
+![The example in RViz (gpu mode, cuda storage): the lidar's point cloud, the laser scan (magenta) and the RGB-D camera's colored point cloud in the 3D view; on the right the camera, wide angle, RGB-D color and depth, thermal, segmentation, depth camera and bounding box images](docs/rviz.png)
+
+*The example in RViz (`mode:=gpu storage:=cuda`): the lidar's points, the laser scan (magenta) and the RGB-D points in the 3D view; the image of every camera on the right.*
 
 In the `gpu` mode the messages stay in GPU memory: a subscriber that does not take that
 storage, such as `ros2 topic` or RViz, gets a copy in CPU memory from the backend. A node
