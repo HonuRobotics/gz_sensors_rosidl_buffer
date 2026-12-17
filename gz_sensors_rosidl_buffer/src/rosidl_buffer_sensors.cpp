@@ -1605,6 +1605,7 @@ private:
 #endif
     (void)src;
     (void)bytes;
+    (void)data;
     throw std::runtime_error("storage '" + storage_ + "' is not available for the gpu mode");
   }
 
