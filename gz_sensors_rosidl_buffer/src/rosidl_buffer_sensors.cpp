@@ -29,6 +29,12 @@
 //       <horizontal_fov>1.5</horizontal_fov><near>0.1</near><far>30</far>
 //       <anti_aliasing>4</anti_aliasing>
 //       <topic>/cam0/image</topic>
+//       <camera_info_topic>/cam0/camera_info</camera_info_topic>  <!-- optional -->
+//       <lens>                    <!-- optional, as SDF's camera <lens>: the projection -->
+//         <intrinsics><fx>277</fx><fy>277</fy><cx>160</cx><cy>120</cy><s>0</s></intrinsics>
+//         <projection><p_fx>277</p_fx><p_fy>277</p_fy><p_cx>160</p_cx><p_cy>120</p_cy>
+//           <tx>0</tx><ty>0</ty></projection>
+//       </lens>
 //     </camera>
 //     <rgbd_camera name="cam1">                <!-- rgb8 /<name>/image, 32FC1 /<name>/depth -->
 //       (same elements as camera; anti_aliasing defaults to 2, as the RGB-D sensor)
@@ -122,6 +128,18 @@
 //                        intensities): in the gpu mode that one ring is read back from the
 //                        GPU (8 bytes a ray); the point cloud stays on the GPU.
 //
+// Every camera (all but lidar) also publishes sensor_msgs/CameraInfo with the stamp and
+// frame_id of its images, every frame, as gz-sensors' camera sensors and ros_gz_bridge:
+// on <camera_info_topic>, by default next to the image (/cam0/image: /cam0/camera_info;
+// the rgbd_camera's and bounding_box_camera's /<name>/camera_info, the
+// segmentation_camera's <topic>/camera_info). K and P are those of the rendering camera
+// (from horizontal_fov and the size: f = width / 2 / tan(hfov / 2), c = the image center)
+// or of <lens><intrinsics> and <projection>, which set the camera's projection as in
+// Gazebo; R the identity; D plumb_bob zeros (<distortion> is not supported). A
+// wide_angle_camera's K and P use the focal length of its lens at the center, its D is
+// equidistant zeros for an equidistant lens (its <lens> has no <intrinsics>). CameraInfo
+// has no rosidl::Buffer: it is published from the CPU in both modes.
+//
 // A sensor with a <parent> link moves with it (it is a child of the link's visual in
 // the render scene, as Gazebo's sensors are) and the plugin publishes its pose in
 // /tf_static, from the link frame (the link name) to the sensor frame (its name,
@@ -170,6 +188,9 @@
 
 #include <gz/common/Console.hh>
 #include <gz/math/Color.hh>
+#include <gz/math/Helpers.hh>
+#include <gz/math/Matrix3.hh>
+#include <gz/math/Matrix4.hh>
 #include <gz/math/Pose3.hh>
 #include <gz/plugin/Register.hh>
 #include <gz/rendering/BoundingBoxCamera.hh>
@@ -182,6 +203,7 @@
 #include <gz/rendering/WideAngleCamera.hh>
 #include <gz/rendering/ThermalCamera.hh>
 #include <gz/rendering/SegmentationCamera.hh>
+#include <gz/rendering/Utils.hh>
 #include <gz/sim/EventManager.hh>
 #include <gz/sim/components/Atmosphere.hh>
 #include <gz/sim/components/World.hh>
@@ -191,6 +213,7 @@
 
 #include "gl_packer.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "sensor_msgs/msg/camera_info.hpp"
 #include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
@@ -396,6 +419,7 @@ struct Config
   int anti_aliasing = 4;
   bool points = true;  // rgbd_camera: also publish the point cloud
   std::string topic;
+  std::string info_topic;  // cameras: sensor_msgs/CameraInfo
   bool panoptic = false;  // segmentation_camera
   // bounding_box_camera
   gz::rendering::BoundingBoxType box_type = gz::rendering::BoundingBoxType::BBT_VISIBLEBOX2D;
@@ -404,7 +428,8 @@ struct Config
   double min_angle = -M_PI, max_angle = M_PI, vertical_min = 0, vertical_max = 0;
   bool laser_scan = false;
   std::string scan_topic;
-  // wide_angle_camera: the <lens> element; the face size gz-rendering uses by default
+  // Cameras: the <lens> element (wide_angle_camera: its mapping; the others: <intrinsics>
+  // and <projection>); a wide angle camera's cube map face size, gz-rendering's default
   sdf::ElementConstPtr lens;
   int env_texture_size = 512;
   // thermal_camera
@@ -413,6 +438,42 @@ struct Config
   double min_temp = -std::numeric_limits<double>::infinity();
   double max_temp = std::numeric_limits<double>::infinity();
 };
+
+/// Where a camera's CameraInfo goes by default, as gz-sensors advertises it: next to the
+/// image (CameraSensor::AdvertiseInfo: the image topic's last part replaced), or, for the
+/// sensors whose topic is the base of theirs (RGB-D, segmentation), under it.
+std::string default_info_topic(const Config & c)
+{
+  std::string base;
+  if (c.type == "segmentation_camera") {
+    base = c.topic;
+  } else if (c.type == "rgbd_camera" || c.type == "bounding_box_camera") {
+    base = "/" + c.name;  // their outputs are /<name>/...
+  } else {
+    base = c.topic.substr(0, c.topic.rfind('/'));
+  }
+  return base + "/camera_info";
+}
+
+/// gz-sensors' buildProjectionMatrix (CameraSensorUtil): the OpenGL projection of a
+/// pinhole camera with these intrinsics. Computed as it does, to the last bit.
+gz::math::Matrix4d projection_matrix(
+  double width, double height, double fx, double fy, double cx, double cy, double s,
+  double near, double far)
+{
+  const double iw = 1.0 / width, ih = 1.0 / height, id = 1.0 / (far - near);
+  const gz::math::Matrix4d ndc(
+    2.0 * iw, 0.0, 0.0, -width * iw,
+    0.0, 2.0 * ih, 0.0, -height * ih,
+    0.0, 0.0, -2.0 * id, -(far + near) * id,
+    0.0, 0.0, 0.0, 1.0);
+  const gz::math::Matrix4d perspective(
+    fx, s, -cx, 0.0,
+    0.0, fy, -(height - cy), 0.0,
+    0.0, 0.0, near + far, near * far,
+    0.0, 0.0, -1.0, 0.0);
+  return ndc * perspective;
+}
 
 }  // namespace
 
@@ -438,6 +499,7 @@ public:
       }
       s->scan_pub.reset();
       s->boxes_pub.reset();
+      s->info_pub.reset();
     }
     tf_static_.reset();
     node_.reset();
@@ -516,7 +578,7 @@ public:
         // have 2, the bounding box sensor's camera none.
         const int aa = c.type == "camera" ? 4 : c.type == "bounding_box_camera" ? 0 : 2;
         c.anti_aliasing = el->Get<int>("anti_aliasing", aa).first;
-        if (c.type == "wide_angle_camera" && el->HasElement("lens")) {
+        if (el->HasElement("lens")) {
           c.lens = el->FindElement("lens");
           c.env_texture_size = c.lens->Get<int>("env_texture_size", c.env_texture_size).first;
         }
@@ -536,6 +598,8 @@ public:
         if (c.type == "lidar") {
           c.laser_scan = el->Get<bool>("laser_scan", false).first;
           c.scan_topic = el->Get<std::string>("scan_topic", "/" + c.name + "/scan").first;
+        } else {
+          c.info_topic = el->Get<std::string>("camera_info_topic", default_info_topic(c)).first;
         }
         if (c.type == "segmentation_camera") {
           std::string seg = el->Get<std::string>("segmentation_type", "semantic").first;
@@ -700,6 +764,9 @@ private:
     // LaserScan of a lidar (<laser_scan>): not a rosidl::Buffer, so not an Output.
     rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr scan_pub;
     bool scan_checked = false;
+    // Cameras: their CameraInfo (no rosidl::Buffer), the same every frame but the stamp.
+    rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr info_pub;
+    sensor_msgs::msg::CameraInfo info;
   };
 
   // --- setup --------------------------------------------------------------
@@ -924,9 +991,112 @@ private:
           }
         }
       }
+      if (c.type != "lidar") {
+        camera_info(*s);
+      }
       sensors_.push_back(std::move(s));
     }
     return true;
+  }
+
+  /// A camera's CameraInfo, as gz-sensors' CameraSensor fills it (PopulateInfo, after
+  /// UpdateLensIntrinsicsAndProjection) and ros_gz_bridge converts it. An SDF-style
+  /// <lens><intrinsics> or <projection> sets the projection of the camera(s) too.
+  void camera_info(Sensor & s)
+  {
+    const Config & c = s.cfg;
+    auto & info = s.info;
+    info.header.frame_id = c.name;
+    info.width = c.width;
+    info.height = c.height;
+    info.r = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    // <distortion> is not applied to the images: no distortion, gz-sensors' default.
+    info.distortion_model = "plumb_bob";
+    info.d.assign(5, 0.0);
+    // fx, fy, cx, cy of K and of P, and P's tx, ty.
+    double k[4], p[4], tx = 0, ty = 0;
+    if (s.wide) {
+      // As WideAngleCameraSensor: the focal length is the slope of the lens mapping
+      // r = c1 f fun(theta / c2 + c3) (r in half image widths) at theta = 0.
+      gz::rendering::CameraLens lens;
+      make_lens(c.lens, lens);
+      double f = lens.F(), r = 1.0;
+      if (lens.ScaleToHFOV() && !gz::math::equal(lens.C2(), 0.0)) {
+        r = lens.C1() * lens.ApplyMappingFunction(static_cast<float>(
+            c.hfov / 2.0 / lens.C2() + lens.C3()));
+        if (!gz::math::equal(r, 0.0)) {
+          f = 1.0 / r;
+        }
+      }
+      double focal = c.width / 2.0 / std::tan(c.hfov / 2.0);  // a degenerate lens
+      if (!gz::math::equal(lens.C2(), 0.0) && !gz::math::equal(r, 0.0)) {
+        focal = c.width / 2.0 * lens.C1() * f / lens.C2();
+      }
+      k[0] = p[0] = k[1] = p[1] = focal;
+      k[2] = p[2] = c.width / 2.0;
+      k[3] = p[3] = c.height / 2.0;
+      // The equidistant and gnomonical lenses are these models with no distortion; the
+      // others have no exact match.
+      if (lens.Type() == gz::rendering::MFT_EQUIDISTANT) {
+        info.distortion_model = "equidistant";
+        info.d.assign(4, 0.0);
+      }
+    } else {
+      // The camera the intrinsics come from, and all the cameras of the sensor.
+      std::vector<gz::rendering::CameraPtr> cams;
+      for (gz::rendering::CameraPtr cam : {
+          std::static_pointer_cast<gz::rendering::Camera>(s.boxes_camera),
+          std::static_pointer_cast<gz::rendering::Camera>(s.depth),
+          std::static_pointer_cast<gz::rendering::Camera>(s.thermal),
+          std::static_pointer_cast<gz::rendering::Camera>(s.segmentation),
+          std::static_pointer_cast<gz::rendering::Camera>(s.labels), s.camera})
+      {
+        if (cam) {
+          cams.push_back(cam);
+        }
+      }
+      auto from_camera = [&](double * out) {
+          const auto m = gz::rendering::projectionToCameraIntrinsic(
+            cams.front()->ProjectionMatrix(), c.width, c.height);
+          out[0] = m(0, 0);
+          out[1] = m(1, 1);
+          out[2] = m(0, 2);
+          out[3] = m(1, 2);
+        };
+      auto set_projection = [&](const double * v, double skew) {
+          const auto m = projection_matrix(c.width, c.height, v[0], v[1], v[2], v[3], skew,
+              c.near, c.far);
+          for (auto & cam : cams) {
+            cam->SetProjectionMatrix(m);
+          }
+        };
+      const auto intrinsics = c.lens ? c.lens->FindElement("intrinsics") : nullptr;
+      if (intrinsics) {
+        // SDF's defaults.
+        k[0] = intrinsics->Get<double>("fx", 277).first;
+        k[1] = intrinsics->Get<double>("fy", 277).first;
+        k[2] = intrinsics->Get<double>("cx", 160).first;
+        k[3] = intrinsics->Get<double>("cy", 120).first;
+        set_projection(k, intrinsics->Get<double>("s", 0).first);
+      } else {
+        from_camera(k);
+      }
+      const auto projection = c.lens ? c.lens->FindElement("projection") : nullptr;
+      if (projection) {
+        p[0] = projection->Get<double>("p_fx", 277).first;
+        p[1] = projection->Get<double>("p_fy", 277).first;
+        p[2] = projection->Get<double>("p_cx", 160).first;
+        p[3] = projection->Get<double>("p_cy", 120).first;
+        tx = projection->Get<double>("tx", 0).first;
+        ty = projection->Get<double>("ty", 0).first;
+        set_projection(p, 0);
+      } else {
+        from_camera(p);
+      }
+    }
+    info.k = {k[0], 0, k[2], 0, k[1], k[3], 0, 0, 1};
+    info.p = {p[0], 0, p[2], tx, 0, p[1], p[3], ty, 0, 0, 1, 0};
+    s.info_pub = node_->create_publisher<sensor_msgs::msg::CameraInfo>(c.info_topic, 3);
   }
 
   void publish_static_tfs()
@@ -1049,6 +1219,12 @@ private:
         }
         if (s->boxes_pub) {
           publish_boxes(*s, sim_ns);
+        }
+        if (s->info_pub) {
+          // The stamp of the frame's images.
+          s->info.header.stamp.sec = static_cast<int32_t>(sim_ns / 1000000000);
+          s->info.header.stamp.nanosec = static_cast<uint32_t>(sim_ns % 1000000000);
+          s->info_pub->publish(s->info);
         }
         const auto t2 = Clock::now();
         timing_[0] += std::chrono::duration<double, std::milli>(t1 - t0).count();

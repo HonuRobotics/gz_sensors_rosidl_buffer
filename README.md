@@ -37,9 +37,11 @@ uses them works unchanged. Each sensor is an element inside the plugin's `<plugi
 | `<bounding_box_camera>` | `boundingbox_camera` | `/<name>/image`, `/<name>/boxes` | `sensor_msgs/Image` `rgb8`, boxes drawn; `vision_msgs/Detection2DArray` or `Detection3DArray` | the image stays on the GPU; the boxes come from the CPU |
 | `<lidar>` | `gpu_lidar` | `/<name>/points` | `sensor_msgs/PointCloud2` x, y, z, intensity, ring | stays on the GPU |
 | `<lidar>` with `<laser_scan>true</laser_scan>` | `gpu_lidar` (2D or its middle ring) | also `/<name>/scan` | `sensor_msgs/LaserScan` | one ring read back (no `rosidl::Buffer` in the message) |
+| every camera (all but `<lidar>`) | its `camera_info` | also `/<name>/camera_info` (segmentation: `<topic>/camera_info`; `<camera_info_topic>`) | `sensor_msgs/CameraInfo` | from the CPU (no `rosidl::Buffer` in the message) |
 
 Only `uint8[]` fields are `rosidl::Buffer`s: those of `Image` and `PointCloud2` can stay in
-GPU memory; `LaserScan` (`float32[]`) and the `vision_msgs` boxes are always in CPU memory.
+GPU memory; `LaserScan` (`float32[]`), `CameraInfo` and the `vision_msgs` boxes are always
+in CPU memory.
 
 A sensor with a `<parent>` link moves with it, and its pose is published in `/tf_static`
 (from the link to the sensor, the `frame_id` of its messages).
@@ -60,6 +62,29 @@ It renders depth alone, skipping the color passes an RGB-D camera renders. It pu
 no point cloud: Gazebo's depth camera also has `<topic>/points`, but its color is the
 depth as gray, scaled by each frame's farthest point, and making it turns the color passes
 on.
+
+### Camera info
+
+Every camera publishes a `sensor_msgs/CameraInfo` with each frame, with the stamp and
+`frame_id` of its images, as Gazebo's camera sensors and `ros_gz_bridge` do: on
+`<camera_info_topic>`, by default next to the image, where gz-sensors puts it
+(`/<name>/camera_info`; for a segmentation camera `<topic>/camera_info`). An RGB-D camera
+has one for both images, which have the same intrinsics.
+
+- `K` and `P` are those of the rendering camera, computed as gz-sensors does (from its
+  projection matrix: `fx = fy = width / 2 / tan(hfov / 2)`, `cx`, `cy` the image center),
+  `R` is the identity, `D` five zeros with `plumb_bob`. Checked against Gazebo's own
+  cameras through `ros_gz_bridge`, for every kind of camera: the same `K`, `P`, `R`, `D`,
+  bit for bit.
+- An SDF-style `<lens>` with `<intrinsics>` (`fx`, `fy`, `cx`, `cy`, `s`) and/or
+  `<projection>` (`p_fx`, `p_fy`, `p_cx`, `p_cy`, `tx`, `ty`) inside the camera's element
+  sets `K` and `P` and the camera's projection, as in Gazebo (the images are the same as
+  those of Gazebo's camera with that `<lens>`).
+- `<distortion>` is not supported (the images are not distorted), so `D` is always zero.
+- A wide angle camera's `K` and `P` use its lens's focal length at the image center (as
+  gz-sensors since [gz-sensors#702](https://github.com/gazebosim/gz-sensors/pull/702));
+  `D` is `equidistant` with four zeros for an `equidistant` lens, else `plumb_bob` zeros.
+  Only the `gnomonical` and `equidistant` lenses match those models exactly.
 
 ### Wide angle camera
 
@@ -259,6 +284,8 @@ ros2 topic list    # /camera/image /rgbd/image /rgbd/depth /rgbd/points /depth/d
                    # /fisheye/image /thermal/image /segmentation/colored_map
                    # /segmentation/labels_map /boxes/image /boxes/boxes
                    # /lidar/points /laser/points /laser/scan
+                   # and each camera's camera_info: /camera/camera_info ...
+ros2 topic echo --once /camera/camera_info --field k
 ros2 topic hz /camera/image           # about 30 Hz
 ros2 topic echo --once /lidar/points --field fields
 ros2 topic echo --once /boxes/boxes   # a detection per labelled shape in view
