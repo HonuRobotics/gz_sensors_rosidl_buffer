@@ -16,8 +16,8 @@
   ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py [mode:=cpu|gpu]
       [storage:=cuda|qc] [headless:=true] [rviz:=true]
 
-Topics: /camera/image, /rgbd/image, /rgbd/depth (sensor_msgs/Image) and /lidar/points
-(sensor_msgs/PointCloud2); /tf_static, from rig's link to each sensor.
+Topics: /camera/image, /rgbd/image, /rgbd/depth (sensor_msgs/Image), /rgbd/points and
+/lidar/points (sensor_msgs/PointCloud2); /tf_static, from rig's link to each sensor.
 """
 import os
 import tempfile

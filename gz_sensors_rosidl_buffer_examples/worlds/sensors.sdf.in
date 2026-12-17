@@ -32,6 +32,7 @@
         <pose>0.1 0.15 0.3 0 0.2 0.4</pose>
         <width>640</width><height>480</height>
         <horizontal_fov>1.2</horizontal_fov><near>0.1</near><far>20</far>
+        <points>true</points>  <!-- /rgbd/points, published while subscribed -->
       </rgbd_camera>
       <lidar name="lidar">
         <parent>rig::link</parent>

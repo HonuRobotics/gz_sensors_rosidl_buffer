@@ -28,7 +28,16 @@ uses them works unchanged:
 |---|---|---|
 | `<camera>` | `/<name>/image` | `sensor_msgs/Image`, `rgb8` |
 | `<rgbd_camera>` | `/<name>/image`, `/<name>/depth` | `sensor_msgs/Image`, `rgb8` and `32FC1` |
+| | `/<name>/points` | `sensor_msgs/PointCloud2`: x, y, z, rgb, organized (width x height) |
 | `<lidar>` | `/<name>/points` | `sensor_msgs/PointCloud2`: x, y, z, intensity, ring |
+
+An RGB-D camera's point cloud is the one of Gazebo's RGB-D camera: 16-byte points, `x`, `y`,
+`z` and `rgb` (`FLOAT32`; the color in bytes B, G, R, 0, as PCL and RViz read it), one
+per pixel in image order; points beyond `<far>` (the sky) are `+inf`, nearer than `<near>`
+`-inf`. It is 16 bytes a pixel (14.7 MB a frame at 1280 x 720), so, as in Gazebo, it is
+converted and published only while it has subscribers; `<points>false</points>` in the
+`<rgbd_camera>` removes the topic. `is_dense` is computed in the `cpu` mode, as Gazebo
+does, and always `false` in the `gpu` mode (the points are never looked at on the CPU).
 
 A sensor with a `<parent>` link moves with it, and its pose is published in `/tf_static`
 (from the link to the sensor, the `frame_id` of its messages).
@@ -40,7 +49,8 @@ A sensor with a `<parent>` link moves with it, and its pose is published in `/tf
 - `gpu`: each frame is converted on the GPU into `cuda_buffer` or `qc_buffer` storage
   (`<storage>`). The first frame of each sensor is checked against a CPU read back. With
   `qc_buffer` each row of a message must be a multiple of 64 bytes (the storage is imported
-  into GL as a dma-buf): camera widths that are multiples of 64 pixels, lidars with a
+  into GL as a dma-buf): camera widths that are multiples of 64 pixels (the point
+  clouds of RGB-D cameras then fit too), lidars with a
   multiple of 8 samples.
 
 What the `gpu` mode does with each frame, in Gazebo's render thread:
@@ -132,7 +142,7 @@ The example world has a camera (1280 x 720), an RGB-D camera (640 x 480) and a l
 # cpu mode, with Gazebo's window
 ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=cpu
 
-# gpu mode with cuda_buffer, and RViz showing the images and the point cloud
+# gpu mode with cuda_buffer, and RViz showing the images and the point clouds
 ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=gpu storage:=cuda rviz:=true
 
 # gpu mode with cuda_buffer, without a window (server only, headless rendering)
@@ -147,12 +157,12 @@ ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=gpu storag
 | `mode` | `cpu`, `gpu` | `cpu` |
 | `storage` | `cuda`, `qc` (gpu mode) | `cuda` |
 | `headless` | `true`: only the server, rendering without a display | `false` |
-| `rviz` | `true`: RViz with the three images and the point cloud (`rviz/sensors.rviz`) | `false` |
+| `rviz` | `true`: RViz with the three images and the two point clouds (`rviz/sensors.rviz`) | `false` |
 
 In another terminal (sourced the same way):
 
 ```bash
-ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /lidar/points
+ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /rgbd/points /lidar/points
 ros2 topic hz /camera/image           # about 30 Hz
 ros2 topic echo --once /lidar/points --field fields
 ros2 run tf2_ros tf2_echo link lidar  # the sensors' poses on /tf_static
@@ -171,6 +181,12 @@ read back of the same frame:
 ```
 [gz_sensors_rosidl_buffer] camera kind 0: first message (cuda storage): 0 of 2764800 bytes differ from the CPU readback
 ```
+
+The check compares the GPU conversion with a CPU read back of the same render, so it
+cannot see a frame rendered wrong. One such case: Gazebo's own RGB-D camera has a black
+first color frame, because it asks for the colors between the depth camera's PreRender and
+Render (fixed by gz-rendering pull request 1492). This plugin asks for them when it creates
+the camera, so its first image and point cloud have their colors without that fix.
 
 ## Use it in a world
 

@@ -32,6 +32,7 @@
 //     </camera>
 //     <rgbd_camera name="cam1">                <!-- rgb8 /<name>/image, 32FC1 /<name>/depth -->
 //       (same elements as camera; anti_aliasing defaults to 2, as the RGB-D sensor)
+//       <points>true</points>                  <!-- optional: PointCloud2 /<name>/points -->
 //     </rgbd_camera>
 //     <lidar name="lidar0">                    <!-- sensor_msgs/PointCloud2 /<name>/points -->
 //       <pose>0 0 1 0 0 0</pose>
@@ -50,8 +51,11 @@
 //         CPU. The first frame of each sensor is checked against a CPU readback.
 //
 // The data and message layouts are those of Gazebo's sensors and ros_gz_bridge: an
-// rgbd_camera gives the color and depth images of one depth camera render, a lidar
+// rgbd_camera gives the color and depth images and the colored point cloud (x, y, z,
+// rgb; 16-byte points, organized as the image) of one depth camera render, a lidar
 // gives the point cloud of a gpu_lidar (x, y, z, intensity, ring; 24-byte points).
+// As in Gazebo, an RGB-D camera's point cloud is converted and published only while
+// it has subscribers (it is 16 bytes a pixel); <points>false</points> removes it.
 //
 // A sensor with a <parent> link moves with it (it is a child of the link's visual in
 // the render scene, as Gazebo's sensors are) and the plugin publishes its pose in
@@ -164,6 +168,19 @@ void cuda_check(cudaError_t err, const char * what)
 void put_u32(uint8_t * dst, uint32_t v) {std::memcpy(dst, &v, 4);}
 void put_f32(uint8_t * dst, float v) {std::memcpy(dst, &v, 4);}
 
+/// Whether the x, y, z (first three floats) of every point are finite.
+bool all_finite(const uint8_t * points, size_t count, size_t step)
+{
+  for (size_t i = 0; i < count; ++i) {
+    float xyz[3];
+    std::memcpy(xyz, points + i * step, 12);
+    if (!std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) || !std::isfinite(xyz[2])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// GL name of an Ogre texture, made ready for sampling outside Ogre.
 unsigned int ogre_texture(const std::string & name, std::string & error)
 {
@@ -227,6 +244,7 @@ struct Config
   int width = 1280, height = 720;
   double hfov = 1.5, near = 0.1, far = 30.0;
   int anti_aliasing = 4;
+  bool points = true;  // rgbd_camera: also publish the point cloud
   std::string topic;
   // lidar
   int samples = 1800, vertical_samples = 1;
@@ -296,6 +314,7 @@ public:
         c.near = el->Get<double>("near", c.near).first;
         c.far = el->Get<double>("far", c.far).first;
         c.anti_aliasing = el->Get<int>("anti_aliasing", c.type == "rgbd_camera" ? 2 : 4).first;
+        c.points = el->Get<bool>("points", c.points).first;
         c.samples = el->Get<int>("samples", c.samples).first;
         c.vertical_samples = el->Get<int>("vertical_samples", c.vertical_samples).first;
         c.min_angle = el->Get<double>("min_angle", c.min_angle).first;
@@ -309,7 +328,8 @@ public:
           continue;
         }
         // qc_buffer storage is imported into GL as a dma-buf, which takes rows of a
-        // multiple of 64 bytes.
+        // multiple of 64 bytes. Of a camera's outputs the rgb8 rows are the narrowest
+        // (depth and points rows are 4 and 16 bytes a pixel): they decide.
         const int row_bytes = c.type == "lidar" ? c.samples * 24 : c.width * 3;
         if (mode_ == "gpu" && storage_ == "qc" && row_bytes % 64 != 0) {
           gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": with qc storage a row must be "
@@ -377,6 +397,7 @@ private:
     Kind kind;
     int elements = 0, rows = 0;
     std::string encoding;  // images
+    bool on_demand = false;  // only converted and published while subscribed
     rclcpp::PublisherBase::SharedPtr pub;
     unsigned int texture = 0;  // CUDA path: converted image, copied to the buffer
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
@@ -455,7 +476,9 @@ private:
         s->depth->CreateDepthTexture();
         parent->AddChild(s->depth);
         // Connected from the start: the depth camera renders color only while
-        // someone wants the RGB point cloud.
+        // someone wants the RGB point cloud. Before the first PreRender too, so even
+        // the first frame has its colors (gz-rendering pull request 1492 fixes that for
+        // a sensor that connects between PreRender and Render, as RgbdCameraSensor).
         s->c1 = s->depth->ConnectNewDepthFrame(
           [sp](const float * d, unsigned int w, unsigned int h, unsigned int, const std::string &) {
             sp->depth_frame.assign(d, d + static_cast<size_t>(w) * h);
@@ -470,6 +493,18 @@ private:
           "rgb8"));
         s->outputs.push_back(image_output(Kind::kDepthFromDepth, c, "/" + c.name + "/depth",
           "32FC1"));
+        if (c.points) {
+          // As RgbdCameraSensor, from the same render: the points the depth camera
+          // computed and their colors (the texture of the two images above).
+          Output o;
+          o.kind = Kind::kCloudFromDepth;
+          o.elements = c.width;
+          o.rows = c.height;
+          o.on_demand = true;
+          o.pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(
+            "/" + c.name + "/points", 3);
+          s->outputs.push_back(o);
+        }
       } else {
         // As gz-sensors' GpuLidarSensor.
         s->rays = scene_->CreateGpuRays("rosidl_buffer_" + c.name);
@@ -580,8 +615,15 @@ private:
         const auto t0 = Clock::now();
         render(*s);
         const auto t1 = Clock::now();
-        for (size_t i = 0; i < s->outputs.size(); ++i) {
-          publish(*s, s->outputs[i], sim_ns);
+        for (auto & o : s->outputs) {
+          // In the gpu mode only once the sensor's first frame is checked: the check
+          // needs every output, and later frames skip the CPU readback.
+          if (o.on_demand && (mode_ == "cpu" || s->checked) &&
+            o.pub->get_subscription_count() == 0)
+          {
+            continue;
+          }
+          publish(*s, o, sim_ns);
         }
         const auto t2 = Clock::now();
         timing_[0] += std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -637,7 +679,7 @@ private:
     } else {
       fill_gpu(s, o, data);
     }
-    if (o.kind == Kind::kCloudFromRays) {
+    if (o.kind == Kind::kCloudFromRays || o.kind == Kind::kCloudFromDepth) {
       auto msg = header<sensor_msgs::msg::PointCloud2>(s, sim_ns);
       msg->height = o.rows;
       msg->width = o.elements;
@@ -650,13 +692,23 @@ private:
           f.count = 1;
           return f;
         };
-      msg->fields = {field("x", 0, PF::FLOAT32), field("y", 4, PF::FLOAT32),
-        field("z", 8, PF::FLOAT32), field("intensity", 12, PF::FLOAT32),
-        field("ring", 16, PF::UINT16)};
+      const uint32_t step = GlPacker::element_bytes(o.kind);
+      if (o.kind == Kind::kCloudFromRays) {
+        msg->fields = {field("x", 0, PF::FLOAT32), field("y", 4, PF::FLOAT32),
+          field("z", 8, PF::FLOAT32), field("intensity", 12, PF::FLOAT32),
+          field("ring", 16, PF::UINT16)};
+        msg->is_dense = false;
+      } else {
+        msg->fields = {field("x", 0, PF::FLOAT32), field("y", 4, PF::FLOAT32),
+          field("z", 8, PF::FLOAT32), field("rgb", 12, PF::FLOAT32)};
+        // Gazebo sets it when every point is finite. The gpu mode does not look at
+        // the points (that would be a reduction per frame): false, which is always
+        // correct. In practice the sky (+inf) makes it false anyway.
+        msg->is_dense = mode_ == "cpu" && all_finite(data.data(), o.bytes() / step, step);
+      }
       msg->is_bigendian = false;
-      msg->point_step = 24;
-      msg->row_step = 24 * o.elements;
-      msg->is_dense = false;
+      msg->point_step = step;
+      msg->row_step = step * o.elements;
       msg->data = std::move(data);
       std::static_pointer_cast<rclcpp::Publisher<sensor_msgs::msg::PointCloud2>>(o.pub)
       ->publish(std::move(msg));
@@ -697,6 +749,17 @@ private:
         break;
       case Kind::kDepthFromDepth:
         std::memcpy(out, s.depth_frame.data(), std::min(n, s.depth_frame.size()) * 4);
+        break;
+      case Kind::kCloudFromDepth:
+        // As RgbdCameraSensor (PointCloudUtil::FillMsg): x, y, z as the depth camera
+        // gives them, then the color as bytes B, G, R, 0 (the 4th byte is never written).
+        for (size_t i = 0; i < n && i * 4 + 3 < s.cloud_frame.size(); ++i) {
+          uint8_t * p = out + i * 16;
+          std::memcpy(p, &s.cloud_frame[i * 4], 12);
+          uint32_t c;
+          std::memcpy(&c, &s.cloud_frame[i * 4 + 3], 4);
+          put_u32(p + 12, c >> 8);
+        }
         break;
       case Kind::kCloudFromRays: {
           // As GpuLidarSensor: ranges and intensities, 3 channels per ray.

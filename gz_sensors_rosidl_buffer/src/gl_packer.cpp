@@ -124,6 +124,27 @@ void main()
 }
 )";
 
+// Points as gz-sensors' RgbdCameraSensor writes them (PointCloudUtil::FillMsg, fields
+// "xyz" and "rgb" not memory aligned): x, y, z (float32) copied bit for bit from the
+// depth camera's point, then the color as the float32 "rgb" of PCL and RViz, little
+// endian: bytes B, G, R, 0. The texture packs R << 24 | G << 16 | B << 8 | A, so that
+// word is the packed color shifted right by 8. 4 texels per point.
+const char * kShaderCloudFromDepth = R"(
+uniform usampler2D src;
+void main()
+{
+  ivec2 o = ivec2(gl_FragCoord.xy);
+  int p = o.x / 4;
+  int word = o.x - p * 4;
+  uvec4 t = texelFetch(src, ivec2(p, src_row(o.y)), 0);
+  uint u = t.w >> 8u;
+  if (word == 0) u = t.x;
+  else if (word == 1) u = t.y;
+  else if (word == 2) u = t.z;
+  color = bytes_of(u);
+}
+)";
+
 bool compile(GLuint shader, const std::vector<const char *> & sources, std::string & error)
 {
   glShaderSource(shader, static_cast<GLsizei>(sources.size()), sources.data(), nullptr);
@@ -219,6 +240,8 @@ int GlPacker::element_bytes(Kind kind)
       return 4;
     case kCloudFromRays:
       return 24;
+    case kCloudFromDepth:
+      return 16;
     default:
       return 0;
   }
@@ -227,7 +250,7 @@ int GlPacker::element_bytes(Kind kind)
 bool GlPacker::init(std::string & error)
 {
   const char * bodies[kKinds] = {kShaderRgbFromCamera, kShaderRgbFromDepth, kShaderDepthFromDepth,
-    kShaderCloudFromRays};
+    kShaderCloudFromRays, kShaderCloudFromDepth};
   for (int k = 0; k < kKinds; ++k) {
     GLuint vs = glCreateShader(GL_VERTEX_SHADER);
     GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);
