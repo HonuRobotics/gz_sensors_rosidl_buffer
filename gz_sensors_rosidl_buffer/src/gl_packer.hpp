@@ -44,6 +44,8 @@ struct LidarGeometry
 ///                    rgb8 from the packed color, 3 bytes/pixel.
 ///   kDepthFromDepth  same texture -> 32FC1 depth (the point's x), 4 bytes/pixel; also
 ///                    the depth camera's, whose texture then holds no color.
+///   kCloudFromDepth  same texture -> PointCloud2 points x, y, z (float32, the
+///                    texture's own bits) and rgb (bytes B, G, R, 0), 16 bytes.
 ///   kCloudFromRays   GPU lidar texture (RGBA32F: range, intensity) -> PointCloud2
 ///                    points x, y, z, intensity (float32), ring (uint16), 24 bytes.
 ///
@@ -52,7 +54,10 @@ struct LidarGeometry
 class GlPacker
 {
 public:
-  enum Kind { kRgbFromCamera = 0, kRgbFromDepth, kDepthFromDepth, kCloudFromRays, kKinds };
+  enum Kind
+  {
+    kRgbFromCamera = 0, kRgbFromDepth, kDepthFromDepth, kCloudFromRays, kCloudFromDepth, kKinds
+  };
 
   /// Bytes per element (pixel or point) of the output of a conversion.
   static int element_bytes(Kind kind);

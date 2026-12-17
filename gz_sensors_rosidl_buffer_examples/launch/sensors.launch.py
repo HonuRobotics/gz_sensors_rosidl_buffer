@@ -24,6 +24,7 @@ Topics: /camera/image, /rgbd/image, /rgbd/depth (sensor_msgs/Image), /lidar/poin
 /laser/points (sensor_msgs/PointCloud2), /laser/scan (sensor_msgs/LaserScan); /tf_static,
 from rig's link to each sensor.
 Topics: /camera/image, /rgbd/image, /rgbd/depth, /fisheye/image (sensor_msgs/Image) and
+Topics: /camera/image, /rgbd/image, /rgbd/depth (sensor_msgs/Image), /rgbd/points and
 /lidar/points (sensor_msgs/PointCloud2); /tf_static, from rig's link to each sensor.
 """
 import os
