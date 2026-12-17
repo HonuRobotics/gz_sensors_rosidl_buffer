@@ -1110,7 +1110,7 @@ private:
     } else {
       // The point cloud's conversion found the row order on the first frame.
       const int row = cloud.flip.value_or(false) ? cloud.rows - 1 - ring : ring;
-      rays = GlPacker::read_rays_row(source(s), row, count);
+      rays = GlPacker::read_rays_row(source(s, cloud), row, count);
       if (rays.empty()) {
         throw std::runtime_error(s.cfg.name + ": cannot read the lidar texture back");
       }
