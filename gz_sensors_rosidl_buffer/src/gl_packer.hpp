@@ -57,6 +57,11 @@ struct LidarGeometry
 ///   kRgbBoxesFromCamera  as kRgbFromCamera, with the pixels an overlay (RGB8, in
 ///                    message row order) sets replaced by the overlay's: the boxes
 ///                    gz-sensors' BoundingBoxCameraSensor draws on its image.
+///   kCloudFromDepthGray  depth camera texture (no color) -> PointCloud2 points as
+///                    kCloudFromDepth, but rgb is the depth as a gray, scaled by the
+///                    frame's farthest depth (gz-sensors' DepthCameraSensor). A compute
+///                    pass finds that depth first (GL 4.3); the gray is computed in double
+///                    precision where the GL has it (GL_ARB_gpu_shader_fp64).
 ///
 /// Every call needs the render thread's GL context to be current. The GL state a
 /// draw changes is restored afterwards, so Ogre's own state tracking stays valid.
@@ -67,7 +72,7 @@ public:
   {
     kRgbFromCamera = 0, kRgbFromDepth, kDepthFromDepth, kCloudFromRays, kCloudFromDepth,
     kMono16FromThermal, kMono8FromThermal, kLabelsFromSegmentation, kRgbBoxesFromCamera,
-    kKinds
+    kCloudFromDepthGray, kKinds
   };
 
   /// Bytes per element (pixel or point) of the output of a conversion.
@@ -121,14 +126,17 @@ private:
   struct Program
   {
     unsigned int id = 0;
-    int src = -1, size = -1, flip = -1, rays = -1, overlay = -1;
+    int src = -1, size = -1, flip = -1, rays = -1, overlay = -1, depth_max = -1;
   };
 
   unsigned int framebuffer_for(unsigned int texture);
+  /// The farthest depth of depth camera texture `src` into depth_max_ (compute pass).
+  bool reduce_depth_max(unsigned int src, int width, int height, std::string & error);
   static int texels(Kind kind, int elements) {return elements * element_bytes(kind) / 4;}
 
   Program programs_[kKinds];
   unsigned int vao_ = 0;
+  unsigned int reduce_ = 0, depth_max_ = 0;  // kCloudFromDepthGray's reduction
   std::map<unsigned int, unsigned int> framebuffers_;
   std::map<unsigned int, unsigned int> views_;
   std::string src_info_[kKinds];

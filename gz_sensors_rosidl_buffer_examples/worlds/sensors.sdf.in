@@ -2,7 +2,7 @@
 <!-- Copyright 2026 Honu Robotics. Licensed under the Apache License, Version 2.0.
 
      Every kind of sensor of gz_sensors_rosidl_buffer on a rig, published in ROS 2: a camera,
-     an RGB-D camera (with its point cloud), a depth camera, a wide angle camera, a
+     an RGB-D camera and a depth camera (with their point clouds), a wide angle camera, a
      segmentation camera, a bounding box camera, a thermal camera, a 3D lidar and a 2D lidar
      with a LaserScan. The shapes have labels (gz-sim's Label system: box 10, cylinder 20,
      sphere 30) for the segmentation and bounding box cameras, and temperatures (gz-sim's
@@ -44,6 +44,7 @@
         <pose>0.1 -0.15 0.3 0 0.2 -0.4</pose>
         <width>640</width><height>480</height>
         <horizontal_fov>1.2</horizontal_fov><near>0.1</near><far>20</far>
+        <points>true</points>  <!-- /depth/points, the depth as gray, while subscribed -->
       </depth_camera>
       <wide_angle_camera name="fisheye">
         <parent>rig::link</parent>
