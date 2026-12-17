@@ -41,6 +41,12 @@ Visualization Manager:
       Normalize Range: false
       Min Value: 0
       Max Value: 8
+    - Class: rviz_default_plugins/Image
+      Name: Thermal
+      Enabled: true
+      Topic:
+        Value: /thermal/image
+      Normalize Range: true
   Global Options:
     Fixed Frame: link
     Background Color: 48; 48; 48
