@@ -45,13 +45,17 @@ struct LidarGeometry
 ///   kDepthFromDepth  same texture -> 32FC1 depth (the point's x), 4 bytes/pixel.
 ///   kCloudFromRays   GPU lidar texture (RGBA32F: range, intensity) -> PointCloud2
 ///                    points x, y, z, intensity (float32), ring (uint16), 24 bytes.
+///   kLabelsFromSegmentation  segmentation camera texture rendered as a labels map
+///                    (RGBA8) -> rgb8 labels map, as gz-rendering computes it from the
+///                    colored map (background label 0 in every channel), 3 bytes/pixel.
 ///
 /// Every call needs the render thread's GL context to be current. The GL state a
 /// draw changes is restored afterwards, so Ogre's own state tracking stays valid.
 class GlPacker
 {
 public:
-  enum Kind { kRgbFromCamera = 0, kRgbFromDepth, kDepthFromDepth, kCloudFromRays, kKinds };
+  enum Kind { kRgbFromCamera = 0, kRgbFromDepth, kDepthFromDepth, kCloudFromRays,
+    kLabelsFromSegmentation, kKinds };
 
   /// Bytes per element (pixel or point) of the output of a conversion.
   static int element_bytes(Kind kind);

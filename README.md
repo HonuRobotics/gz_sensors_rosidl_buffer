@@ -12,7 +12,7 @@ through the CPU.
 | Package | What it is |
 |---|---|
 | `gz_sensors_rosidl_buffer` | The Gazebo system `gz_sensors_rosidl_buffer::RosidlBufferSensors` |
-| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera and a lidar, and its launch file |
+| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a segmentation camera and a lidar, and its launch file |
 | `gz_sensors_rosidl_buffer_tools` | A probe for measuring sensor plugins: the simulation clock against the wall clock, and the cost of a render event subscriber |
 
 Contents: [Sensors and messages](#sensors-and-messages) · [Modes](#modes) · [Build](#build) ·
@@ -28,7 +28,14 @@ uses them works unchanged:
 |---|---|---|
 | `<camera>` | `/<name>/image` | `sensor_msgs/Image`, `rgb8` |
 | `<rgbd_camera>` | `/<name>/image`, `/<name>/depth` | `sensor_msgs/Image`, `rgb8` and `32FC1` |
+| `<segmentation_camera>` | `/<name>/colored_map`, `/<name>/labels_map` | `sensor_msgs/Image`, `rgb8` |
 | `<lidar>` | `/<name>/points` | `sensor_msgs/PointCloud2`: x, y, z, intensity, ring |
+
+A segmentation camera (`<segmentation_type>` `semantic` or `panoptic`) colors each item by
+its label, from Gazebo's Label system (`gz-sim-label-system`, `<label>` 0 to 255, in a
+model or a visual). In the labels map a semantic pixel is the label in R, G and B; a
+panoptic pixel is the instance (R low byte, G high byte; the models of a label are its
+instances) and the label (B). Unlabeled items and the background are 0.
 
 A sensor with a `<parent>` link moves with it, and its pose is published in `/tf_static`
 (from the link to the sensor, the `frame_id` of its messages).
@@ -42,6 +49,10 @@ A sensor with a `<parent>` link moves with it, and its pose is published in `/tf
   `qc_buffer` each row of a message must be a multiple of 64 bytes (the storage is imported
   into GL as a dma-buf): camera widths that are multiples of 64 pixels, lidars with a
   multiple of 8 samples.
+
+  A segmentation camera renders twice in the `gpu` mode: gz-rendering makes the labels map
+  from the colored map on the CPU, so a second camera renders the labels map for the GPU
+  to convert. Both are drawn in flat colors, without lights.
 
 What the `gpu` mode does with each frame, in Gazebo's render thread:
 
@@ -125,8 +136,9 @@ Gazebo looks for systems.
 source ~/ws/install/setup.bash
 ```
 
-The example world has a camera (1280 x 720), an RGB-D camera (640 x 480) and a lidar
-(1800 x 16) on a rig, looking at a few shapes, all at 30 Hz.
+The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a semantic
+segmentation camera (640 x 480) and a lidar (1800 x 16) on a rig, looking at a few shapes
+with labels 10, 20 and 30, all at 30 Hz.
 
 ```bash
 # cpu mode, with Gazebo's window
@@ -147,12 +159,13 @@ ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=gpu storag
 | `mode` | `cpu`, `gpu` | `cpu` |
 | `storage` | `cuda`, `qc` (gpu mode) | `cuda` |
 | `headless` | `true`: only the server, rendering without a display | `false` |
-| `rviz` | `true`: RViz with the three images and the point cloud (`rviz/sensors.rviz`) | `false` |
+| `rviz` | `true`: RViz with the images, the colored map and the point cloud (`rviz/sensors.rviz`) | `false` |
 
 In another terminal (sourced the same way):
 
 ```bash
 ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /lidar/points
+                                      # /segmentation/colored_map /segmentation/labels_map
 ros2 topic hz /camera/image           # about 30 Hz
 ros2 topic echo --once /lidar/points --field fields
 ros2 run tf2_ros tf2_echo link lidar  # the sensors' poses on /tf_static

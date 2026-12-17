@@ -41,6 +41,11 @@ Visualization Manager:
       Normalize Range: false
       Min Value: 0
       Max Value: 8
+    - Class: rviz_default_plugins/Image
+      Name: Segmentation
+      Enabled: true
+      Topic:
+        Value: /segmentation/colored_map
   Global Options:
     Fixed Frame: link
     Background Color: 48; 48; 48

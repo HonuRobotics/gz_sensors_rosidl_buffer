@@ -33,6 +33,10 @@
 //     <rgbd_camera name="cam1">                <!-- rgb8 /<name>/image, 32FC1 /<name>/depth -->
 //       (same elements as camera; anti_aliasing defaults to 2, as the RGB-D sensor)
 //     </rgbd_camera>
+//     <segmentation_camera name="seg0">  <!-- rgb8 <topic>/colored_map, <topic>/labels_map -->
+//       (same elements as camera, but anti_aliasing; <topic> defaults to /<name>)
+//       <segmentation_type>semantic</segmentation_type>  <!-- semantic | panoptic (instance) -->
+//     </segmentation_camera>
 //     <lidar name="lidar0">                    <!-- sensor_msgs/PointCloud2 /<name>/points -->
 //       <pose>0 0 1 0 0 0</pose>
 //       <samples>1800</samples><min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle>
@@ -51,7 +55,11 @@
 //
 // The data and message layouts are those of Gazebo's sensors and ros_gz_bridge: an
 // rgbd_camera gives the color and depth images of one depth camera render, a lidar
-// gives the point cloud of a gpu_lidar (x, y, z, intensity, ring; 24-byte points).
+// gives the point cloud of a gpu_lidar (x, y, z, intensity, ring; 24-byte points). A
+// segmentation_camera gives the colored map and the labels map of a segmentation camera:
+// semantic, every pixel of the labels map is its item's label (R = G = B); panoptic, the
+// item's instance (R low byte, G high byte) and label (B). Labels come from Gazebo's Label
+// system (gz-sim-label-system, <label> 0-255); unlabeled items and the background are 0.
 //
 // A sensor with a <parent> link moves with it (it is a child of the link's visual in
 // the render scene, as Gazebo's sensors are) and the plugin publishes its pose in
@@ -73,6 +81,7 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -103,6 +112,7 @@
 #include <gz/rendering/PixelBuffer.hh>
 #include <gz/rendering/RenderingIface.hh>
 #include <gz/rendering/Scene.hh>
+#include <gz/rendering/SegmentationCamera.hh>
 #include <gz/sim/EventManager.hh>
 #include <gz/sim/System.hh>
 #include <gz/sim/rendering/Events.hh>
@@ -220,7 +230,7 @@ size_t mismatches(const Bytes & a, const Bytes & b, bool floats = false, float t
 
 struct Config
 {
-  std::string type;  // camera | rgbd_camera | lidar
+  std::string type;  // camera | rgbd_camera | segmentation_camera | lidar
   std::string name;
   std::string parent;  // <model>::<link>, empty: the world
   gz::math::Pose3d pose;
@@ -228,6 +238,7 @@ struct Config
   double hfov = 1.5, near = 0.1, far = 30.0;
   int anti_aliasing = 4;
   std::string topic;
+  bool panoptic = false;  // segmentation_camera
   // lidar
   int samples = 1800, vertical_samples = 1;
   double min_angle = -M_PI, max_angle = M_PI, vertical_min = 0, vertical_max = 0;
@@ -283,7 +294,7 @@ public:
       failed_ = true;
       return;
     }
-    for (const char * type : {"camera", "rgbd_camera", "lidar"}) {
+    for (const char * type : {"camera", "rgbd_camera", "segmentation_camera", "lidar"}) {
       for (auto el = sdf->FindElement(type); el; el = el->GetNextElement(type)) {
         Config c;
         c.type = type;
@@ -302,8 +313,19 @@ public:
         c.max_angle = el->Get<double>("max_angle", c.max_angle).first;
         c.vertical_min = el->Get<double>("vertical_min_angle", c.vertical_min).first;
         c.vertical_max = el->Get<double>("vertical_max_angle", c.vertical_max).first;
-        const std::string suffix = c.type == "lidar" ? "/points" : "/image";
+        const std::string suffix = c.type == "lidar" ? "/points" :
+          c.type == "segmentation_camera" ? "" : "/image";
         c.topic = el->Get<std::string>("topic", "/" + c.name + suffix).first;
+        if (c.type == "segmentation_camera") {
+          std::string seg = el->Get<std::string>("segmentation_type", "semantic").first;
+          std::transform(seg.begin(), seg.end(), seg.begin(), ::tolower);
+          if (seg != "semantic" && seg != "panoptic" && seg != "instance") {
+            gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": segmentation_type must be "
+                  << "semantic, panoptic or instance, not [" << seg << "]\n";
+            continue;
+          }
+          c.panoptic = seg != "semantic";
+        }
         if (c.type != "lidar" && (c.width * 3) % 4 != 0) {
           gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": width * 3 must be a multiple of 4\n";
           continue;
@@ -377,6 +399,7 @@ private:
     Kind kind;
     int elements = 0, rows = 0;
     std::string encoding;  // images
+    std::string source_texture;  // Ogre texture name, when not the sensor's
     rclcpp::PublisherBase::SharedPtr pub;
     unsigned int texture = 0;  // CUDA path: converted image, copied to the buffer
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
@@ -393,12 +416,16 @@ private:
     gz::rendering::CameraPtr camera;
     gz::rendering::DepthCameraPtr depth;
     gz::rendering::GpuRaysPtr rays;
+    // Segmentation: the colored map; in the gpu mode also the labels map.
+    gz::rendering::SegmentationCameraPtr segmentation, labels;
     std::vector<Output> outputs;
     std::string source_texture;  // Ogre texture name (depth, lidar)
     GlPacker::Rays geometry;
     gz::common::ConnectionPtr c1, c2;
     // Latest CPU readback (depth frame, rgb point cloud, lidar frame).
     std::vector<float> depth_frame, cloud_frame, rays_frame;
+    // The segmentation camera's own buffer of its latest colored map readback.
+    const uint8_t * colored_frame = nullptr;
     bool checked = false;
   };
 
@@ -470,6 +497,27 @@ private:
           "rgb8"));
         s->outputs.push_back(image_output(Kind::kDepthFromDepth, c, "/" + c.name + "/depth",
           "32FC1"));
+      } else if (c.type == "segmentation_camera") {
+        // As gz-sensors' SegmentationCameraSensor: a colored map, and the labels map that
+        // gz-rendering computes from its CPU readback (the colors of the items, to their
+        // labels).
+        s->segmentation = segmentation_camera("rosidl_buffer_" + c.name, c, true, parent);
+        s->c1 = s->segmentation->ConnectNewSegmentationFrame(
+          [sp](const uint8_t * d, unsigned int, unsigned int, unsigned int, const std::string &) {
+            sp->colored_frame = d;
+          });
+        s->outputs.push_back(image_output(Kind::kRgbFromCamera, c, c.topic + "/colored_map",
+          "rgb8"));
+        s->outputs.back().source_texture = s->segmentation->Name() + "_segmentation";
+        s->outputs.push_back(image_output(Kind::kLabelsFromSegmentation, c,
+          c.topic + "/labels_map", "rgb8"));
+        if (mode_ == "gpu") {
+          // No texture has the labels map: a second camera renders the same view in label
+          // colors (a draw in flat colors, without lights), which the GPU converts.
+          s->labels = segmentation_camera("rosidl_buffer_" + c.name + "_labels", c, false,
+            parent);
+          s->outputs.back().source_texture = s->labels->Name() + "_segmentation";
+        }
       } else {
         // As gz-sensors' GpuLidarSensor.
         s->rays = scene_->CreateGpuRays("rosidl_buffer_" + c.name);
@@ -531,6 +579,25 @@ private:
       tf_static_ = std::make_unique<tf2_ros::StaticTransformBroadcaster>(*node_);
       tf_static_->sendTransform(tfs);
     }
+  }
+
+  gz::rendering::SegmentationCameraPtr segmentation_camera(
+    const std::string & name, const Config & c, bool colored,
+    const gz::rendering::VisualPtr & parent)
+  {
+    auto cam = scene_->CreateSegmentationCamera(name);
+    cam->SetSegmentationType(c.panoptic ? gz::rendering::SegmentationType::ST_PANOPTIC :
+      gz::rendering::SegmentationType::ST_SEMANTIC);
+    cam->EnableColoredMap(colored);
+    cam->SetImageWidth(c.width);
+    cam->SetImageHeight(c.height);
+    cam->SetNearClipPlane(c.near);
+    cam->SetFarClipPlane(c.far);
+    cam->SetAspectRatio(static_cast<double>(c.width) / c.height);
+    cam->SetHFOV(c.hfov);
+    cam->SetLocalPose(c.pose);
+    parent->AddChild(cam);
+    return cam;
   }
 
   Output image_output(Kind kind, const Config & c, const std::string & topic,
@@ -601,6 +668,16 @@ private:
 
   void render(Sensor & s)
   {
+    if (s.segmentation) {
+      s.segmentation->Render();
+      if (s.labels) {
+        s.labels->Render();
+      }
+      if (mode_ == "cpu" || !s.checked) {
+        s.segmentation->PostRender();
+      }
+      return;
+    }
     if (s.camera) {
       s.camera->Render();
       s.camera->PostRender();
@@ -678,6 +755,13 @@ private:
     const size_t n = static_cast<size_t>(o.elements) * o.rows;
     switch (o.kind) {
       case Kind::kRgbFromCamera: {
+          if (s.segmentation) {
+            if (!s.colored_frame) {
+              throw std::runtime_error(s.cfg.name + ": no colored map read back");
+            }
+            std::memcpy(out, s.colored_frame, o.bytes());
+            break;
+          }
           gz::rendering::PixelBuffer buffer(
             o.elements, o.rows, gz::rendering::PF_R8G8B8, out, o.bytes());
           if (!s.camera->CopyTo(buffer)) {
@@ -697,6 +781,10 @@ private:
         break;
       case Kind::kDepthFromDepth:
         std::memcpy(out, s.depth_frame.data(), std::min(n, s.depth_frame.size()) * 4);
+        break;
+      case Kind::kLabelsFromSegmentation:
+        // From the colored map last read back, as SegmentationCameraSensor.
+        s.segmentation->LabelMapFromColoredBuffer(out);
         break;
       case Kind::kCloudFromRays: {
           // As GpuLidarSensor: ranges and intensities, 3 channels per ray.
@@ -744,14 +832,15 @@ private:
     return true;
   }
 
-  unsigned int source(Sensor & s)
+  unsigned int source(Sensor & s, const Output & o)
   {
     std::string error;
     if (s.camera) {
       s.camera->PrepareForExternalSampling();
       return s.camera->RenderTextureGLId();
     }
-    const unsigned int id = ogre_texture(s.source_texture, error);
+    const unsigned int id = ogre_texture(
+      o.source_texture.empty() ? s.source_texture : o.source_texture, error);
     if (!id) {
       throw std::runtime_error(error);
     }
@@ -812,7 +901,7 @@ private:
   void fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_t> & data)
   {
     ensure_gpu();
-    const unsigned int src = source(s);
+    const unsigned int src = source(s, o);
     const size_t bytes = o.bytes();
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
     if (storage_ == "cuda") {
