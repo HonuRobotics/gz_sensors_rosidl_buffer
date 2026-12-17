@@ -314,8 +314,17 @@ All the elements are described at the top of
 of sensor. `<log_timing>true</log_timing>` logs the mean render and publish times every
 300 frames.
 
-If gz-sim can render on demand (gz-sim pull request 4405), the system asks for the frames
-its sensors need and the scene is not rendered at every simulation step.
+`<rate>` is the rate of every sensor; a sensor's own `<update_rate>` (Hz, as in SDF's
+`<sensor>`) overrides it, so a camera can run at 30 Hz, a lidar at 10 Hz and a thermal
+camera at 5 Hz in one world. Each sensor renders and publishes at the first simulation step
+of each of its periods, as Gazebo's sensors do: the periods start at sim time 0 (or at a
+reset), messages are stamped with the step's sim time, and a rate that does not divide the
+step (7 Hz with 1 ms steps) keeps its mean rate. `<update_rate>0</update_rate>` renders at
+every step.
+
+If gz-sim can render on demand (gz-sim pull request 4405), the system asks for a frame only
+at the steps where some sensor's period starts (30 Hz and 10 Hz sensors: 30 frames per sim
+second), and the scene is not rendered at every simulation step.
 
 ## Measure
 

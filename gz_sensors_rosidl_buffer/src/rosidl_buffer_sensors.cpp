@@ -20,11 +20,12 @@
 //           name="gz_sensors_rosidl_buffer::RosidlBufferSensors">
 //     <mode>gpu</mode>          <!-- cpu | gpu -->
 //     <storage>cuda</storage>   <!-- gpu mode: cuda | qc -->
-//     <rate>30</rate>           <!-- Hz, every sensor -->
+//     <rate>30</rate>           <!-- Hz, the sensors' default <update_rate> -->
 //     <log_timing>false</log_timing>           <!-- optional: render and publish times -->
 //     <camera name="cam0">                     <!-- sensor_msgs/Image rgb8 -->
 //       <parent>robot::base_link</parent>       <!-- optional: <model>::<link> -->
 //       <pose>0 0 0.5 0 0.1 0</pose>            <!-- in the parent link, or the world -->
+//       <update_rate>30</update_rate>  <!-- optional, Hz (every sensor); default <rate> -->
 //       <width>1280</width><height>720</height>
 //       <horizontal_fov>1.5</horizontal_fov><near>0.1</near><far>30</far>
 //       <anti_aliasing>4</anti_aliasing>
@@ -122,6 +123,12 @@
 //                        intensities): in the gpu mode that one ring is read back from the
 //                        GPU (8 bytes a ray); the point cloud stays on the GPU.
 //
+// Each sensor renders and publishes once per period of its <update_rate>, at the first
+// simulation step of the period, as Gazebo's sensors (gz-sensors' Sensor::Update): the
+// periods start at sim time 0 or at a reset, and the messages are stamped with the sim
+// time of the step. A rate that does not divide the step size keeps its mean rate (7 Hz
+// with 1 ms steps: frames 142 or 143 ms apart); <update_rate> 0 renders at every step.
+//
 // A sensor with a <parent> link moves with it (it is a child of the link's visual in
 // the render scene, as Gazebo's sensors are) and the plugin publishes its pose in
 // /tf_static, from the link frame (the link name) to the sensor frame (its name,
@@ -134,7 +141,8 @@
 // makes the Sensors system update the scene at every simulation step, unless
 //   - gz-sim has events::OnDemandRenderConnections (gz-sim pull request 4405;
 //     GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER, found by CMake): the plugin then
-//     asks for the frames it needs with ForceRender; or
+//     asks for the frames it needs with ForceRender, at the steps where some sensor's
+//     period starts (camera 30 Hz and lidar 10 Hz: 30 frames per sim second); or
 //   - the Sensors system is told how often to emit the event (<render_event_rate>,
 //     where Gazebo has it): set it to the highest sensor rate.
 
@@ -156,6 +164,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -384,6 +393,43 @@ void make_lens(const sdf::ElementConstPtr & el, gz::rendering::CameraLens & lens
   }
 }
 
+/// Simulation time in nanoseconds.
+int64_t to_ns(const std::chrono::steady_clock::duration & t)
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(t).count();
+}
+
+/// The period of a rate as gz-sensors' Sensor computes it: 1 / rate truncated to the
+/// clock's ticks (nanoseconds), at least one. 0 for a rate of 0 or less: as in SDF, the
+/// sensor then updates at every simulation step.
+int64_t period_of(double rate)
+{
+  if (!(rate > 0.0)) {
+    return 0;
+  }
+  return std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::duration<double>(1.0 / rate)).count());
+}
+
+/// The period a sim time `t` is in, counted from `origin`. A sensor renders at the first
+/// time of each period: the same times as gz-sensors' Sensor::Update, whose
+/// nextUpdateTime starts at the origin (0, or the time of a reset) and advances by whole
+/// periods, catching up to the current time. Rates that do not divide the step (7 Hz
+/// with 1 ms steps) still give `rate` frames per sim second, each at the first step of
+/// its period, never drifting.
+int64_t slot_of(int64_t t, int64_t origin, int64_t period)
+{
+  return period > 0 ? (t - origin) / period : t - origin;
+}
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
+/// The start of the period after the one `t` is in: when the sensor is due again.
+int64_t next_due(int64_t t, int64_t origin, int64_t period)
+{
+  return period > 0 ? origin + (slot_of(t, origin, period) + 1) * period : t + 1;
+}
+#endif
+
 struct Config
 {
   std::string type;  // camera | rgbd_camera | depth_camera | wide_angle_camera | lidar |
@@ -391,6 +437,8 @@ struct Config
   std::string name;
   std::string parent;  // <model>::<link>, empty: the world
   gz::math::Pose3d pose;
+  double rate = 30.0;  // <update_rate>, Hz; the plugin's <rate> by default
+  int64_t period_ns = 0;  // of `rate`, see period_of
   int width = 1280, height = 720;
   double hfov = 1.5, near = 0.1, far = 30.0;
   int anti_aliasing = 4;
@@ -462,7 +510,6 @@ public:
     mode_ = sdf->Get<std::string>("mode", "cpu").first;
     storage_ = sdf->Get<std::string>("storage", "cpu").first;
     const double rate = sdf->Get<double>("rate", 30.0).first;
-    period_ns_ = static_cast<int64_t>(1e9 / rate);
     log_timing_ = sdf->Get<bool>("log_timing", false).first;
     if (mode_ != "cpu" && mode_ != "gpu") {
       gzerr << "[gz_sensors_rosidl_buffer] unknown mode [" << mode_ << "] (cpu or gpu)\n";
@@ -505,6 +552,8 @@ public:
             continue;
           }
         }
+        c.rate = el->Get<double>("update_rate", rate).first;
+        c.period_ns = period_of(c.rate);
         c.parent = el->Get<std::string>("parent", "").first;
         c.pose = el->Get<gz::math::Pose3d>("pose", gz::math::Pose3d()).first;
         c.width = el->Get<int>("width", c.width).first;
@@ -587,8 +636,23 @@ public:
     // sensor; these are not Gazebo sensors, so ask for it (Sensors must come before
     // this system in the world file, to be listening already).
     events.Emit<gz::sim::events::ForceRender>();
+    std::string rates;
+    for (const auto & c : configs_) {
+      if (c.rate != rate) {
+        std::ostringstream r;
+        r << (rates.empty() ? " (" : ", ") << c.name << " ";
+        if (c.period_ns > 0) {
+          r << c.rate << " Hz";
+        } else {
+          r << "every step";
+        }
+        rates += r.str();
+      }
+    }
     gzmsg << "[gz_sensors_rosidl_buffer] RosidlBufferSensors: mode " << mode_ << ", storage " << storage_ << ", "
-          << configs_.size() << " sensors at " << rate << " Hz, frames "
+          << configs_.size() << " sensors at " << rate << " Hz"
+          << (rates.empty() ? "" : rates + ")")
+          << ", frames "
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
           << "on demand\n";
 #else
@@ -628,21 +692,33 @@ public:
   /// Keep the sensors and publishers across a reset of the simulation. (Gazebo
   /// destroys and recreates a system without this; the render scene, with these
   /// sensors in it, is not recreated.)
-  void Reset(const gz::sim::UpdateInfo &, gz::sim::EntityComponentManager &) override
+  /// The sensors' periods start again at the reset time, as gz-sensors' sensors do
+  /// (the Sensors system sets their next update time to it): every sensor renders at
+  /// the first frame after the reset.
+  void Reset(const gz::sim::UpdateInfo & info, gz::sim::EntityComponentManager &) override
   {
-    requested_slot_ = -1;
+    origin_ns_ = to_ns(info.simTime);
+    ++resets_;
+    next_due_ns_ = std::numeric_limits<int64_t>::min();
   }
 
+  /// On demand, a frame at the first step of any sensor's period: the next one is the
+  /// earliest of the sensors' next periods, so the steps in between render nothing.
   void PreUpdate(const gz::sim::UpdateInfo & info, gz::sim::EntityComponentManager &) override
   {
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
     if (!events_ || info.paused) {
       return;
     }
-    const int64_t slot = slot_of(info.simTime);
-    if (slot != requested_slot_) {
-      requested_slot_ = slot;
-      events_->Emit<gz::sim::events::ForceRender>();
+    const int64_t now = to_ns(info.simTime);
+    if (now < next_due_ns_) {
+      return;
+    }
+    events_->Emit<gz::sim::events::ForceRender>();
+    const int64_t origin = origin_ns_;
+    next_due_ns_ = std::numeric_limits<int64_t>::max();
+    for (const auto & c : configs_) {
+      next_due_ns_ = std::min(next_due_ns_, next_due(now, origin, c.period_ns));
     }
 #else
     (void)info;
@@ -671,6 +747,8 @@ private:
   struct Sensor
   {
     Config cfg;
+    // The period (slot_of) of its latest frame; none yet, or since a reset.
+    int64_t slot = std::numeric_limits<int64_t>::min();
     gz::rendering::CameraPtr camera;
     gz::rendering::DepthCameraPtr depth;
     gz::rendering::WideAngleCameraPtr wide;
@@ -1001,13 +1079,6 @@ private:
 
   // --- per frame ------------------------------------------------------------
 
-  /// Which sensor period a sim time is in. A sensor frame is the first one
-  /// rendered in its period; comparing with != also works after a reset.
-  int64_t slot_of(const std::chrono::steady_clock::duration & sim_time) const
-  {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(sim_time).count() / period_ns_;
-  }
-
   void on_render()
   {
     ++render_events_;
@@ -1020,17 +1091,27 @@ private:
       setup();
       return;
     }
-    const int64_t sim_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-      scene_->Time()).count();
-    // One frame per period, whatever else makes the scene render.
-    const int64_t slot = slot_of(scene_->Time());
-    if (slot == rendered_slot_) {
-      return;
+    const int64_t sim_ns = to_ns(scene_->Time());
+    const uint64_t resets = resets_;
+    if (resets != seen_resets_) {
+      seen_resets_ = resets;
+      for (auto & s : sensors_) {
+        s->slot = std::numeric_limits<int64_t>::min();
+      }
     }
-    rendered_slot_ = slot;
+    const int64_t origin = origin_ns_;
+    if (sim_ns < origin) {
+      return;  // a frame of the simulation before its reset
+    }
     using Clock = std::chrono::steady_clock;
     try {
       for (auto & s : sensors_) {
+        // One frame per period of the sensor, whatever else makes the scene render.
+        const int64_t slot = slot_of(sim_ns, origin, s->cfg.period_ns);
+        if (slot == s->slot) {
+          continue;
+        }
+        s->slot = slot;
         const auto t0 = Clock::now();
         render(*s);
         const auto t1 = Clock::now();
@@ -1593,10 +1674,14 @@ private:
   }
 
   std::string mode_, storage_;
-  int64_t period_ns_ = 0;
   gz::sim::EventManager * events_ = nullptr;
-  int64_t requested_slot_ = -1;  // simulation thread only
-  int64_t rendered_slot_ = -1;  // render thread only
+  // Where the sensors' periods start: 0, or the time of the latest reset. Set by Reset
+  // (simulation thread) before it counts the reset, for the render thread.
+  std::atomic<int64_t> origin_ns_{0};
+  std::atomic<uint64_t> resets_{0};
+  uint64_t seen_resets_ = 0;  // render thread only
+  // When a sensor is next due: PreUpdate asks for a frame then (simulation thread only).
+  int64_t next_due_ns_ = std::numeric_limits<int64_t>::min();
   uint64_t render_events_ = 0;  // render thread only
   std::vector<Config> configs_;
   std::vector<std::unique_ptr<Sensor>> sensors_;
