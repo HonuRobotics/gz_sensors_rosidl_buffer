@@ -215,6 +215,14 @@ colcon test-result --verbose
 
 The test loads the system and checks its interfaces; it needs no GPU.
 
+The tests also run the ROS 2 linters (`ament_lint_common`: copyright, cpplint,
+uncrustify, lint_cmake, xmllint, flake8, pep257) on the three packages, with 100-column
+lines. To format the C++ code as uncrustify wants it:
+
+```bash
+ament_uncrustify --reformat gz_sensors_rosidl_buffer gz_sensors_rosidl_buffer_tools
+```
+
 ## Run the example
 
 Source the workspace first: it puts the plugin on `GZ_SIM_SYSTEM_PLUGIN_PATH`, where
