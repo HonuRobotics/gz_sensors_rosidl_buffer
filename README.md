@@ -12,7 +12,7 @@ through the CPU.
 | Package | What it is |
 |---|---|
 | `gz_sensors_rosidl_buffer` | The Gazebo system `gz_sensors_rosidl_buffer::RosidlBufferSensors` |
-| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera and a lidar, and its launch file |
+| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a wide angle camera and a lidar, and its launch file |
 | `gz_sensors_rosidl_buffer_tools` | A probe for measuring sensor plugins: the simulation clock against the wall clock, and the cost of a render event subscriber |
 
 Contents: [Sensors and messages](#sensors-and-messages) · [Modes](#modes) · [Build](#build) ·
@@ -28,10 +28,20 @@ uses them works unchanged:
 |---|---|---|
 | `<camera>` | `/<name>/image` | `sensor_msgs/Image`, `rgb8` |
 | `<rgbd_camera>` | `/<name>/image`, `/<name>/depth` | `sensor_msgs/Image`, `rgb8` and `32FC1` |
+| `<wide_angle_camera>` | `/<name>/image` | `sensor_msgs/Image`, `rgb8` |
 | `<lidar>` | `/<name>/points` | `sensor_msgs/PointCloud2`: x, y, z, intensity, ring |
 
 A sensor with a `<parent>` link moves with it, and its pose is published in `/tf_static`
 (from the link to the sensor, the `frame_id` of its messages).
+
+A wide angle camera is Gazebo's `wide_angle_camera`: it renders the six faces of a cube map
+(`<env_texture_size>` pixels each) and projects them through its `<lens>` (`type`
+`gnomonical`, `stereographic` (the default), `equidistant`, `equisolid_angle`,
+`orthographic`, or `custom` with `c1`, `c2`, `c3`, `f`, `fun`; `scale_to_hfov`,
+`cutoff_angle`), so `<horizontal_fov>` can be over 180 degrees; beyond `cutoff_angle` from
+the axis the image is black. It costs about six cameras' renders per frame. Unlike
+gz-sensors, the plugin also applies `scale_to_hfov`, `cutoff_angle` and
+`env_texture_size` (gz-sensors leaves gz-rendering's defaults: `true`, pi/2 and 512).
 
 ## Modes
 
@@ -125,8 +135,9 @@ Gazebo looks for systems.
 source ~/ws/install/setup.bash
 ```
 
-The example world has a camera (1280 x 720), an RGB-D camera (640 x 480) and a lidar
-(1800 x 16) on a rig, looking at a few shapes, all at 30 Hz.
+The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a wide angle
+camera (640 x 640, equidistant lens, 195 degrees) and a lidar (1800 x 16) on a rig, looking
+at a few shapes, all at 30 Hz.
 
 ```bash
 # cpu mode, with Gazebo's window
@@ -147,12 +158,12 @@ ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=gpu storag
 | `mode` | `cpu`, `gpu` | `cpu` |
 | `storage` | `cuda`, `qc` (gpu mode) | `cuda` |
 | `headless` | `true`: only the server, rendering without a display | `false` |
-| `rviz` | `true`: RViz with the three images and the point cloud (`rviz/sensors.rviz`) | `false` |
+| `rviz` | `true`: RViz with the four images and the point cloud (`rviz/sensors.rviz`) | `false` |
 
 In another terminal (sourced the same way):
 
 ```bash
-ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /lidar/points
+ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /fisheye/image /lidar/points
 ros2 topic hz /camera/image           # about 30 Hz
 ros2 topic echo --once /lidar/points --field fields
 ros2 run tf2_ros tf2_echo link lidar  # the sensors' poses on /tf_static

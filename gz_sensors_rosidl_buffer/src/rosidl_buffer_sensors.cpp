@@ -33,6 +33,19 @@
 //     <rgbd_camera name="cam1">                <!-- rgb8 /<name>/image, 32FC1 /<name>/depth -->
 //       (same elements as camera; anti_aliasing defaults to 2, as the RGB-D sensor)
 //     </rgbd_camera>
+//     <wide_angle_camera name="fisheye">       <!-- sensor_msgs/Image rgb8 /<name>/image -->
+//       (same elements as camera; horizontal_fov can be over pi, anti_aliasing defaults to 2)
+//       <lens>                                   <!-- optional, as SDF's camera <lens> -->
+//         <type>stereographic</type>  <!-- gnomonical | stereographic | equidistant |
+//                                          equisolid_angle | orthographic | custom -->
+//         <scale_to_hfov>true</scale_to_hfov>
+//         <custom_function>             <!-- type custom: r = c1 f fun(theta / c2 + c3) -->
+//           <c1>1</c1><c2>1</c2><c3>0</c3><f>1</f><fun>tan</fun>  <!-- sin | tan | id -->
+//         </custom_function>
+//         <cutoff_angle>1.5707</cutoff_angle>   <!-- rad from the axis; black beyond it -->
+//         <env_texture_size>512</env_texture_size>  <!-- cube map face size, pixels -->
+//       </lens>
+//     </wide_angle_camera>
 //     <lidar name="lidar0">                    <!-- sensor_msgs/PointCloud2 /<name>/points -->
 //       <pose>0 0 1 0 0 0</pose>
 //       <samples>1800</samples><min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle>
@@ -50,8 +63,10 @@
 //         CPU. The first frame of each sensor is checked against a CPU readback.
 //
 // The data and message layouts are those of Gazebo's sensors and ros_gz_bridge: an
-// rgbd_camera gives the color and depth images of one depth camera render, a lidar
-// gives the point cloud of a gpu_lidar (x, y, z, intensity, ring; 24-byte points).
+// rgbd_camera gives the color and depth images of one depth camera render, a
+// wide_angle_camera the image of a wide angle camera (a cube map projected through
+// the lens), a lidar gives the point cloud of a gpu_lidar (x, y, z, intensity, ring;
+// 24-byte points).
 //
 // A sensor with a <parent> link moves with it (it is a child of the link's visual in
 // the render scene, as Gazebo's sensors are) and the plugin publishes its pose in
@@ -72,6 +87,7 @@
 #define GL_GLEXT_PROTOTYPES 1
 #include <GL/gl.h>
 #include <GL/glext.h>
+#include <dlfcn.h>
 
 #include <atomic>
 #include <chrono>
@@ -86,6 +102,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <typeinfo>
 #include <vector>
 
 #include <OgreRenderSystem.h>
@@ -103,6 +120,7 @@
 #include <gz/rendering/PixelBuffer.hh>
 #include <gz/rendering/RenderingIface.hh>
 #include <gz/rendering/Scene.hh>
+#include <gz/rendering/WideAngleCamera.hh>
 #include <gz/sim/EventManager.hh>
 #include <gz/sim/System.hh>
 #include <gz/sim/rendering/Events.hh>
@@ -218,9 +236,78 @@ size_t mismatches(const Bytes & a, const Bytes & b, bool floats = false, float t
   return n;
 }
 
+/// Sets the size of a wide angle camera's cube map faces. The abstract
+/// WideAngleCamera has no setter, only gz-rendering-ogre2's Ogre2WideAngleCamera,
+/// whose library cannot be linked here (see ogre_texture): its symbol is looked up in
+/// the library that has the camera's vtable. Returns false if it is not there.
+bool set_env_texture_size(const gz::rendering::WideAngleCameraPtr & camera, uint32_t size)
+{
+  // The complete object: the Ogre2WideAngleCamera itself, if that is what it is.
+  void * object = dynamic_cast<void *>(camera.get());
+  const std::string type = typeid(*camera).name();
+  if (type.find("20Ogre2WideAngleCamera") == std::string::npos) {
+    return false;
+  }
+  Dl_info info;
+  if (!dladdr(*reinterpret_cast<void **>(object), &info) || !info.dli_fname) {
+    return false;
+  }
+  void * lib = dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
+  if (!lib) {
+    return false;
+  }
+  // gz::rendering::v<major>::Ogre2WideAngleCamera::SetEnvTextureSize(unsigned int)
+  const std::string ns = "v" + std::to_string(GZ_RENDERING_MAJOR_VERSION);
+  const std::string symbol = "_ZN2gz9rendering" + std::to_string(ns.size()) + ns +
+    "20Ogre2WideAngleCamera17SetEnvTextureSizeEj";
+  auto set = reinterpret_cast<void (*)(void *, unsigned int)>(dlsym(lib, symbol.c_str()));
+  dlclose(lib);
+  if (!set) {
+    return false;
+  }
+  set(object, size);
+  return true;
+}
+
+/// A lens as gz-sensors' WideAngleCameraSensor makes it from SDF.
+void make_lens(const sdf::ElementConstPtr & el, gz::rendering::CameraLens & lens)
+{
+  const std::string type = el ? el->Get<std::string>("type", "stereographic").first :
+    "stereographic";
+  if (type == "custom") {
+    auto f = el->FindElement("custom_function");
+    auto get = [&f](const char * key, double def) {
+        return f ? f->Get<double>(key, def).first : def;
+      };
+    const std::string fun = f ? f->Get<std::string>("fun", "tan").first : "tan";
+    lens.SetCustomMappingFunction(get("c1", 1), get("c2", 1),
+      fun == "sin" ? gz::rendering::AFT_SIN :
+      fun == "tan" ? gz::rendering::AFT_TAN : gz::rendering::AFT_IDENTITY,
+      get("f", 1), get("c3", 0));
+  } else if (type == "equidistant") {
+    lens.SetType(gz::rendering::MFT_EQUIDISTANT);
+  } else if (type == "equisolid_angle") {
+    lens.SetType(gz::rendering::MFT_EQUISOLID_ANGLE);
+  } else if (type == "orthographic") {
+    lens.SetType(gz::rendering::MFT_ORTHOGRAPHIC);
+  } else if (type == "gnomonical" || type == "gnomonic") {
+    lens.SetType(gz::rendering::MFT_GNOMONIC);
+  } else {
+    if (type != "stereographic") {
+      gzwarn << "[gz_sensors_rosidl_buffer] unknown lens type [" << type
+             << "], using stereographic\n";
+    }
+    lens.SetType(gz::rendering::MFT_STEREOGRAPHIC);
+  }
+  if (el) {
+    lens.SetScaleToHFOV(el->Get<bool>("scale_to_hfov", true).first);
+    lens.SetCutOffAngle(el->Get<double>("cutoff_angle", M_PI / 2).first);
+  }
+}
+
 struct Config
 {
-  std::string type;  // camera | rgbd_camera | lidar
+  std::string type;  // camera | rgbd_camera | wide_angle_camera | lidar
   std::string name;
   std::string parent;  // <model>::<link>, empty: the world
   gz::math::Pose3d pose;
@@ -231,6 +318,9 @@ struct Config
   // lidar
   int samples = 1800, vertical_samples = 1;
   double min_angle = -M_PI, max_angle = M_PI, vertical_min = 0, vertical_max = 0;
+  // wide_angle_camera: the <lens> element; the face size gz-rendering uses by default
+  sdf::ElementConstPtr lens;
+  int env_texture_size = 512;
 };
 
 }  // namespace
@@ -283,7 +373,7 @@ public:
       failed_ = true;
       return;
     }
-    for (const char * type : {"camera", "rgbd_camera", "lidar"}) {
+    for (const char * type : {"camera", "rgbd_camera", "wide_angle_camera", "lidar"}) {
       for (auto el = sdf->FindElement(type); el; el = el->GetNextElement(type)) {
         Config c;
         c.type = type;
@@ -295,7 +385,12 @@ public:
         c.hfov = el->Get<double>("horizontal_fov", c.hfov).first;
         c.near = el->Get<double>("near", c.near).first;
         c.far = el->Get<double>("far", c.far).first;
-        c.anti_aliasing = el->Get<int>("anti_aliasing", c.type == "rgbd_camera" ? 2 : 4).first;
+        // The defaults of gz-sensors' RGB-D and wide angle camera sensors.
+        c.anti_aliasing = el->Get<int>("anti_aliasing", c.type == "camera" ? 4 : 2).first;
+        if (c.type == "wide_angle_camera" && el->HasElement("lens")) {
+          c.lens = el->FindElement("lens");
+          c.env_texture_size = c.lens->Get<int>("env_texture_size", c.env_texture_size).first;
+        }
         c.samples = el->Get<int>("samples", c.samples).first;
         c.vertical_samples = el->Get<int>("vertical_samples", c.vertical_samples).first;
         c.min_angle = el->Get<double>("min_angle", c.min_angle).first;
@@ -392,13 +487,15 @@ private:
     Config cfg;
     gz::rendering::CameraPtr camera;
     gz::rendering::DepthCameraPtr depth;
+    gz::rendering::WideAngleCameraPtr wide;
     gz::rendering::GpuRaysPtr rays;
     std::vector<Output> outputs;
-    std::string source_texture;  // Ogre texture name (depth, lidar)
+    std::string source_texture;  // Ogre texture name (depth, wide angle, lidar)
     GlPacker::Rays geometry;
     gz::common::ConnectionPtr c1, c2;
-    // Latest CPU readback (depth frame, rgb point cloud, lidar frame).
+    // Latest CPU readback (depth frame, rgb point cloud, lidar frame, wide angle image).
     std::vector<float> depth_frame, cloud_frame, rays_frame;
+    Bytes image_frame;
     bool checked = false;
   };
 
@@ -470,6 +567,36 @@ private:
           "rgb8"));
         s->outputs.push_back(image_output(Kind::kDepthFromDepth, c, "/" + c.name + "/depth",
           "32FC1"));
+      } else if (c.type == "wide_angle_camera") {
+        // As gz-sensors' WideAngleCameraSensor: six faces of a cube map, then one pass
+        // that projects them through the lens into a 2D texture, laid out as a
+        // camera's (RGBA8 sRGB, the stored bytes are the image).
+        s->wide = scene_->CreateWideAngleCamera("rosidl_buffer_" + c.name);
+        s->wide->SetImageWidth(c.width);
+        s->wide->SetImageHeight(c.height);
+        s->wide->SetNearClipPlane(c.near);
+        s->wide->SetFarClipPlane(c.far);
+        s->wide->SetLocalPose(c.pose);
+        gz::rendering::CameraLens lens;
+        make_lens(c.lens, lens);
+        s->wide->SetLens(lens);
+        s->wide->SetAntiAliasing(c.anti_aliasing);
+        s->wide->SetAspectRatio(static_cast<double>(c.width) / c.height);
+        s->wide->SetHFOV(c.hfov);
+        s->wide->SetImageFormat(gz::rendering::PF_R8G8B8);
+        if (!set_env_texture_size(s->wide, static_cast<uint32_t>(c.env_texture_size))) {
+          gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": cannot set the cube map "
+                 << "size (not an ogre2 wide angle camera); it stays the engine's default\n";
+        }
+        parent->AddChild(s->wide);
+        s->c1 = s->wide->ConnectNewWideAngleFrame(
+          [sp](const unsigned char * d, unsigned int w, unsigned int h, unsigned int ch,
+          const std::string &) {
+            sp->image_frame.assign(d, d + static_cast<size_t>(w) * h * ch);
+          });
+        // Ogre2WideAngleCamera's final texture; RenderTextureGLId is not this one.
+        s->source_texture = s->wide->Name() + "_wideAngleCameraStitchTex1";
+        s->outputs.push_back(image_output(Kind::kRgbFromCamera, c, c.topic, "rgb8"));
       } else {
         // As gz-sensors' GpuLidarSensor.
         s->rays = scene_->CreateGpuRays("rosidl_buffer_" + c.name);
@@ -607,7 +734,8 @@ private:
       return;
     }
     gz::rendering::CameraPtr cam = s.depth ?
-      std::static_pointer_cast<gz::rendering::Camera>(s.depth) :
+      std::static_pointer_cast<gz::rendering::Camera>(s.depth) : s.wide ?
+      std::static_pointer_cast<gz::rendering::Camera>(s.wide) :
       std::static_pointer_cast<gz::rendering::Camera>(s.rays);
     cam->Render();
     // PostRender reads the data back to the CPU: the CPU path, and the reference
@@ -678,6 +806,11 @@ private:
     const size_t n = static_cast<size_t>(o.elements) * o.rows;
     switch (o.kind) {
       case Kind::kRgbFromCamera: {
+          if (s.wide) {
+            // Read back in PostRender, as WideAngleCameraSensor gets it.
+            std::memcpy(out, s.image_frame.data(), std::min(o.bytes(), s.image_frame.size()));
+            break;
+          }
           gz::rendering::PixelBuffer buffer(
             o.elements, o.rows, gz::rendering::PF_R8G8B8, out, o.bytes());
           if (!s.camera->CopyTo(buffer)) {

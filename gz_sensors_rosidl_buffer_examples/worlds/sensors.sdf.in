@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!-- Copyright 2026 Honu Robotics. Licensed under the Apache License, Version 2.0.
 
-     A camera, an RGB-D camera and a lidar on a rig, published in ROS 2 by
+     A camera, an RGB-D camera, a wide angle camera and a lidar on a rig, published in ROS 2 by
      gz_sensors_rosidl_buffer. launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
 <sdf version="1.9">
   <world name="sensors">
@@ -33,6 +33,18 @@
         <width>640</width><height>480</height>
         <horizontal_fov>1.2</horizontal_fov><near>0.1</near><far>20</far>
       </rgbd_camera>
+      <wide_angle_camera name="fisheye">
+        <parent>rig::link</parent>
+        <pose>0.1 -0.15 0.3 0 0.2 -0.4</pose>
+        <width>640</width><height>640</height>
+        <horizontal_fov>3.4</horizontal_fov><near>0.05</near><far>50</far>
+        <lens>
+          <type>equidistant</type>
+          <scale_to_hfov>true</scale_to_hfov>
+          <cutoff_angle>1.7</cutoff_angle>
+          <env_texture_size>512</env_texture_size>
+        </lens>
+      </wide_angle_camera>
       <lidar name="lidar">
         <parent>rig::link</parent>
         <pose>0 0 0.5 0 0 0</pose>
