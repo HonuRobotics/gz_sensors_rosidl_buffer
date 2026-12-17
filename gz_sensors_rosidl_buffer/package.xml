@@ -26,12 +26,18 @@
   <depend>tf2_ros</depend>
   <!-- The bounding box camera's boxes. -->
   <depend>vision_msgs</depend>
+  <!-- The compressed images: PNG and JPEG (OpenCV), JPEG from RGB rows (libturbojpeg). -->
+  <depend>libopencv-dev</depend>
+  <depend>libturbojpeg</depend>
   <!-- The gpu mode's storages, optional: with these variables set colcon builds them
        first and CMake requires them (see the README). -->
   <depend condition="$GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA == 1">cuda_buffer</depend>
   <depend condition="$GZ_SENSORS_ROSIDL_BUFFER_WITH_QC == 1">qc_buffer</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
+  <!-- The compressed images are decoded by the transport's own subscriber. -->
+  <test_depend>compressed_image_transport</test_depend>
+  <test_depend>image_transport</test_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
 

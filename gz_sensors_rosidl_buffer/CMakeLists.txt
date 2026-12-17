@@ -24,6 +24,10 @@ set(ENV{PKG_CONFIG_PATH}
   "${_ogre_prefix}/opt/gz_ogre_next_vendor/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(OGRE_NEXT REQUIRED IMPORTED_TARGET OGRE-Next)
+# The compressed images: PNG (and JPEG without libturbojpeg) with OpenCV, as
+# compressed_image_transport; JPEG from the RGB rows with libturbojpeg, if found.
+find_package(OpenCV REQUIRED COMPONENTS core imgcodecs imgproc)
+pkg_check_modules(TURBOJPEG IMPORTED_TARGET libturbojpeg)
 # The bounding box camera's boxes.
 find_package(vision_msgs REQUIRED)
 find_package(gz_plugin_vendor REQUIRED)
@@ -75,17 +79,35 @@ if(NOT cuda_buffer_FOUND AND NOT _qc_usable)
     "GZ_SENSORS_ROSIDL_BUFFER_WITH_QC=1 so that colcon builds them first, and rebuild")
 endif()
 
-add_library(${PROJECT_NAME}-system SHARED src/rosidl_buffer_sensors.cpp src/gl_packer.cpp
-  src/compression.cpp)
+# The compressed outputs: the worker pool and the encoders (also linked by their test).
+add_library(${PROJECT_NAME}-compression STATIC src/compression.cpp src/image_encoders.cpp)
+set_target_properties(${PROJECT_NAME}-compression PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(${PROJECT_NAME}-compression PUBLIC
+  rclcpp::rclcpp rosidl_buffer::rosidl_buffer ${sensor_msgs_TARGETS} gz-sim::gz-sim
+  opencv_core opencv_imgcodecs opencv_imgproc)
+if(TURBOJPEG_FOUND)
+  target_compile_definitions(${PROJECT_NAME}-compression PUBLIC
+    GZ_SENSORS_ROSIDL_BUFFER_HAVE_TURBOJPEG)
+  target_link_libraries(${PROJECT_NAME}-compression PUBLIC PkgConfig::TURBOJPEG)
+else()
+  message(STATUS "libturbojpeg not found: JPEG through OpenCV (an RGB -> BGR pass more)")
+endif()
+
+add_library(${PROJECT_NAME}-system SHARED src/rosidl_buffer_sensors.cpp src/gl_packer.cpp)
 target_link_libraries(${PROJECT_NAME}-system
   gz-sim::gz-sim gz-rendering::gz-rendering PkgConfig::OGRE_NEXT gz-plugin::register
   OpenGL::OpenGL OpenGL::EGL
   rclcpp::rclcpp rosidl_buffer::rosidl_buffer ${sensor_msgs_TARGETS}
-  ${geometry_msgs_TARGETS} tf2_ros::tf2_ros ${vision_msgs_TARGETS} ${CMAKE_DL_LIBS})
+  ${geometry_msgs_TARGETS} tf2_ros::tf2_ros ${vision_msgs_TARGETS} ${CMAKE_DL_LIBS}
+  ${PROJECT_NAME}-compression)
 if(cuda_buffer_FOUND)
   find_package(CUDAToolkit REQUIRED)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
   target_link_libraries(${PROJECT_NAME}-system cuda_buffer::cuda_buffer CUDA::cudart)
+  # The CPU encoders copy cuda buffers to pinned memory in the worker threads.
+  target_compile_definitions(${PROJECT_NAME}-compression PRIVATE
+    GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
+  target_link_libraries(${PROJECT_NAME}-compression PUBLIC cuda_buffer::cuda_buffer CUDA::cudart)
 endif()
 if(_qc_usable)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER)
@@ -119,6 +141,19 @@ if(BUILD_TESTING)
   target_compile_definitions(test_plugin PRIVATE
     PLUGIN_PATH="$<TARGET_FILE:${PROJECT_NAME}-system>")
   add_dependencies(test_plugin ${PROJECT_NAME}-system)
+  # The image encoders' messages, decoded by compressed_image_transport's subscriber if
+  # image_transport is there (and the plugin installed: else that test is skipped).
+  ament_add_gtest(test_compression test/test_compression.cpp)
+  target_include_directories(test_compression PRIVATE src)
+  target_link_libraries(test_compression ${PROJECT_NAME}-compression)
+  if(cuda_buffer_FOUND)
+    target_compile_definitions(test_compression PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
+  endif()
+  find_package(image_transport QUIET)
+  if(image_transport_FOUND)
+    target_compile_definitions(test_compression PRIVATE HAVE_IMAGE_TRANSPORT)
+    target_link_libraries(test_compression image_transport::image_transport)
+  endif()
   ament_add_gtest(test_range_noise test/test_range_noise.cpp)
   target_include_directories(test_range_noise PRIVATE src)
 endif()

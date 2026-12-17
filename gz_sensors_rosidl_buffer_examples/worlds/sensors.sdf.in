@@ -28,6 +28,10 @@
       <mode>@MODE@</mode>
       <storage>@STORAGE@</storage>
       <rate>30</rate>  <!-- every sensor's, but the 3D lidar's and the thermal camera's -->
+      <!-- Every image also on <topic>/compressed (sensor_msgs/CompressedImage, as
+           compressed_image_transport: JPEG q95; PNG for the thermal camera's mono16 and the
+           labels map), encoded in worker threads only while it has subscribers. -->
+      <compression><enabled>true</enabled></compression>
       <camera name="camera">
         <parent>rig::link</parent>
         <pose>0.1 0 0.3 0 0.2 0</pose>
