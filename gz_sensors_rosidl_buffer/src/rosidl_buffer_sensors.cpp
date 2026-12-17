@@ -23,6 +23,8 @@
 //     <rate>30</rate>           <!-- Hz, the sensors' default <update_rate> -->
 //     <log_timing>false</log_timing>           <!-- optional: render and publish times -->
 //     <sdf_sensors>false</sdf_sensors>  <!-- optional: also the SDF <sensor>s (see below) -->
+//     <compression>...</compression>  <!-- optional: every sensor's default (see below) -->
+//     <compression_threads>4</compression_threads>  <!-- optional: the encoders' threads -->
 //     <camera name="cam0">                     <!-- sensor_msgs/Image rgb8 -->
 //       <parent>robot::base_link</parent>       <!-- optional: <model>::<link> -->
 //       <pose>0 0 0.5 0 0.1 0</pose>            <!-- in the parent link, or the world -->
@@ -220,6 +222,11 @@
 // them it costs no render time, only its render targets' memory. The sensors of a model
 // spawned later start once its links are in the render scene, and stop when it is removed.
 //
+// Compression: a sensor's <compression> (or the plugin's, the default of every sensor and
+// of the SDF sensors) gives its image and point cloud outputs a compressed topic each, in
+// the formats of the standard transports, encoded in worker threads only while subscribed;
+// see compression.hpp.
+//
 // The world must load the Sensors system (gz-sim-sensors-system) before this one:
 // these sensors render in its events::Render callback (render thread, after Gazebo's
 // sensors, inside the frame's scene PreRender/PostRender). A subscriber of that event
@@ -310,6 +317,7 @@
 #include <sdf/Lidar.hh>
 #include <sdf/Sensor.hh>
 
+#include "compression.hpp"
 #include "gl_packer.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/camera_info.hpp"
@@ -592,6 +600,8 @@ struct Config
   // with the bias, sampled once, and the precision)
   bool noise = false;
   double noise_mean = 0, noise_stddev = 0, noise_bias = 0, noise_precision = 0;
+  // <compression>: the compressed twins of its image and point cloud outputs.
+  compression::Settings compression;
 };
 
 /// A <box_type> as gz-sensors' BoundingBoxCameraSensor reads it; false if unknown.
@@ -717,6 +727,8 @@ public:
     for (auto & s : sensors_) {
       unpublish(*s);
     }
+    // The encodes in flight finish (their channels publish) before the node goes.
+    pool_.reset();
     tf_static_.reset();
     node_.reset();
     // The render objects can only be destroyed in the render thread: by the next render
@@ -749,6 +761,9 @@ public:
     storage_ = sdf->Get<std::string>("storage", "cpu").first;
     const double rate = sdf->Get<double>("rate", 30.0).first;
     log_timing_ = sdf->Get<bool>("log_timing", false).first;
+    // The plugin's <compression>: the default of every sensor (the SDF sensors take it).
+    compression_ = compression::read_settings(sdf, compression::Settings(), "plugin");
+    compression_threads_ = compression::read_threads(sdf);
     if (mode_ != "cpu" && mode_ != "gpu") {
       gzerr << "[gz_sensors_rosidl_buffer] unknown mode [" << mode_ << "] (cpu or gpu)\n";
       failed_ = true;
@@ -827,6 +842,7 @@ public:
           continue;
         }
         configure_noise(*el, c);
+        c.compression = compression::read_settings(el, compression_, c.name);
         const std::string suffix = c.type == "lidar" ? "/points" :
           c.type == "depth_camera" ? "/depth" : c.type == "segmentation_camera" ? "" : "/image";
         c.topic = el->Get<std::string>("topic", "/" + c.name + suffix).first;
@@ -1148,6 +1164,7 @@ public:
       c.frame_id = el->Get<std::string>("gz_frame_id");
     }
     c.publish_tf = c.frame_id.empty();
+    c.compression = compression_;
     // As Gazebo: 0 (SDF's default) updates at every simulation step.
     c.rate = sensor.UpdateRate();
     c.period_ns = period_of(c.rate);
@@ -1411,6 +1428,8 @@ private:
     std::string source_texture;  // Ogre texture name, when not the sensor's
     unsigned int source_id = 0;  // GL name of the texture last converted
     rclcpp::PublisherBase::SharedPtr pub;
+    // Its compressed twin (<compression>), if any: encoded in the worker pool.
+    std::shared_ptr<compression::Channel> compressed;
     unsigned int texture = 0;  // CUDA path: converted image, copied to the buffer
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
     cudaGraphicsResource_t resource = nullptr;
@@ -1736,6 +1755,9 @@ private:
       if (c.type != "lidar") {
         camera_info(*s);
       }
+      for (auto & o : s->outputs) {
+        attach_compression(*s, o);
+      }
       sensors_.push_back(std::move(s));
     }
   }
@@ -1843,11 +1865,57 @@ private:
     s.info_pub = node_->create_publisher<sensor_msgs::msg::CameraInfo>(c.info_topic, 3);
   }
 
+  /// The compressed twin of an output, as its sensor's <compression> asks: an encoder for
+  /// its kind and the publisher of its compressed topic.
+  void attach_compression(Sensor & s, Output & o)
+  {
+    const compression::Settings & set = s.cfg.compression;
+    if (!set.enabled) {
+      return;
+    }
+    const std::string raw = o.pub->get_topic_name();
+    std::unique_ptr<compression::Encoder> encoder;
+    std::unique_ptr<compression::Sink> sink;
+    std::string why_not;
+    const rclcpp::QoS qos(3);
+    if (o.kind == Kind::kCloudFromRays || o.kind == Kind::kCloudFromDepth ||
+      o.kind == Kind::kCloudFromDepthGray)
+    {
+      why_not = "no point cloud encoder in this build";
+    } else {
+      why_not = "no image encoder in this build";
+    }
+    if (!encoder || !sink) {
+      gzwarn << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": " << raw
+             << " has no compressed topic: " << why_not << "\n";
+      return;
+    }
+    gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": " << sink->topic() << " ("
+          << encoder->describe() << ", while subscribed)\n";
+    o.compressed = std::make_shared<compression::Channel>(s.cfg.name, std::move(encoder),
+        std::move(sink));
+    if (!pool_) {
+      pool_ = std::make_unique<compression::Pool>(compression_threads_);
+      gzmsg << "[gz_sensors_rosidl_buffer] compression: " << pool_->threads()
+            << " worker threads\n";
+    }
+  }
+
+  /// Whether an output's compressed twin has subscribers.
+  static bool compressing(const Output & o)
+  {
+    return o.compressed && o.compressed->wanted();
+  }
+
   /// Stops a sensor's publishers.
   void unpublish(Sensor & s)
   {
     for (auto & o : s.outputs) {
       reference_.erase(&o);
+      if (o.compressed && pool_) {
+        pool_->close(*o.compressed);
+      }
+      o.compressed.reset();
       o.pub.reset();
     }
     s.scan_pub.reset();
@@ -2043,7 +2111,7 @@ private:
           // In the gpu mode only once the sensor's first frame is checked: the check
           // needs every output, and later frames skip the CPU readback.
           if (o.on_demand && (mode_ == "cpu" || s->checked) &&
-            o.pub->get_subscription_count() == 0)
+            o.pub->get_subscription_count() == 0 && !compressing(o))
           {
             continue;
           }
@@ -2069,6 +2137,14 @@ private:
                 << timing_[0] / timed_ << " ms, " << mode_ << " convert + publish "
                 << timing_[1] / timed_ << " ms; " << render_events_ << " render events by sim time "
                 << sim_ns * 1e-9 << " s\n";
+          for (auto & sensor : sensors_) {
+            for (auto & out : sensor->outputs) {
+              if (out.compressed) {
+                gzmsg << "[gz_sensors_rosidl_buffer] compression: " << out.compressed->report()
+                      << "\n";
+              }
+            }
+          }
         }
       }
     } catch (const std::exception & e) {
@@ -2167,8 +2243,7 @@ private:
       msg->point_step = step;
       msg->row_step = step * o.elements;
       msg->data = std::move(data);
-      std::static_pointer_cast<rclcpp::Publisher<sensor_msgs::msg::PointCloud2>>(o.pub)
-      ->publish(std::move(msg));
+      send<sensor_msgs::msg::PointCloud2>(o, std::move(msg));
     } else {
       auto msg = header<sensor_msgs::msg::Image>(s, sim_ns);
       msg->height = o.rows;
@@ -2176,9 +2251,26 @@ private:
       msg->encoding = o.encoding;
       msg->step = o.elements * GlPacker::element_bytes(o.kind);
       msg->data = std::move(data);
-      std::static_pointer_cast<rclcpp::Publisher<sensor_msgs::msg::Image>>(o.pub)
-      ->publish(std::move(msg));
+      send<sensor_msgs::msg::Image>(o, std::move(msg));
     }
+  }
+
+  /// Publishes an output's message and, while its compressed topic has subscribers, hands
+  /// it to the encoder: shared, read in a worker thread (the raw publisher does not keep
+  /// it: inter-process publishing writes it out before returning).
+  template<typename MsgT>
+  void send(Output & o, std::unique_ptr<MsgT> msg)
+  {
+    auto pub = std::static_pointer_cast<rclcpp::Publisher<MsgT>>(o.pub);
+    if (!compressing(o)) {
+      pub->publish(std::move(msg));
+      return;
+    }
+    std::shared_ptr<const MsgT> shared(std::move(msg));
+    if (pub->get_subscription_count() > 0) {
+      pub->publish(*shared);
+    }
+    pool_->post(o.compressed, compression::Input(shared));
   }
 
   /// The middle ring of a lidar as ros_gz_bridge makes a LaserScan of a gpu_lidar:
@@ -2716,6 +2808,11 @@ private:
   cudaStream_t stream_ = nullptr;
 #endif
   double timing_[2] = {0, 0};
+  // Compression: the plugin's <compression> (every sensor's default) and the worker pool,
+  // made with the first compressed output.
+  compression::Settings compression_;
+  unsigned int compression_threads_ = 1;
+  std::unique_ptr<compression::Pool> pool_;
   uint64_t timed_ = 0;
   rclcpp::Node::SharedPtr node_;
   bool configured_ = false;
