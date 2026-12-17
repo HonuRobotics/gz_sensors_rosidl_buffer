@@ -15,6 +15,7 @@ through the CPU.
 | `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D and a depth camera and a lidar, and its launch file |
 | `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a 3D lidar and a 2D lidar, and its launch file |
 | `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a wide angle camera and a lidar, and its launch file |
+| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a lidar and a thermal camera, and its launch file |
 | `gz_sensors_rosidl_buffer_tools` | A probe for measuring sensor plugins: the simulation clock against the wall clock, and the cost of a render event subscriber |
 
 Contents: [Sensors and messages](#sensors-and-messages) · [Modes](#modes) · [Build](#build) ·
@@ -55,6 +56,27 @@ per pixel in image order; points beyond `<far>` (the sky) are `+inf`, nearer tha
 converted and published only while it has subscribers; `<points>false</points>` in the
 `<rgbd_camera>` removes the topic. `is_dense` is computed in the `cpu` mode, as Gazebo
 does, and always `false` in the `gpu` mode (the points are never looked at on the CPU).
+| `<thermal_camera>` | `/<name>/image` | `sensor_msgs/Image`, `mono16` (`<format>L8</format>`: `mono8`) |
+
+A thermal camera's pixels are temperatures in Kelvin divided by `<resolution>`: with the
+default `mono16` and 0.01, Kelvin x 100 (288.15 K is 28815); with `L8` the resolution is
+at least 1 K (3 by default: 0 to 765 K). As in Gazebo, an object has a temperature when its
+visual has gz-sim's Thermal system, and everything else is at the ambient temperature of
+the world's `<atmosphere>` (288.15 K by default), varying with distance by the
+atmosphere's gradient:
+
+```xml
+<visual name="v">
+  <geometry>...</geometry>
+  <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal">
+    <temperature>310</temperature>
+  </plugin>
+</visual>
+```
+
+Gazebo renders an object's temperature through an 8-bit color first, so it is quantized
+to steps of 1/255 of the camera's range (about 2.6 K with `mono16` and 0.01: 310 K reads
+as 310.97 K); the plugin publishes exactly what Gazebo's thermal sensor does.
 
 A sensor with a `<parent>` link moves with it, and its pose is published in `/tf_static`
 (from the link to the sensor, the `frame_id` of its messages).
@@ -85,6 +107,8 @@ gz-sensors, the plugin also applies `scale_to_hfov`, `cutoff_angle` and
   into GL as a dma-buf): camera widths that are multiples of 64 pixels (the point
   clouds of RGB-D cameras then fit too), lidars with a
   multiple of 8 samples.
+  into GL as a dma-buf): camera widths that are multiples of 64 pixels (32 for a `mono16`
+  thermal camera), lidars with a multiple of 8 samples.
 
 What the `gpu` mode does with each frame, in Gazebo's render thread:
 
@@ -175,6 +199,9 @@ The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a lida
 The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a wide angle
 camera (640 x 640, equidistant lens, 195 degrees) and a lidar (1800 x 16) on a rig, looking
 at a few shapes, all at 30 Hz.
+The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a lidar
+(1800 x 16) and a thermal camera (320 x 240) on a rig, looking at a few warm shapes, all at
+30 Hz.
 
 ```bash
 # cpu mode, with Gazebo's window
@@ -207,6 +234,7 @@ ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /l
                                       # /laser/points /laser/scan
 ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /fisheye/image /lidar/points
 ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /rgbd/points /lidar/points
+ros2 topic list    # /camera/image /rgbd/image /rgbd/depth /lidar/points /thermal/image
 ros2 topic hz /camera/image           # about 30 Hz
 ros2 topic echo --once /lidar/points --field fields
 ros2 run tf2_ros tf2_echo link lidar  # the sensors' poses on /tf_static
@@ -371,6 +399,10 @@ CPU cores used by Gazebo (and the bridge, for bridge), at 16 sensors:
 - **`qc` storage, a sensor refused with "a row must be a multiple of 64 bytes"**: use a
   camera width that is a multiple of 64 pixels (16 for a depth camera), or a lidar with a
   multiple of 8 samples.
+  camera width that is a multiple of 64 pixels (32 for a `mono16` thermal camera), or a
+  lidar with a multiple of 8 samples.
+- **A thermal image all at the ambient temperature**: the objects have no temperature: add
+  gz-sim's Thermal system to their visuals (see [Sensors and messages](#sensors-and-messages)).
 
 ## Status
 

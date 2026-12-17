@@ -4,6 +4,10 @@
      A camera, an RGB-D camera, a 3D lidar and a 2D lidar on a rig, published in ROS 2 by
      A camera, an RGB-D camera, a wide angle camera and a lidar on a rig, published in ROS 2 by
      gz_sensors_rosidl_buffer. launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
+     A camera, an RGB-D camera, a lidar and a thermal camera on a rig, published in ROS 2
+     by gz_sensors_rosidl_buffer. The shapes are warm (gz-sim's Thermal system in their
+     visuals): the box at 310 K, the cylinder at 373.15 K, the sphere at 500 K.
+     launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
 <sdf version="1.9">
   <world name="sensors">
     <physics name="1ms" type="ignored">
@@ -70,6 +74,12 @@
         <near>0.1</near><far>12</far>
         <laser_scan>true</laser_scan>
       </lidar>
+      <thermal_camera name="thermal">
+        <parent>rig::link</parent>
+        <pose>0.1 -0.15 0.3 0 0.1 0.3</pose>
+        <width>320</width><height>240</height>
+        <horizontal_fov>1.2</horizontal_fov><near>0.1</near><far>50</far>
+      </thermal_camera>
     </plugin>
 
     <light type="directional" name="sun">
@@ -108,6 +118,9 @@
         <collision name="c"><geometry><box><size>0.8 0.8 0.8</size></box></geometry></collision>
         <visual name="v"><geometry><box><size>0.8 0.8 0.8</size></box></geometry>
           <material><ambient>0.8 0.1 0.1 1</ambient><diffuse>0.8 0.1 0.1 1</diffuse></material>
+          <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal">
+            <temperature>310</temperature>
+          </plugin>
         </visual>
       </link>
     </model>
@@ -118,6 +131,9 @@
         <collision name="c"><geometry><cylinder><radius>0.4</radius><length>1.2</length></cylinder></geometry></collision>
         <visual name="v"><geometry><cylinder><radius>0.4</radius><length>1.2</length></cylinder></geometry>
           <material><ambient>0.1 0.7 0.2 1</ambient><diffuse>0.1 0.7 0.2 1</diffuse></material>
+          <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal">
+            <temperature>373.15</temperature>
+          </plugin>
         </visual>
       </link>
     </model>
@@ -128,6 +144,9 @@
         <collision name="c"><geometry><sphere><radius>0.35</radius></sphere></geometry></collision>
         <visual name="v"><geometry><sphere><radius>0.35</radius></sphere></geometry>
           <material><ambient>0.1 0.2 0.8 1</ambient><diffuse>0.1 0.2 0.8 1</diffuse></material>
+          <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal">
+            <temperature>500</temperature>
+          </plugin>
         </visual>
       </link>
     </model>

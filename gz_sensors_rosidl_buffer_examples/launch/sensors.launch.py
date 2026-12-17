@@ -14,6 +14,7 @@
 """Gazebo with the example world: a camera, an RGB-D camera, a depth camera and a lidar.
 """Gazebo with the example world: a camera, an RGB-D camera and two lidars in ROS 2.
 """Gazebo with the example world: cameras (pinhole, RGB-D, wide angle) and a lidar in ROS 2.
+"""Gazebo with the example world: a camera, an RGB-D camera, a lidar, a thermal camera.
 
   ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py [mode:=cpu|gpu]
       [storage:=cuda|qc] [headless:=true] [rviz:=true]
@@ -25,6 +26,7 @@ Topics: /camera/image, /rgbd/image, /rgbd/depth (sensor_msgs/Image), /lidar/poin
 from rig's link to each sensor.
 Topics: /camera/image, /rgbd/image, /rgbd/depth, /fisheye/image (sensor_msgs/Image) and
 Topics: /camera/image, /rgbd/image, /rgbd/depth (sensor_msgs/Image), /rgbd/points and
+Topics: /camera/image, /rgbd/image, /rgbd/depth, /thermal/image (sensor_msgs/Image) and
 /lidar/points (sensor_msgs/PointCloud2); /tf_static, from rig's link to each sensor.
 """
 import os

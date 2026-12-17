@@ -70,6 +70,11 @@ Visualization Manager:
       Enabled: true
       Topic:
         Value: /fisheye/image
+      Name: Thermal
+      Enabled: true
+      Topic:
+        Value: /thermal/image
+      Normalize Range: true
   Global Options:
     Fixed Frame: link
     Background Color: 48; 48; 48

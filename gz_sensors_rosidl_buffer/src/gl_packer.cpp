@@ -145,6 +145,34 @@ void main()
 }
 )";
 
+// The thermal camera's texture holds temperature / resolution, normalized to the
+// texture's unsigned range: sampled as a float, scaled back to the integer stored.
+const char * kShaderMono16FromThermal = R"(
+uniform sampler2D src;
+void main()
+{
+  ivec2 o = ivec2(gl_FragCoord.xy);
+  int row = src_row(o.y);
+  uint a = uint(round(texelFetch(src, ivec2(o.x * 2, row), 0).r * 65535.0));
+  uint b = uint(round(texelFetch(src, ivec2(o.x * 2 + 1, row), 0).r * 65535.0));
+  color = bytes_of(a | (b << 16));
+}
+)";
+
+const char * kShaderMono8FromThermal = R"(
+uniform sampler2D src;
+void main()
+{
+  ivec2 o = ivec2(gl_FragCoord.xy);
+  int row = src_row(o.y);
+  vec4 r;
+  for (int k = 0; k < 4; ++k) {
+    r[k] = round(texelFetch(src, ivec2(o.x * 4 + k, row), 0).r * 255.0) / 255.0;
+  }
+  color = r;
+}
+)";
+
 bool compile(GLuint shader, const std::vector<const char *> & sources, std::string & error)
 {
   glShaderSource(shader, static_cast<GLsizei>(sources.size()), sources.data(), nullptr);
@@ -233,6 +261,10 @@ GLuint g_sampler = 0;
 int GlPacker::element_bytes(Kind kind)
 {
   switch (kind) {
+    case kMono8FromThermal:
+      return 1;
+    case kMono16FromThermal:
+      return 2;
     case kRgbFromCamera:
     case kRgbFromDepth:
       return 3;
@@ -250,7 +282,8 @@ int GlPacker::element_bytes(Kind kind)
 bool GlPacker::init(std::string & error)
 {
   const char * bodies[kKinds] = {kShaderRgbFromCamera, kShaderRgbFromDepth, kShaderDepthFromDepth,
-    kShaderCloudFromRays, kShaderCloudFromDepth};
+    kShaderCloudFromRays, kShaderCloudFromDepth, kShaderMono16FromThermal,
+    kShaderMono8FromThermal};
   for (int k = 0; k < kKinds; ++k) {
     GLuint vs = glCreateShader(GL_VERTEX_SHADER);
     GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);

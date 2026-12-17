@@ -59,6 +59,14 @@
 //       <laser_scan>true</laser_scan>         <!-- optional: also sensor_msgs/LaserScan -->
 //       <scan_topic>/lidar0/scan</scan_topic>  <!-- optional, default /<name>/scan -->
 //     </lidar>
+//     <thermal_camera name="thermal0">         <!-- sensor_msgs/Image mono16 /<name>/image -->
+//       (the elements of camera but anti_aliasing, and:)
+//       <format>L16</format>                   <!-- L16: mono16 | L8: mono8 -->
+//       <resolution>0.01</resolution>          <!-- K per unit: 0.01 (L16), 3 (L8) -->
+//       <min_temp>0</min_temp><max_temp>655.35</max_temp>  <!-- optional clamp, K -->
+//       <ambient_temperature>288.15</ambient_temperature>  <!-- optional, K -->
+//       <ambient_temperature_range>0</ambient_temperature_range>  <!-- optional, K -->
+//     </thermal_camera>
 //   </plugin>
 //
 // Modes:
@@ -90,6 +98,14 @@
 // gives the point cloud of a gpu_lidar (x, y, z, intensity, ring; 24-byte points).
 // As in Gazebo, an RGB-D camera's point cloud is converted and published only while
 // it has subscribers (it is 16 bytes a pixel); <points>false</points> removes it.
+// rgbd_camera gives the color and depth images of one depth camera render, a lidar
+// gives the point cloud of a gpu_lidar (x, y, z, intensity, ring; 24-byte points), a
+// thermal_camera the image of a thermal sensor: each pixel the temperature in Kelvin
+// divided by <resolution> (L16 with the default 0.01: Kelvin * 100). Objects get a
+// temperature from gz-sim's Thermal system in their visual (gz-sim-thermal-system,
+// <temperature> or <heat_signature>); everything else is at the ambient temperature.
+// As in Gazebo, the ambient temperature and its range default to the world's
+// <atmosphere> (temperature, and its gradient over the camera's view height).
 //
 // A sensor with a <parent> link moves with it (it is a child of the link's visual in
 // the render scene, as Gazebo's sensors are) and the plugin publishes its pose in
@@ -120,6 +136,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
+#include <numeric>
 #include <map>
 #include <memory>
 #include <optional>
@@ -145,7 +163,10 @@
 #include <gz/rendering/RenderingIface.hh>
 #include <gz/rendering/Scene.hh>
 #include <gz/rendering/WideAngleCamera.hh>
+#include <gz/rendering/ThermalCamera.hh>
 #include <gz/sim/EventManager.hh>
+#include <gz/sim/components/Atmosphere.hh>
+#include <gz/sim/components/World.hh>
 #include <gz/sim/System.hh>
 #include <gz/sim/rendering/Events.hh>
 #include <sdf/Element.hh>
@@ -345,7 +366,8 @@ void make_lens(const sdf::ElementConstPtr & el, gz::rendering::CameraLens & lens
 
 struct Config
 {
-  std::string type;  // camera | rgbd_camera | depth_camera | wide_angle_camera | lidar
+  std::string type;  // camera | rgbd_camera | depth_camera | wide_angle_camera | lidar |
+  // thermal_camera
   std::string name;
   std::string parent;  // <model>::<link>, empty: the world
   gz::math::Pose3d pose;
@@ -362,6 +384,11 @@ struct Config
   // wide_angle_camera: the <lens> element; the face size gz-rendering uses by default
   sdf::ElementConstPtr lens;
   int env_texture_size = 512;
+  // thermal_camera
+  bool eight_bit = false;  // L8, else L16
+  double resolution = 0.01, ambient = 288.15, ambient_range = 0;
+  double min_temp = -std::numeric_limits<double>::infinity();
+  double max_temp = std::numeric_limits<double>::infinity();
 };
 
 }  // namespace
@@ -397,7 +424,7 @@ public:
 
   void Configure(
     const gz::sim::Entity &, const std::shared_ptr<const sdf::Element> & sdf,
-    gz::sim::EntityComponentManager &, gz::sim::EventManager & events) override
+    gz::sim::EntityComponentManager & ecm, gz::sim::EventManager & events) override
   {
     mode_ = sdf->Get<std::string>("mode", "cpu").first;
     storage_ = sdf->Get<std::string>("storage", "cpu").first;
@@ -415,8 +442,16 @@ public:
       failed_ = true;
       return;
     }
+    // The thermal cameras' ambient temperature, as Gazebo's Sensors system sets it.
+    double ambient = 288.15, gradient = -0.0065;
+    const auto world = ecm.EntityByComponents(gz::sim::components::World());
+    if (auto atmosphere = ecm.Component<gz::sim::components::Atmosphere>(world)) {
+      ambient = atmosphere->Data().Temperature().Kelvin();
+      gradient = atmosphere->Data().TemperatureGradient();
+    }
     for (const char * type :
-      {"camera", "rgbd_camera", "depth_camera", "wide_angle_camera", "lidar"})
+      {"camera", "rgbd_camera", "depth_camera", "wide_angle_camera", "lidar",
+        "thermal_camera"})
     {
       for (auto el = sdf->FindElement(type); el; el = el->GetNextElement(type)) {
         Config c;
@@ -442,6 +477,9 @@ public:
         c.max_angle = el->Get<double>("max_angle", c.max_angle).first;
         c.vertical_min = el->Get<double>("vertical_min_angle", c.vertical_min).first;
         c.vertical_max = el->Get<double>("vertical_max_angle", c.vertical_max).first;
+        if (c.type == "thermal_camera" && !configure_thermal(*el, ambient, gradient, c)) {
+          continue;
+        }
         const std::string suffix = c.type == "lidar" ? "/points" :
           c.type == "depth_camera" ? "/depth" : "/image";
         c.topic = el->Get<std::string>("topic", "/" + c.name + suffix).first;
@@ -449,23 +487,24 @@ public:
           c.laser_scan = el->Get<bool>("laser_scan", false).first;
           c.scan_topic = el->Get<std::string>("scan_topic", "/" + c.name + "/scan").first;
         }
-        // rgb8 rows are packed into 4-byte texels; 32FC1 rows always fit.
-        const bool rgb = c.type == "camera" || c.type == "rgbd_camera" ||
-          c.type == "wide_angle_camera";
-        if (rgb && (c.width * 3) % 4 != 0) {
-          gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": width * 3 must be a multiple of 4\n";
+        // Bytes per pixel of a camera's narrowest output: an rgbd_camera's rgb8 rows
+        // decide over its depth and points rows (4 and 16 bytes a pixel).
+        const int pixel_bytes = c.type == "thermal_camera" ? (c.eight_bit ? 1 : 2) :
+          c.type == "depth_camera" ? 4 : 3;
+        // The GPU conversion writes 4 bytes of a row at a time.
+        if (c.type != "lidar" && (c.width * pixel_bytes) % 4 != 0) {
+          gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": width * " << pixel_bytes
+                << " (bytes per pixel) must be a multiple of 4\n";
           continue;
         }
         // qc_buffer storage is imported into GL as a dma-buf, which takes rows of a
-        // multiple of 64 bytes. Of a camera's outputs the rgb8 rows are the narrowest
-        // (depth and points rows are 4 and 16 bytes a pixel): they decide.
-        const int row_bytes = c.type == "lidar" ? c.samples * 24 :
-          c.type == "depth_camera" ? c.width * 4 : c.width * 3;
+        // multiple of 64 bytes.
+        const int row_bytes = c.type == "lidar" ? c.samples * 24 : c.width * pixel_bytes;
         if (mode_ == "gpu" && storage_ == "qc" && row_bytes % 64 != 0) {
           gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": with qc storage a row must be "
                 << "a multiple of 64 bytes (" << row_bytes << "): use a width that is a "
-                << "multiple of 64 pixels (16 for a depth_camera), or a multiple of 8 lidar "
-                << "samples\n";
+                << "multiple of " << 64 / std::gcd(64, pixel_bytes)
+                << " pixels, or a multiple of 8 lidar samples\n";
           continue;
         }
         configs_.push_back(c);
@@ -495,6 +534,35 @@ public:
 #else
           << "paced by the Sensors system\n";
 #endif
+  }
+
+  /// The elements of a thermal_camera; false if they are not valid.
+  static bool configure_thermal(
+    const sdf::Element & el, double ambient, double gradient, Config & c)
+  {
+    const std::string format = el.Get<std::string>("format", "L16").first;
+    if (format != "L16" && format != "L8") {
+      gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": unknown format [" << format
+            << "] (L16 or L8)\n";
+      return false;
+    }
+    c.eight_bit = format == "L8";
+    c.resolution = el.Get<double>("resolution", c.eight_bit ? 3.0 : 0.01).first;
+    if (c.eight_bit && c.resolution < 1.0) {
+      // As ThermalCameraSensor: 255 steps of 0.01 K would span 2.55 K only.
+      gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": an L8 thermal camera needs a "
+             << "resolution of at least 1 K; using 3 (0 to 765 K)\n";
+      c.resolution = 3.0;
+    }
+    c.min_temp = el.Get<double>("min_temp", c.min_temp).first;
+    c.max_temp = el.Get<double>("max_temp", c.max_temp).first;
+    c.ambient = el.Get<double>("ambient_temperature", ambient).first;
+    // As Gazebo's Sensors system: the atmosphere's gradient over the height the
+    // camera sees at its far plane.
+    const double vfov = 2.0 * std::atan(std::tan(c.hfov / 2.0) * c.height / c.width);
+    c.ambient_range = el.Get<double>("ambient_temperature_range",
+        std::fabs(gradient * std::tan(vfov / 2.0) * c.far * 2.0)).first;
+    return true;
   }
 
   /// Keep the sensors and publishers across a reset of the simulation. (Gazebo
@@ -546,13 +614,15 @@ private:
     gz::rendering::DepthCameraPtr depth;
     gz::rendering::WideAngleCameraPtr wide;
     gz::rendering::GpuRaysPtr rays;
+    gz::rendering::ThermalCameraPtr thermal;
     std::vector<Output> outputs;
-    std::string source_texture;  // Ogre texture name (depth, wide angle, lidar)
+    std::string source_texture;  // Ogre texture name (depth, wide angle, lidar, thermal)
     GlPacker::Rays geometry;
     gz::common::ConnectionPtr c1, c2;
     // Latest CPU readback (depth frame, rgb point cloud, lidar frame, wide angle image).
     std::vector<float> depth_frame, cloud_frame, rays_frame;
     Bytes image_frame;
+    std::vector<uint16_t> thermal_frame;  // also L8, a value per uint16_t
     bool checked = false;
     // LaserScan of a lidar (<laser_scan>): not a rosidl::Buffer, so not an Output.
     rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr scan_pub;
@@ -678,6 +748,33 @@ private:
         // Ogre2WideAngleCamera's final texture; RenderTextureGLId is not this one.
         s->source_texture = s->wide->Name() + "_wideAngleCameraStitchTex1";
         s->outputs.push_back(image_output(Kind::kRgbFromCamera, c, c.topic, "rgb8"));
+      } else if (c.type == "thermal_camera") {
+        // As gz-sensors' ThermalCameraSensor.
+        s->thermal = scene_->CreateThermalCamera("rosidl_buffer_" + c.name);
+        s->thermal->SetImageWidth(c.width);
+        s->thermal->SetImageHeight(c.height);
+        s->thermal->SetImageFormat(c.eight_bit ? gz::rendering::PF_L8 : gz::rendering::PF_L16);
+        s->thermal->SetNearClipPlane(c.near);
+        s->thermal->SetFarClipPlane(c.far);
+        s->thermal->SetAmbientTemperature(static_cast<float>(c.ambient));
+        s->thermal->SetAmbientTemperatureRange(static_cast<float>(c.ambient_range));
+        s->thermal->SetMinTemperature(static_cast<float>(c.min_temp));
+        s->thermal->SetMaxTemperature(static_cast<float>(c.max_temp));
+        s->thermal->SetLinearResolution(static_cast<float>(c.resolution));
+        s->thermal->SetAspectRatio(static_cast<double>(c.width) / c.height);
+        s->thermal->SetHFOV(c.hfov);
+        s->thermal->SetLocalPose(c.pose);
+        parent->AddChild(s->thermal);
+        s->c1 = s->thermal->ConnectNewThermalFrame(
+          [sp](const uint16_t * d, unsigned int w, unsigned int h, unsigned int,
+          const std::string &) {
+            sp->thermal_frame.assign(d, d + static_cast<size_t>(w) * h);
+          });
+        // R16_UNORM (L16) or R8_UNORM (L8), created by its first PreRender.
+        s->source_texture = s->thermal->Name() + "_thermal";
+        s->outputs.push_back(image_output(
+            c.eight_bit ? Kind::kMono8FromThermal : Kind::kMono16FromThermal, c, c.topic,
+            c.eight_bit ? "mono8" : "mono16"));
       } else {
         // As gz-sensors' GpuLidarSensor.
         s->rays = scene_->CreateGpuRays("rosidl_buffer_" + c.name);
@@ -835,7 +932,8 @@ private:
     }
     gz::rendering::CameraPtr cam = s.depth ?
       std::static_pointer_cast<gz::rendering::Camera>(s.depth) : s.wide ?
-      std::static_pointer_cast<gz::rendering::Camera>(s.wide) :
+      std::static_pointer_cast<gz::rendering::Camera>(s.wide) : s.thermal ?
+      std::static_pointer_cast<gz::rendering::Camera>(s.thermal) :
       std::static_pointer_cast<gz::rendering::Camera>(s.rays);
     cam->Render();
     // PostRender reads the data back to the CPU: the CPU path, and the reference
@@ -1018,6 +1116,15 @@ private:
           uint32_t c;
           std::memcpy(&c, &s.cloud_frame[i * 4 + 3], 4);
           put_u32(p + 12, c >> 8);
+        }
+        break;
+      case Kind::kMono16FromThermal:
+        std::memcpy(out, s.thermal_frame.data(), std::min(n, s.thermal_frame.size()) * 2);
+        break;
+      case Kind::kMono8FromThermal:
+        // As ThermalCameraSensor: the frame has the 8-bit values in uint16_t.
+        for (size_t i = 0; i < n && i < s.thermal_frame.size(); ++i) {
+          out[i] = static_cast<uint8_t>(s.thermal_frame[i]);
         }
         break;
       case Kind::kCloudFromRays: {
