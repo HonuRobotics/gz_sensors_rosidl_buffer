@@ -753,7 +753,8 @@ public:
         rates += r.str();
       }
     }
-    gzmsg << "[gz_sensors_rosidl_buffer] RosidlBufferSensors: mode " << mode_ << ", storage " << storage_ << ", "
+    gzmsg << "[gz_sensors_rosidl_buffer] RosidlBufferSensors: mode " << mode_
+          << ", storage " << storage_ << ", "
           << configs_.size() << " sensors at " << rate << " Hz"
           << (rates.empty() ? "" : rates + ")")
           << ", frames "
@@ -891,8 +892,11 @@ private:
     cudaGraphicsResource_t resource = nullptr;
 #endif
     std::optional<bool> flip;
-    size_t bytes() const {return static_cast<size_t>(elements) * GlPacker::element_bytes(kind) *
-             rows;}
+    size_t bytes() const
+    {
+      return static_cast<size_t>(elements) * GlPacker::element_bytes(kind) *
+             rows;
+    }
   };
 
   struct Sensor
@@ -946,7 +950,8 @@ private:
     for (const auto & c : configs_) {
       if (!c.parent.empty() && !scene->VisualByName(c.parent)) {
         if (!waiting_logged_) {
-          gzmsg << "[gz_sensors_rosidl_buffer] waiting for link [" << c.parent << "] in the render scene\n";
+          gzmsg << "[gz_sensors_rosidl_buffer] waiting for link [" << c.parent
+                << "] in the render scene\n";
           waiting_logged_ = true;
         }
         return false;
@@ -1211,7 +1216,7 @@ private:
       double f = lens.F(), r = 1.0;
       if (lens.ScaleToHFOV() && !gz::math::equal(lens.C2(), 0.0)) {
         r = lens.C1() * lens.ApplyMappingFunction(static_cast<float>(
-            c.hfov / 2.0 / lens.C2() + lens.C3()));
+              c.hfov / 2.0 / lens.C2() + lens.C3()));
         if (!gz::math::equal(r, 0.0)) {
           f = 1.0 / r;
         }
@@ -1333,8 +1338,8 @@ private:
 
   /// Gaussian noise as gz-sensors' ImageGaussianNoiseModel adds it to a camera: a render
   /// pass of gz-rendering (color: sign(z) |z|^2.1 of a sample z per pixel added to R, G
-  /// and B, in 0-1; depth cameras: z added to the point, |z|^2.1 to the color). It is in the texture
-  /// both modes read, so they publish the same noisy frame.
+  /// and B, in 0-1; depth cameras: z added to the point, |z|^2.1 to the color). It is in
+  /// the texture both modes read, so they publish the same noisy frame.
   void add_noise_pass(const gz::rendering::CameraPtr & camera, const Config & c)
   {
     if (!c.noise) {
@@ -1370,7 +1375,8 @@ private:
     camera.SetLocalPose(c.pose);
   }
 
-  Output image_output(Kind kind, const Config & c, const std::string & topic,
+  Output image_output(
+    Kind kind, const Config & c, const std::string & topic,
     const std::string & encoding)
   {
     Output o;
@@ -1881,8 +1887,9 @@ private:
         }
         const Bytes got = GlPacker::read(dst, o.kind, o.elements, o.rows);
         const size_t n = mismatches(got, expected, floats, 1e-5f);
-        gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind << " (" << packer_.source_info(
-          o.kind) << ") flip=" << f << ": " << n << " of " << expected.size() / (floats ? 4 : 1)
+        gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind
+              << " (" << packer_.source_info(o.kind) << ") flip=" << f << ": " << n << " of "
+              << expected.size() / (floats ? 4 : 1)
               << (floats ? " floats" : " bytes") << " differ from the CPU readback\n";
         if (n < best) {
           best = n;
@@ -1943,8 +1950,9 @@ private:
       return;
     }
     const bool floats = o.kind == Kind::kCloudFromRays;
-    gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind << ": first message (" << storage_
-          << " storage): " << mismatches(got, it->second, floats, 1e-5f) << " of "
+    gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind
+          << ": first message (" << storage_ << " storage): " << mismatches(got, it->second, floats,
+        1e-5f) << " of "
           << it->second.size() / (floats ? 4 : 1) << (floats ? " floats" : " bytes")
           << " differ from the CPU readback\n";
     reference_.erase(it);
@@ -2074,5 +2082,6 @@ private:
 
 GZ_ADD_PLUGIN(
   gz_sensors_rosidl_buffer::RosidlBufferSensors, gz::sim::System,
-  gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemConfigure, gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemReset,
+  gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemConfigure,
+  gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemReset,
   gz_sensors_rosidl_buffer::RosidlBufferSensors::ISystemPreUpdate)

@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef GZ_SENSORS_ROSIDL_BUFFER__GL_PACKER_HPP_
-#define GZ_SENSORS_ROSIDL_BUFFER__GL_PACKER_HPP_
+#ifndef GL_PACKER_HPP_
+#define GL_PACKER_HPP_
 
 #include <cstdint>
 #include <map>
@@ -151,4 +151,4 @@ private:
 
 }  // namespace gz_sensors_rosidl_buffer
 
-#endif  // GZ_SENSORS_ROSIDL_BUFFER__GL_PACKER_HPP_
+#endif  // GL_PACKER_HPP_

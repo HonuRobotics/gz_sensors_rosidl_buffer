@@ -34,7 +34,8 @@ namespace gz_sensors_rosidl_buffer
 namespace
 {
 
-const char * kVertex = R"(#version 330 core
+const char * kVertex =
+  R"(#version 330 core
 void main()
 {
   // One triangle that covers the viewport.
@@ -47,14 +48,16 @@ const char * kVersion = "#version 330 core\n";
 
 // kCloudFromDepthGray computes in double precision, as gz-sensors does on the CPU, where
 // the GL has it; `precise` keeps a * b + c from becoming one fma (rounded once).
-const char * kVersionFp64 = R"(#version 330 core
+const char * kVersionFp64 =
+  R"(#version 330 core
 #extension GL_ARB_gpu_shader_fp64 : enable
 #extension GL_ARB_gpu_shader5 : enable
 )";
 
 // Shared by every conversion: output texel (x, y) holds bytes 4x .. 4x+3 of
 // message row y; row y comes from source row y, or the mirrored one with flip.
-const char * kCommon = R"(
+const char * kCommon =
+  R"(
 uniform ivec2 size;
 uniform int flip;
 layout(location = 0) out vec4 color;
@@ -66,7 +69,8 @@ vec4 bytes_of(uint u)
 int src_row(int y) { return flip == 1 ? size.y - 1 - y : y; }
 )";
 
-const char * kShaderRgbFromCamera = R"(
+const char * kShaderRgbFromCamera =
+  R"(
 uniform sampler2D src;
 void main()
 {
@@ -84,7 +88,8 @@ void main()
 
 // As kRgbFromCamera; where the overlay has a color (not black) that color instead,
 // as gz-sensors draws the bounding boxes into the camera image.
-const char * kShaderRgbBoxesFromCamera = R"(
+const char * kShaderRgbBoxesFromCamera =
+  R"(
 uniform sampler2D src;
 uniform sampler2D overlay;
 void main()
@@ -104,7 +109,8 @@ void main()
 )";
 
 // The depth camera packs the color as R << 24 | G << 16 | B << 8 | A.
-const char * kShaderRgbFromDepth = R"(
+const char * kShaderRgbFromDepth =
+  R"(
 uniform usampler2D src;
 void main()
 {
@@ -121,7 +127,8 @@ void main()
 }
 )";
 
-const char * kShaderDepthFromDepth = R"(
+const char * kShaderDepthFromDepth =
+  R"(
 uniform usampler2D src;
 void main()
 {
@@ -133,7 +140,8 @@ void main()
 // Points as gz-sensors' GpuLidarSensor writes them: x, y, z, intensity (float32),
 // ring (uint16), padding to 24 bytes: 6 texels per point.
 // With the lidar's range noise (kRangeNoiseGlsl, before this) on the range.
-const char * kShaderCloudFromRays = R"(
+const char * kShaderCloudFromRays =
+  R"(
 uniform sampler2D src;
 uniform vec4 rays;  // angle min, angle step, vertical min, vertical step
 void main()
@@ -160,7 +168,8 @@ void main()
 // depth camera's point, then the color as the float32 "rgb" of PCL and RViz, little
 // endian: bytes B, G, R, 0. The texture packs R << 24 | G << 16 | B << 8 | A, so that
 // word is the packed color shifted right by 8. 4 texels per point.
-const char * kShaderCloudFromDepth = R"(
+const char * kShaderCloudFromDepth =
+  R"(
 uniform usampler2D src;
 void main()
 {
@@ -182,7 +191,8 @@ void main()
 // positive depth (`depth_max`, the bits of that float, from the reduction; 0 if there is
 // none), converted to unsigned char as gcc does on x86-64: through a 32-bit int and its low
 // byte, so 0 when out of the int's range or not a number (the sky: +-inf).
-const char * kShaderCloudFromDepthGray = R"(
+const char * kShaderCloudFromDepthGray =
+  R"(
 #ifndef GL_ARB_gpu_shader5
 #define precise
 #endif
@@ -227,7 +237,8 @@ void main()
 // The farthest depth of a depth camera texture, as ConvertDepthToImage finds it: the
 // largest finite depth over 0. Positive floats order as their bits, so the bits of each
 // workgroup's largest go into a 1x1 R32UI image with an atomic max.
-const char * kReduceDepthMax = R"(#version 430 core
+const char * kReduceDepthMax =
+  R"(#version 430 core
 layout(local_size_x = 16, local_size_y = 16) in;
 uniform usampler2D src;
 uniform ivec2 size;
@@ -252,7 +263,8 @@ void main()
 
 // The thermal camera's texture holds temperature / resolution, normalized to the
 // texture's unsigned range: sampled as a float, scaled back to the integer stored.
-const char * kShaderMono16FromThermal = R"(
+const char * kShaderMono16FromThermal =
+  R"(
 uniform sampler2D src;
 void main()
 {
@@ -264,7 +276,8 @@ void main()
 }
 )";
 
-const char * kShaderMono8FromThermal = R"(
+const char * kShaderMono8FromThermal =
+  R"(
 uniform sampler2D src;
 void main()
 {
@@ -283,7 +296,8 @@ void main()
 // gz-rendering computes from the colored map: there, every item of the background label
 // is the background, that label in all three channels. (Rendered directly, a panoptic
 // map numbers those items as instances, as any other label.)
-const char * kShaderLabelsFromSegmentation = R"(
+const char * kShaderLabelsFromSegmentation =
+  R"(
 uniform sampler2D src;
 const float background = 0.0;  // the background label, which gz-sensors never changes
 void main()

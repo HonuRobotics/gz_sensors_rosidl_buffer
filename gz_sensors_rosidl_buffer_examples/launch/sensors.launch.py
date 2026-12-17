@@ -11,7 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Gazebo with the example world: every kind of sensor of gz_sensors_rosidl_buffer in ROS 2.
+"""
+Gazebo with the example world: every kind of sensor of gz_sensors_rosidl_buffer in ROS 2.
 
   ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py [mode:=cpu|gpu]
       [storage:=cuda|qc] [headless:=true] [rviz:=true]

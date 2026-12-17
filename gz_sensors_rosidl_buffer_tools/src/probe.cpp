@@ -15,7 +15,8 @@
 // A probe for measuring sensor plugins in Gazebo, gz_sensors_rosidl_buffer among them:
 // what the measurements need and a sensor plugin should not have.
 //
-//   <plugin filename="gz_sensors_rosidl_buffer_tools-probe" name="gz_sensors_rosidl_buffer_tools::Probe">
+//   <plugin filename="gz_sensors_rosidl_buffer_tools-probe"
+//           name="gz_sensors_rosidl_buffer_tools::Probe">
 //     <clock_csv>/path/clock.csv</clock_csv>   <!-- sim time -> wall time, every step -->
 //     <hook_render>true</hook_render>          <!-- subscribe to the render event, do nothing -->
 //   </plugin>
@@ -26,6 +27,7 @@
 // subscribes to it.
 
 #include <chrono>
+#include <cinttypes>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -85,9 +87,9 @@ public:
     }
     const auto wall = std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::system_clock::now().time_since_epoch()).count();
-    std::fprintf(clock_, "%ld,%ld\n",
-      static_cast<long>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-        info.simTime).count()), static_cast<long>(wall));
+    std::fprintf(clock_, "%" PRId64 ",%" PRId64 "\n",
+      static_cast<int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        info.simTime).count()), static_cast<int64_t>(wall));
     if (++rows_ % 1000 == 0) {
       std::fflush(clock_);
     }
@@ -103,4 +105,5 @@ private:
 
 GZ_ADD_PLUGIN(
   gz_sensors_rosidl_buffer_tools::Probe, gz::sim::System,
-  gz_sensors_rosidl_buffer_tools::Probe::ISystemConfigure, gz_sensors_rosidl_buffer_tools::Probe::ISystemPostUpdate)
+  gz_sensors_rosidl_buffer_tools::Probe::ISystemConfigure,
+  gz_sensors_rosidl_buffer_tools::Probe::ISystemPostUpdate)

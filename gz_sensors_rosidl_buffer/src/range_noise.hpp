@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef GZ_SENSORS_ROSIDL_BUFFER__RANGE_NOISE_HPP_
-#define GZ_SENSORS_ROSIDL_BUFFER__RANGE_NOISE_HPP_
+#ifndef RANGE_NOISE_HPP_
+#define RANGE_NOISE_HPP_
 
 #include <algorithm>
 #include <cmath>
@@ -75,7 +75,8 @@ inline float noisy_range(const RangeNoise & n, float r, uint32_t ray, uint32_t s
 }
 
 /// noisy_range in GLSL, for the lidar's conversion shader.
-constexpr const char * kRangeNoiseGlsl = R"(
+constexpr const char * kRangeNoiseGlsl =
+  R"(
 uniform vec4 noise;  // mean (with the bias), stddev, precision, on (1) or off (0)
 uniform vec2 limits;  // near, far
 uniform uint seed;
@@ -108,4 +109,4 @@ float noisy_range(float r, uint ray)
 
 }  // namespace gz_sensors_rosidl_buffer
 
-#endif  // GZ_SENSORS_ROSIDL_BUFFER__RANGE_NOISE_HPP_
+#endif  // RANGE_NOISE_HPP_
