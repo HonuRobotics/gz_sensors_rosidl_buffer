@@ -117,8 +117,7 @@ the label as `class_id` and score 1, as `ros_gz_bridge` gives them: 2D boxes in 
 boxes in the camera's view frame (x right, y up, z backwards), as gz-rendering computes
 them. gz-rendering computes the boxes on the CPU, from a read back of a labels image, so
 in both modes they are published from CPU memory and the `gpu` mode gains little for this
-sensor. It needs `vision_msgs` when the plugin is built (rosdep installs it); a plugin
-built without it logs an error for a `<bounding_box_camera>` and leaves it out.
+sensor.
 
 ### LaserScan
 
@@ -151,8 +150,8 @@ What the `gpu` mode does with each frame, in Gazebo's render thread:
 ### Requirements
 
 - ROS 2 Rolling (where `rosidl::Buffer` is), on Ubuntu, with its Gazebo vendor packages
-  (`gz_sim_vendor`, `gz_rendering_vendor`, ...) and `vision_msgs` (for the bounding box
-  camera; without it the plugin is built without that sensor). rosdep installs them.
+  (`gz_sim_vendor`, `gz_rendering_vendor`, ...) and `vision_msgs` (the bounding box
+  camera's boxes). rosdep installs them.
 - For the `gpu` mode, at least one accelerator storage from
   [rosidl_buffer_backends](https://github.com/ros2/rosidl_buffer_backends):
   - `cuda_buffer`, for NVIDIA GPUs: also the CUDA toolkit (`nvcc`, `cudart`);

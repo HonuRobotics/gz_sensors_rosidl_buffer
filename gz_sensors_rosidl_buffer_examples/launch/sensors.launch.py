@@ -22,7 +22,7 @@ Topics:
     /thermal/image
   sensor_msgs/PointCloud2: /rgbd/points (while subscribed), /lidar/points, /laser/points
   sensor_msgs/LaserScan: /laser/scan
-  vision_msgs/Detection2DArray: /boxes/boxes (a plugin built with vision_msgs)
+  vision_msgs/Detection2DArray: /boxes/boxes
   /tf_static, from rig's link to each sensor.
 """
 import os

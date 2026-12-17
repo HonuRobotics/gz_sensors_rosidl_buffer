@@ -111,8 +111,7 @@
 //                        full_2d: pixels) or Detection3DArray (3d: in the camera's view
 //                        frame, x right, y up, z backwards). gz-rendering computes the
 //                        boxes on the CPU, so they are published from the CPU in both
-//                        modes; in the gpu mode the image stays on the GPU. It needs
-//                        vision_msgs at build time (GZ_SENSORS_ROSIDL_BUFFER_HAVE_VISION_MSGS).
+//                        modes; in the gpu mode the image stays on the GPU.
 //   lidar                the point cloud of a gpu_lidar (x, y, z, intensity, ring;
 //                        24-byte points) and, with <laser_scan>, the LaserScan
 //                        ros_gz_bridge makes of its scan: the middle ring
@@ -198,10 +197,8 @@
 #include "sensor_msgs/msg/point_field.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "tf2_ros/static_transform_broadcaster.hpp"
-#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_VISION_MSGS
 #include "vision_msgs/msg/detection2_d_array.hpp"
 #include "vision_msgs/msg/detection3_d_array.hpp"
-#endif
 
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
 #include <cuda_gl_interop.h>
@@ -493,13 +490,6 @@ public:
         Config c;
         c.type = type;
         c.name = el->Get<std::string>("name");
-#ifndef GZ_SENSORS_ROSIDL_BUFFER_HAVE_VISION_MSGS
-        if (c.type == "bounding_box_camera") {
-          gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": this build has no "
-                << "bounding_box_camera: it needs vision_msgs when the plugin is built\n";
-          continue;
-        }
-#endif
         if (c.type == "bounding_box_camera") {
           // As gz-sensors' BoundingBoxCameraSensor reads <box_type>.
           const auto box = el->Get<std::string>("box_type", "2d").first;
@@ -758,14 +748,12 @@ private:
         parent->AddChild(s->camera);
         s->outputs.push_back(image_output(Kind::kRgbBoxesFromCamera, c, "/" + c.name + "/image",
           "rgb8"));
-#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_VISION_MSGS
         const std::string boxes = "/" + c.name + "/boxes";
         if (c.box_type == gz::rendering::BoundingBoxType::BBT_BOX3D) {
           s->boxes_pub = node_->create_publisher<vision_msgs::msg::Detection3DArray>(boxes, 3);
         } else {
           s->boxes_pub = node_->create_publisher<vision_msgs::msg::Detection2DArray>(boxes, 3);
         }
-#endif
       } else if (c.type == "rgbd_camera" || c.type == "depth_camera") {
         // As gz-sensors' RgbdCameraSensor and DepthCameraSensor: one depth camera gives
         // both images of the first, the depth image of the second.
@@ -1252,7 +1240,6 @@ private:
   /// its label as class_id with score 1, and no header of its own.
   void publish_boxes(const Sensor & s, int64_t sim_ns)
   {
-#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_VISION_MSGS
     if (s.cfg.box_type == gz::rendering::BoundingBoxType::BBT_BOX3D) {
       auto msg = header<vision_msgs::msg::Detection3DArray>(s, sim_ns);
       msg->detections.resize(s.boxes.size());
@@ -1295,10 +1282,6 @@ private:
       std::static_pointer_cast<rclcpp::Publisher<vision_msgs::msg::Detection2DArray>>(
         s.boxes_pub)->publish(std::move(msg));
     }
-#else
-    (void)s;
-    (void)sim_ns;
-#endif
   }
 
   /// The message bytes from the CPU readback (camera: read back here).

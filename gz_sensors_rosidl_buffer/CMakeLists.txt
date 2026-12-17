@@ -24,10 +24,8 @@ set(ENV{PKG_CONFIG_PATH}
   "${_ogre_prefix}/opt/gz_ogre_next_vendor/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(OGRE_NEXT REQUIRED IMPORTED_TARGET OGRE-Next)
-# vision_msgs, optional: the bounding box camera's boxes. Without it the plugin is built
-# without that sensor.
-find_package(vision_msgs QUIET)
-message(STATUS "bounding_box_camera (vision_msgs): ${vision_msgs_FOUND}")
+# The bounding box camera's boxes.
+find_package(vision_msgs REQUIRED)
 find_package(gz_plugin_vendor REQUIRED)
 find_package(gz-plugin REQUIRED COMPONENTS register loader)
 find_package(OpenGL REQUIRED COMPONENTS OpenGL EGL)
@@ -81,11 +79,7 @@ target_link_libraries(${PROJECT_NAME}-system
   gz-sim::gz-sim gz-rendering::gz-rendering PkgConfig::OGRE_NEXT gz-plugin::register
   OpenGL::OpenGL OpenGL::EGL
   rclcpp::rclcpp rosidl_buffer::rosidl_buffer ${sensor_msgs_TARGETS}
-  ${geometry_msgs_TARGETS} tf2_ros::tf2_ros ${CMAKE_DL_LIBS})
-if(vision_msgs_FOUND)
-  target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_VISION_MSGS)
-  target_link_libraries(${PROJECT_NAME}-system ${vision_msgs_TARGETS})
-endif()
+  ${geometry_msgs_TARGETS} tf2_ros::tf2_ros ${vision_msgs_TARGETS} ${CMAKE_DL_LIBS})
 if(cuda_buffer_FOUND)
   find_package(CUDAToolkit REQUIRED)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)

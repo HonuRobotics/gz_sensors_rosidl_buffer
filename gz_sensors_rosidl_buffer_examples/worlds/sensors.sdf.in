@@ -65,7 +65,6 @@
         <horizontal_fov>1.2</horizontal_fov><near>0.1</near><far>20</far>
         <segmentation_type>semantic</segmentation_type>
       </segmentation_camera>
-      <!-- Needs a plugin built with vision_msgs. -->
       <bounding_box_camera name="boxes">
         <parent>rig::link</parent>
         <pose>0.1 -0.15 0.3 0 0.1 0.3</pose>

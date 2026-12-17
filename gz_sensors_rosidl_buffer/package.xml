@@ -24,8 +24,7 @@
   <depend>sensor_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>tf2_ros</depend>
-  <!-- The bounding box camera's boxes. Optional when building (CMake leaves that sensor
-       out without it), but rosdep installs it: it is released for Rolling. -->
+  <!-- The bounding box camera's boxes. -->
   <depend>vision_msgs</depend>
   <!-- The gpu mode's storages, optional: with these variables set colcon builds them
        first and CMake requires them (see the README). -->
