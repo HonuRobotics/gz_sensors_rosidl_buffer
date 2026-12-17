@@ -20,12 +20,18 @@
 #include <chrono>
 #include <cstring>
 #include <exception>
+#include <stdexcept>
 #include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <gz/common/Console.hh>
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+#include <cuda_runtime.h>
+#include "cuda_buffer/cuda_buffer_api.hpp"
+#endif
 
 namespace gz_sensors_rosidl_buffer
 {
@@ -50,6 +56,67 @@ uint64_t thread_cpu_us()
   clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
   return static_cast<uint64_t>(t.tv_sec) * 1000000u + static_cast<uint64_t>(t.tv_nsec) / 1000u;
 }
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+void cuda_check(cudaError_t err, const char * what)
+{
+  if (err != cudaSuccess) {
+    throw std::runtime_error(std::string(what) + ": " + cudaGetErrorString(err));
+  }
+}
+
+/// A worker thread's way to copy cuda buffers to the CPU: its own stream, a pinned buffer
+/// (a DMA copy, which does not hold up the render thread's CUDA calls as a copy to pageable
+/// memory does) and an event to wait on without spinning a core.
+class CudaStaging
+{
+public:
+  ~CudaStaging()
+  {
+    if (host_) {
+      cudaFreeHost(host_);
+    }
+    if (done_) {
+      cudaEventDestroy(done_);
+    }
+    if (stream_) {
+      cudaStreamDestroy(stream_);
+    }
+  }
+
+  const uint8_t * copy(const rosidl::Buffer<uint8_t> & data)
+  {
+    if (!stream_) {
+      cuda_check(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking), "stream");
+      cuda_check(cudaEventCreateWithFlags(&done_, cudaEventBlockingSync |
+        cudaEventDisableTiming), "event");
+    }
+    if (data.size() > capacity_) {
+      if (host_) {
+        cudaFreeHost(host_);
+        host_ = nullptr;
+      }
+      cuda_check(cudaMallocHost(&host_, data.size()), "cudaMallocHost");
+      capacity_ = data.size();
+    }
+    {
+      // Waits (on the GPU) for the producer's writes; the read ends with the copy.
+      auto rh = cuda_buffer_backend::from_input_buffer(data, stream_);
+      cuda_check(cudaMemcpyAsync(host_, rh.get_ptr(), data.size(), cudaMemcpyDeviceToHost,
+        stream_), "copy to the CPU");
+    }
+    cuda_check(cudaEventRecord(done_, stream_), "record");
+    cuda_check(cudaEventSynchronize(done_), "wait");
+    return static_cast<const uint8_t *>(host_);
+  }
+
+private:
+  cudaStream_t stream_ = nullptr;
+  cudaEvent_t done_ = nullptr;
+  void * host_ = nullptr;
+  size_t capacity_ = 0;
+};
+#endif
 
 }  // namespace
 
@@ -147,14 +214,23 @@ const uint8_t * Input::host_bytes() const
     return d.data();
   }
   if (!copied_) {
-    // Through the backend (cuda: a read handle that waits for the producer, then a copy
-    // on its stream; qc: the mapped dma-buf).
     const auto t0 = Clock::now();
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+    if (d.get_backend_type() == "cuda") {
+      thread_local CudaStaging staging;
+      host_ = staging.copy(d);
+      copy_ms_ = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+      copied_ = true;
+      return host_;
+    }
+#endif
+    // Through the backend (qc: from the mapped dma-buf).
     copy_ = d.to_vector();
+    host_ = copy_.data();
     copy_ms_ = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     copied_ = true;
   }
-  return copy_.data();
+  return host_;
 }
 
 // --- CompressedImageSink -------------------------------------------------------
@@ -230,10 +306,14 @@ void Channel::run(Input && in)
 
 std::string Channel::report()
 {
-  const uint64_t now[6] = {stats_.published, stats_.dropped, stats_.encode_us, stats_.copy_us,
-    stats_.latency_us, stats_.cpu_us};
+  const uint64_t now[7] = {stats_.published, stats_.dropped, stats_.encode_us, stats_.copy_us,
+    stats_.latency_us, stats_.post_ns, stats_.cpu_us};
+  const uint64_t posted = stats_.posted;
   const uint64_t bytes[3] = {stats_.bytes_in, stats_.bytes_out, stats_.to_host};
   const uint64_t n = now[0] - reported_[0];
+  if (n == 0 && now[1] == reported_[1]) {
+    return "";
+  }
   std::ostringstream m;
   m.precision(3);
   m << name_ << " " << sink_->topic() << ": " << n << " published, " << now[1] - reported_[1]
@@ -243,7 +323,7 @@ std::string Channel::report()
     if (now[3] != reported_[3]) {
       m << " + copy to CPU " << (now[3] - reported_[3]) / 1000.0 / n << " ms";
     }
-    m << " (CPU " << (now[5] - reported_[5]) / 1000.0 / n << " ms";
+    m << " (CPU " << (now[6] - reported_[6]) / 1000.0 / n << " ms";
     if (bytes[2] != reported_bytes_[2]) {
       m << ", " << (bytes[2] - reported_bytes_[2]) / 1024.0 / n << " KB from the device";
     }
@@ -251,7 +331,12 @@ std::string Channel::report()
       << static_cast<double>(bytes[0] - reported_bytes_[0]) /
       std::max<uint64_t>(1, bytes[1] - reported_bytes_[1]);
   }
-  std::copy(now, now + 6, reported_);
+  if (posted != reported_posted_) {
+    m << "; render thread " << (now[5] - reported_[5]) / 1000.0 / (posted - reported_posted_) <<
+      " us a frame posting";
+  }
+  reported_posted_ = posted;
+  std::copy(now, now + 7, reported_);
   std::copy(bytes, bytes + 3, reported_bytes_);
   return m.str();
 }
@@ -299,6 +384,7 @@ void Pool::stop()
 
 void Pool::post(const std::shared_ptr<Channel> & channel, Input in)
 {
+  const auto t0 = Clock::now();
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (stop_ || channel->closed_) {
@@ -317,6 +403,8 @@ void Pool::post(const std::shared_ptr<Channel> & channel, Input in)
     channel->has_pending_ = true;
   }
   cv_.notify_one();
+  channel->stats_.post_ns += static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
 }
 
 void Pool::close(Channel & channel)

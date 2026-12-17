@@ -21,6 +21,8 @@ Topics:
   sensor_msgs/Image: /camera/image, /rgbd/image, /rgbd/depth, /depth/depth,
     /fisheye/image, /segmentation/colored_map, /segmentation/labels_map, /boxes/image,
     /thermal/image
+  sensor_msgs/CompressedImage: <each image topic>/compressed (encoded while subscribed;
+    not the depth images)
   sensor_msgs/PointCloud2: /rgbd/points, /depth/points (while subscribed), /lidar/points,
     /laser/points
   point_cloud_interfaces/CompressedPointCloud2 (point_cloud_transport's cloudini, while

@@ -141,8 +141,10 @@ public:
   const rosidl::Buffer<uint8_t> & data() const;
   /// "cpu", "cuda", "qc": where data() is.
   std::string backend() const;
-  /// The bytes of data() in CPU memory: data().data() for a cpu buffer, else a copy (made
-  /// once, on the first call, in the calling thread: the worker's).
+  /// The bytes of data() in CPU memory: data().data() for a cpu buffer, else a copy made
+  /// once, on the first call, in the calling thread (the worker's): for cuda, in that
+  /// thread's pinned staging buffer, valid until the thread copies its next frame (that is,
+  /// during the encode).
   const uint8_t * host_bytes() const;
   size_t size() const {return data().size();}
   /// Milliseconds the copy of host_bytes() took (0 for a cpu buffer).
@@ -150,6 +152,7 @@ public:
 
 private:
   mutable std::vector<uint8_t> copy_;
+  mutable const uint8_t * host_ = nullptr;
   mutable bool copied_ = false;
   mutable double copy_ms_ = 0;
 };
@@ -207,6 +210,7 @@ struct Stats
   std::atomic<uint64_t> encode_us{0}, copy_us{0}, latency_us{0};  // sums
   std::atomic<uint64_t> cpu_us{0};     // the worker's CPU time in the jobs (not waits)
   std::atomic<uint64_t> to_host{0};    // bytes copied from accelerator memory
+  std::atomic<uint64_t> post_ns{0};  // the render thread's time in Pool::post, sum
 };
 
 /// One compressed output: its encoder, sink, mailbox and statistics.
@@ -220,7 +224,8 @@ public:
   Encoder & encoder() {return *encoder_;}
   Sink & sink() {return *sink_;}
   const Stats & stats() const {return stats_;}
-  /// One line of statistics since the last call (or the start), for <log_timing>.
+  /// One line of statistics since the last call (or the start), for <log_timing>; empty
+  /// if it had no frames.
   std::string report();
   /// No more jobs: a pending one is dropped; one in flight still finishes.
   void close();
@@ -239,8 +244,10 @@ private:
   Input pending_;
   std::chrono::steady_clock::time_point pending_at_;
   bool logged_first_ = false;
-  uint64_t reported_[6] = {0, 0, 0, 0, 0, 0};  // published, dropped, encode, copy, latency, cpu
-  uint64_t reported_bytes_[3] = {0, 0, 0};       // in, out, to host
+  // published, dropped, encode, copy, latency, post (ns), cpu; and posted
+  uint64_t reported_[7] = {0, 0, 0, 0, 0, 0, 0};
+  uint64_t reported_bytes_[3] = {0, 0, 0};  // in, out, to host
+  uint64_t reported_posted_ = 0;
 };
 
 /// The worker threads.

@@ -28,18 +28,18 @@ name is the `frame_id` of its messages. The plugin can also take the standard SD
 `<sensor>`s of a world or a robot (`<sdf_sensors>`, the second column): see
 [Use the SDF sensors of a world/robot](#use-the-sdf-sensors-of-a-worldrobot).
 
-| Plugin element | SDF `<sensor type>` | Topics | Message | In the `gpu` mode |
-|---|---|---|---|---|
-| `<camera>` | `camera` | `/<name>/image` | `sensor_msgs/Image` `rgb8` | stays on the GPU |
-| `<rgbd_camera>` | `rgbd_camera`, `rgbd` | `/<name>/image`, `/<name>/depth`, `/<name>/points` (while subscribed; `<points>`) | `sensor_msgs/Image` `rgb8` and `32FC1`; `sensor_msgs/PointCloud2` x, y, z, rgb | stays on the GPU |
-| `<depth_camera>` | `depth_camera`, `depth` | `/<name>/depth`, `/<name>/points` (while subscribed; `<points>`) | `sensor_msgs/Image` `32FC1`; `sensor_msgs/PointCloud2` x, y, z, rgb (the depth as gray) | stays on the GPU |
-| `<wide_angle_camera>` | `wideanglecamera` | `/<name>/image` | `sensor_msgs/Image` `rgb8` | stays on the GPU |
-| `<thermal_camera>` | `thermal_camera`, `thermal` | `/<name>/image` | `sensor_msgs/Image` `mono16` (`<format>L8</format>`: `mono8`) | stays on the GPU |
-| `<segmentation_camera>` | `segmentation_camera`, `segmentation` | `/<name>/colored_map`, `/<name>/labels_map` | `sensor_msgs/Image` `rgb8` | stays on the GPU (renders twice) |
-| `<bounding_box_camera>` | `boundingbox_camera` | `/<name>/image`, `/<name>/boxes` | `sensor_msgs/Image` `rgb8`, boxes drawn; `vision_msgs/Detection2DArray` or `Detection3DArray` | the image stays on the GPU; the boxes come from the CPU |
-| `<lidar>` | `gpu_lidar`, `gpu_ray` | `/<name>/points` | `sensor_msgs/PointCloud2` x, y, z, intensity, ring | stays on the GPU |
-| `<lidar>` with `<laser_scan>true</laser_scan>` | `gpu_lidar` (2D or its middle ring) | also `/<name>/scan` | `sensor_msgs/LaserScan` | one ring read back (no `rosidl::Buffer` in the message) |
-| every camera (all but `<lidar>`) | its `camera_info` | also `/<name>/camera_info` (segmentation: `<topic>/camera_info`; `<camera_info_topic>`) | `sensor_msgs/CameraInfo` | from the CPU (no `rosidl::Buffer` in the message) |
+| Plugin element | SDF `<sensor type>` | Topics | Message | In the `gpu` mode | Compressed (`<compression>`) |
+|---|---|---|---|---|---|
+| `<camera>` | `camera` | `/<name>/image` | `sensor_msgs/Image` `rgb8` | stays on the GPU | `<topic>/compressed` (JPEG) |
+| `<rgbd_camera>` | `rgbd_camera`, `rgbd` | `/<name>/image`, `/<name>/depth`, `/<name>/points` (while subscribed; `<points>`) | `sensor_msgs/Image` `rgb8` and `32FC1`; `sensor_msgs/PointCloud2` x, y, z, rgb | stays on the GPU | the image: `/<name>/image/compressed` (JPEG); not the depth |
+| `<depth_camera>` | `depth_camera`, `depth` | `/<name>/depth`, `/<name>/points` (while subscribed; `<points>`) | `sensor_msgs/Image` `32FC1`; `sensor_msgs/PointCloud2` x, y, z, rgb (the depth as gray) | stays on the GPU | none (`32FC1`) |
+| `<wide_angle_camera>` | `wideanglecamera` | `/<name>/image` | `sensor_msgs/Image` `rgb8` | stays on the GPU | `<topic>/compressed` (JPEG) |
+| `<thermal_camera>` | `thermal_camera`, `thermal` | `/<name>/image` | `sensor_msgs/Image` `mono16` (`<format>L8</format>`: `mono8`) | stays on the GPU | `<topic>/compressed` (PNG; `mono8`: JPEG or PNG) |
+| `<segmentation_camera>` | `segmentation_camera`, `segmentation` | `/<name>/colored_map`, `/<name>/labels_map` | `sensor_msgs/Image` `rgb8` | stays on the GPU (renders twice) | both, `/compressed` (the labels map always PNG) |
+| `<bounding_box_camera>` | `boundingbox_camera` | `/<name>/image`, `/<name>/boxes` | `sensor_msgs/Image` `rgb8`, boxes drawn; `vision_msgs/Detection2DArray` or `Detection3DArray` | the image stays on the GPU; the boxes come from the CPU | the image: `/<name>/image/compressed` (JPEG) |
+| `<lidar>` | `gpu_lidar`, `gpu_ray` | `/<name>/points` | `sensor_msgs/PointCloud2` x, y, z, intensity, ring | stays on the GPU | |
+| `<lidar>` with `<laser_scan>true</laser_scan>` | `gpu_lidar` (2D or its middle ring) | also `/<name>/scan` | `sensor_msgs/LaserScan` | one ring read back (no `rosidl::Buffer` in the message) | |
+| every camera (all but `<lidar>`) | its `camera_info` | also `/<name>/camera_info` (segmentation: `<topic>/camera_info`; `<camera_info_topic>`) | `sensor_msgs/CameraInfo` | from the CPU (no `rosidl::Buffer` in the message) | |
 
 Only `uint8[]` fields are `rosidl::Buffer`s: those of `Image` and `PointCloud2` can stay in
 GPU memory; `LaserScan` (`float32[]`), `CameraInfo` and the `vision_msgs` boxes are always
@@ -198,6 +198,84 @@ computed with the same operations by the conversion shader in the `gpu` mode and
 in the `cpu` mode (`range_noise.hpp`), so the lidar's point cloud stays on the GPU. Like
 Gazebo, a camera with a zero `mean` and `stddev` gets no noise pass.
 
+### Compressed topics
+
+With `<compression>` a sensor's images also go out compressed, on `<topic>/compressed`, as
+`sensor_msgs/CompressedImage` in exactly the format of `compressed_image_transport` (the
+same files, the same `format` strings): any `image_transport` subscriber with the
+`compressed` transport decodes them unchanged (`image_transport republish`, RViz's `Image`
+display on `<topic>/compressed`, `rqt_image_view`, a recorder of the small topic, ...).
+Put it inside a sensor's element, or inside the plugin itself: there it is the default of
+every sensor, the SDF sensors too, and a sensor's own `<compression>` replaces its elements
+one by one.
+
+```xml
+<compression>
+  <enabled>true</enabled>           <!-- a <compression> element enables it by default -->
+  <format>jpeg</format>             <!-- jpeg | png -->
+  <jpeg_quality>95</jpeg_quality>   <!-- 1 to 100; the transport's default -->
+  <png_level>3</png_level>          <!-- 0 to 9; the transport's default -->
+  <encoder>auto</encoder>           <!-- auto | cpu | gpu (this build: the CPU) -->
+</compression>
+<compression_threads>4</compression_threads>  <!-- in <plugin>: the encoders' threads -->
+```
+
+| Image | `format` | `CompressedImage.format` |
+|---|---|---|
+| `rgb8` (cameras, RGB-D image, wide angle, segmentation colored map, bounding boxes) | JPEG | `rgb8; jpeg compressed bgr8` |
+| | PNG | `rgb8; png compressed bgr8` |
+| `mono8` (thermal `L8`) | JPEG | `mono8; jpeg compressed mono8` |
+| | PNG | `mono8; png compressed ` |
+| `mono16` (thermal) | always PNG (JPEG is 8-bit) | `mono16; png compressed ` |
+| segmentation labels map (`rgb8` data) | always PNG (JPEG would change the labels) | `rgb8; png compressed bgr8` |
+| depth `32FC1` | none: it needs `compressedDepth`, not supported | |
+
+The files are standard JPEG (4:2:0, as OpenCV writes them) and PNG with the true colors, so
+any JPEG/PNG reader (a browser, Foxglove) shows them right; `bgr8` in the `format` tells
+the transport's decoder how to order the channels in memory. The JPEG is written straight
+from the RGB rows with libturbojpeg (without it, with OpenCV as the transport does), PNG
+with OpenCV.
+
+How it runs:
+
+- **Only while subscribed.** Without subscribers on `<topic>/compressed` nothing is
+  encoded, queued or copied: one `get_subscription_count()` per output and frame. While
+  only the compressed topic has subscribers, the raw message is not even published.
+- **Off the render thread.** The render thread hands the message it published to a pool of
+  worker threads (`<compression_threads>`, by default half the cores, at most 4) and goes
+  on: per output one frame waits at most, and a newer frame replaces it (the older one is
+  dropped and counted), so a slow encoder falls behind by whole frames and the messages of
+  a topic stay in order. The workers encode and publish.
+- **In the `gpu` mode** the frame stays on the GPU for the raw subscribers; a compressed
+  subscriber makes a worker copy that frame to the CPU (a pinned buffer, its own CUDA
+  stream, waiting on the frame's event on the GPU) and encode it there.
+- `<log_timing>` also logs, per compressed topic, the frames published and dropped, the
+  encode and copy times and the compression ratio.
+
+The example world's images with a compressed subscriber each (`format` jpeg, the defaults;
+encode time per frame in a worker; decoded by `compressed_image_transport` and compared
+with the raw frame of the same stamp):
+
+| Topic | Size | Encoded | Ratio | PSNR | i7-12700K | Jetson Thor |
+|---|---|---|---|---|---|---|
+| `/camera/image` | 1280 x 720 `rgb8` | JPEG, 35 kB | 1:77 | 52.5 dB | 1.4 ms | 8.0 ms |
+| `/rgbd/image` | 640 x 480 `rgb8` | JPEG, 18 kB | 1:49 | 47.3 dB | 0.54 ms | 2.7 ms |
+| `/fisheye/image` | 640 x 640 `rgb8` | JPEG, 25 kB | 1:47 | 51.7 dB | 0.66 ms | 3.5 ms |
+| `/segmentation/colored_map` | 640 x 480 `rgb8` | JPEG, 14 kB | 1:66 | 41.3 dB | 0.48 ms | 2.6 ms |
+| `/segmentation/labels_map` | 640 x 480 `rgb8` | PNG, 5.7 kB | 1:159 | exact | 4.3 ms | 13 ms |
+| `/boxes/image` | 640 x 480 `rgb8` | JPEG, 22 kB | 1:42 | 30.5 dB | 0.53 ms | 2.7 ms |
+| `/thermal/image` | 320 x 240 `mono16` | PNG, 1.9 kB | 1:77 | exact | 0.7 ms | 2.1 ms |
+
+The boxes' one-pixel green lines are what JPEG's half-resolution color (4:2:0, as the
+transport) loses most; use `<format>png</format>` where every pixel matters. In the `gpu`
+mode each frame is first copied from the GPU, in the worker: 0.3 to 0.8 ms on the RTX 3080
+(the 1280 x 720 frame 0.7 ms), 0.6 to 2.7 ms on the Thor. In the render thread a frame costs
+5 to 25 us (handing it to the pool); without compressed subscribers the real time factor is
+that of the plugin without compression (the same within the run-to-run noise of +-0.03,
+`cpu` and `gpu` modes, both machines). The encoding runs on the other cores: these 7 compressed
+images at 30 Hz (thermal 5 Hz) take about a quarter of a core on the i7-12700K and one core
+on the Thor (at its default CPU clocks), at a real time factor of 1.
+
 ### Compressed point clouds (cloudini)
 
 With `<compression>` (a sensor's, or the plugin's for every sensor and the SDF sensors),
@@ -312,8 +390,8 @@ What the `gpu` mode does with each frame, in Gazebo's render thread:
 
 - ROS 2 Rolling (where `rosidl::Buffer` is), on Ubuntu, with its Gazebo vendor packages
   (`gz_sim_vendor`, `gz_rendering_vendor`, ...) and `vision_msgs` (the bounding box
-  camera's boxes), `point_cloud_interfaces` and `cloudini_lib` (the `/cloudini` point
-  clouds). rosdep installs them.
+  camera's boxes), OpenCV and libturbojpeg (the compressed images), `point_cloud_interfaces`
+  and `cloudini_lib` (the `/cloudini` point clouds). rosdep installs them.
 - For the `gpu` mode, at least one accelerator storage from
   [rosidl_buffer_backends](https://github.com/ros2/rosidl_buffer_backends):
   - `cuda_buffer`, for NVIDIA GPUs: also the CUDA toolkit (`nvcc`, `cudart`), and
@@ -379,8 +457,12 @@ colcon test --packages-select gz_sensors_rosidl_buffer
 colcon test-result --verbose
 ```
 
-The test loads the system and checks its interfaces; it needs no GPU. The GPU cloudini
-encoder's test (built with `cuda_buffer`) is skipped without a CUDA device.
+The tests load the system and check its interfaces, and encode images and decode them with
+`compressed_image_transport`'s own subscriber (PSNR of at least 40 dB for JPEG quality 95,
+PNG exact; skipped without that transport); they need no GPU (with `cuda_buffer` and a
+CUDA device, one also copies a `cuda_buffer` image to the CPU as the encoders do).
+The GPU cloudini encoder's test (built with `cuda_buffer`) is skipped without a CUDA
+device.
 
 The tests also run the ROS 2 linters (`ament_lint_common`: copyright, cpplint,
 uncrustify, lint_cmake, xmllint, flake8, pep257) on the three packages, with 100-column
@@ -437,17 +519,26 @@ ros2 topic list    # /camera/image /rgbd/image /rgbd/depth /rgbd/points /depth/d
                    # /segmentation/labels_map /boxes/image /boxes/boxes
                    # /lidar/points /laser/points /laser/scan
                    # and each camera's camera_info: /camera/camera_info ...
+                   # and each image's /compressed: /camera/image/compressed ...
 ros2 topic echo --once /camera/camera_info --field k
 ros2 topic hz /camera/image           # about 30 Hz
 ros2 topic echo --once /lidar/points --field fields
 ros2 topic echo --once /boxes/boxes   # a detection per labelled shape in view
 ros2 run tf2_ros tf2_echo link lidar  # the sensors' poses on /tf_static
+# The compressed camera, decoded by compressed_image_transport (encoded only from now on):
+ros2 run image_transport republish --ros-args -p in_transport:=compressed \
+  -p out_transport:=raw -r in/compressed:=/camera/image/compressed -r out:=/camera/decoded
+ros2 topic hz /camera/image/compressed   # about 30 Hz too, about 35 kB a frame
 rviz2 -d $(ros2 pkg prefix gz_sensors_rosidl_buffer_examples)/share/gz_sensors_rosidl_buffer_examples/rviz/sensors.rviz
 ```
 
 ![The example in RViz (gpu mode, cuda storage): the lidar's point cloud, the laser scan (magenta) and the RGB-D camera's colored point cloud in the 3D view; on the right the camera, wide angle, RGB-D color and depth, thermal, segmentation, depth camera and bounding box images](docs/rviz.png)
 
 *The example in RViz (`mode:=gpu storage:=cuda`): the lidar's points, the laser scan (magenta) and the RGB-D points in the 3D view; the image of every camera on the right.*
+
+The RViz configuration also has a "Camera (compressed)" display, off: enabled, it shows
+`/camera/image/compressed` through the `compressed` transport (RViz takes the transport from
+the topic's last part).
 
 In the `gpu` mode the messages stay in GPU memory: a subscriber that does not take that
 storage, such as `ros2 topic` or RViz, gets a copy in CPU memory from the backend. A node

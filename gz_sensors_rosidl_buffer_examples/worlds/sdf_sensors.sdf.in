@@ -40,6 +40,9 @@
       <storage>@STORAGE@</storage>
       <rate>30</rate>
       <sdf_sensors>true</sdf_sensors>
+      <!-- The plugin's <compression> applies to the SDF sensors: each image also on
+           <topic>/compressed, encoded only while subscribed. -->
+      <compression><enabled>true</enabled></compression>
     </plugin>
 
     <light type="directional" name="sun">

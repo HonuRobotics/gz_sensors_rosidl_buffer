@@ -223,9 +223,26 @@
 // spawned later start once its links are in the render scene, and stop when it is removed.
 //
 // Compression: a sensor's <compression> (or the plugin's, the default of every sensor and
-// of the SDF sensors) gives its image and point cloud outputs a compressed topic each, in
-// the formats of the standard transports, encoded in worker threads only while subscribed;
-// see compression.hpp. Point clouds (lidar, rgbd_camera and depth_camera points): <cloud>/cloudini,
+// of the SDF sensors; each element of a sensor's replaces the plugin's) gives its outputs a
+// compressed topic each, next to the raw one, as the standard transports publish them, so
+// their subscribers (image_transport, point_cloud_transport) decode them unchanged:
+//   <compression>
+//     <enabled>true</enabled>
+//     <format>jpeg</format>            <!-- images: jpeg | png -->
+//     <jpeg_quality>95</jpeg_quality>  <!-- 1 to 100 -->
+//     <png_level>3</png_level>         <!-- 0 to 9 -->
+//     <encoder>auto</encoder>          <!-- auto | cpu | gpu -->
+//   </compression>
+//   images         <topic>/compressed, sensor_msgs/CompressedImage, as
+//                  compressed_image_transport: rgb8 and mono8 JPEG, or PNG; mono16 (thermal)
+//                  and the segmentation camera's labels map (data) always PNG; the depth
+//                  images (32FC1) none (they would need compressedDepth).
+// The frames are encoded in a pool of worker threads (<compression_threads>), off the render
+// thread, and only while the compressed topic has subscribers: the render thread hands over
+// the message it published (one frame waiting per output; a newer one replaces it). In the
+// gpu mode the CPU encoders copy the frame from the GPU, in the worker thread, only then.
+// See compression.hpp and image_encoders.hpp.
+// Point clouds (lidar, rgbd_camera and depth_camera points): <cloud>/cloudini,
 // point_cloud_interfaces/CompressedPointCloud2 as point_cloud_transport's cloudini plugin
 // (cloudini_lib, version 6; <cloudini_resolution> on x, y, z and the other float fields,
 // refined to the data as that plugin does; rgb and integers exact; <cloudini_compression>
@@ -331,6 +348,7 @@
 #include "cloudini_output.hpp"
 #include "compression.hpp"
 #include "gl_packer.hpp"
+#include "image_encoders.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/camera_info.hpp"
 #include "sensor_msgs/msg/image.hpp"
@@ -1888,7 +1906,7 @@ private:
     const std::string raw = o.pub->get_topic_name();
     std::unique_ptr<compression::Encoder> encoder;
     std::unique_ptr<compression::Sink> sink;
-    std::string why_not;
+    std::string why_not, note;
     const rclcpp::QoS qos(3);
     if (o.kind == Kind::kCloudFromRays || o.kind == Kind::kCloudFromDepth ||
       o.kind == Kind::kCloudFromDepthGray)
@@ -1921,15 +1939,21 @@ private:
       }
       sink = std::make_unique<compression::CompressedCloudSink>(*node_, raw, qos);
     } else {
-      why_not = "no image encoder in this build";
+      // A labels map is data: lossless.
+      encoder = compression::make_image_encoder(set, o.encoding,
+          o.kind == Kind::kLabelsFromSegmentation, why_not, note);
+      if (encoder) {
+        sink = std::make_unique<compression::CompressedImageSink>(*node_, raw, qos);
+      }
     }
     if (!encoder || !sink) {
-      gzwarn << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": " << raw
-             << " has no compressed topic: " << why_not << "\n";
+      gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": " << raw
+            << " has no compressed topic: " << why_not << "\n";
       return;
     }
     gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": " << sink->topic() << " ("
-          << encoder->describe() << ", while subscribed)\n";
+          << encoder->describe() << (note.empty() ? "" : "; " + note)
+          << "), encoded while subscribed\n";
     o.compressed = std::make_shared<compression::Channel>(s.cfg.name, std::move(encoder),
         std::move(sink));
     if (!pool_) {
@@ -2177,9 +2201,9 @@ private:
                 << sim_ns * 1e-9 << " s\n";
           for (auto & sensor : sensors_) {
             for (auto & out : sensor->outputs) {
-              if (out.compressed) {
-                gzmsg << "[gz_sensors_rosidl_buffer] compression: " << out.compressed->report()
-                      << "\n";
+              const std::string line = out.compressed ? out.compressed->report() : "";
+              if (!line.empty()) {
+                gzmsg << "[gz_sensors_rosidl_buffer] compression: " << line << "\n";
               }
             }
           }
