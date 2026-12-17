@@ -13,8 +13,10 @@
 // limitations under the License.
 //
 // The point clouds' compressed twin, <cloud>/cloudini: the CPU cloudini encoder
-// (cloudini_encoder.hpp) as a compression::Encoder, and the sink that publishes
+// (cloudini_encoder.hpp) and the GPU one (cloudini_gpu.hpp, builds with cuda_buffer and a
+// CUDA compiler) as compression::Encoders, and the sink that publishes
 // point_cloud_interfaces/CompressedPointCloud2 as point_cloud_transport's cloudini plugin.
+// Both encoders write the same format and decode to the same values.
 
 #ifndef CLOUDINI_OUTPUT_HPP_
 #define CLOUDINI_OUTPUT_HPP_
@@ -23,6 +25,9 @@
 #include <vector>
 
 #include "cloudini_encoder.hpp"
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CLOUDINI_GPU
+#include "cloudini_gpu.hpp"
+#endif
 #include "compression.hpp"
 #include "point_cloud_interfaces/msg/compressed_point_cloud2.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -48,6 +53,33 @@ public:
 private:
   CloudiniEncoder encoder_;
 };
+
+/// Whether this build has the GPU cloudini encoder.
+bool have_cloudini_gpu();
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CLOUDINI_GPU
+/// cloudini with stage 1 on the GPU, reading the cloud's cuda_buffer in place (a ReadHandle
+/// on the encoder's stream waits on the producer's event); only stage 1's output is copied
+/// to the CPU, where ZSTD / LZ4 run. A cloud in another backend, or of a layout the GPU
+/// encoder does not take (CloudiniGpuEncoder::supports), goes to the CPU encoder (logged
+/// once).
+class CloudiniGpuOutputEncoder : public Encoder
+{
+public:
+  explicit CloudiniGpuOutputEncoder(const CloudiniSettings & settings)
+  : gpu_(settings), cpu_(settings) {}
+  std::string describe() const override {return gpu_.describe() + " (gpu stage 1)";}
+  bool device_input() const override {return true;}
+  void encode(const Input & in, std::vector<uint8_t> & out, std::string & format) override;
+  size_t copied_to_host() const override {return copied_;}
+
+private:
+  CloudiniGpuEncoder gpu_;
+  CloudiniEncoder cpu_;
+  bool logged_fallback_ = false;
+  size_t copied_ = 0;
+};
+#endif
 
 /// point_cloud_interfaces/CompressedPointCloud2 on `<raw topic>/cloudini`: the raw cloud's
 /// header, size, fields and steps, the payload as compressed_data, format "cloudini".

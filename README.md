@@ -230,8 +230,9 @@ converter, decodes it unchanged:
   but a subscriber can no longer tell "no return" (`+inf`) from an invalid point (NaN).
   Versions 4 and 5 of the format would decode them as +-2147483.75 m: the plugin always
   writes version 6 (cloudini_lib 1.5, Rolling).
-- In the `gpu` mode the cloud is copied to the CPU for the encoder, in the worker thread
-  (the raw message stays on the GPU).
+- In the `gpu` mode with the `cuda` storage the cloud is encoded on the GPU (below); with
+  `<encoder>cpu</encoder>`, or the `qc` storage, it is copied to the CPU for the encoder,
+  in the worker thread (the raw message stays on the GPU).
 
 Sizes of the example's clouds (one encode on one core of an i7-12700K, ZSTD; LZ4 is about
 1.5 times faster and 1.3 to 2 times larger):
@@ -245,6 +246,50 @@ Sizes of the example's clouds (one encode on one core of an i7-12700K, ZSTD; LZ4
 A node decodes it by subscribing to the raw topic through `point_cloud_transport` with the
 `cloudini` transport (`point_cloud_transport::TransportHints("cloudini")`); it gets the
 `sensor_msgs/PointCloud2`.
+
+#### On the GPU
+
+In the `gpu` mode with the `cuda` storage, `<encoder>auto</encoder>` (the default) or
+`gpu` encodes the clouds' first stage on the GPU, straight from the message's `cuda_buffer`
+(its read handle waits for the conversion on the GPU, nothing waits on the CPU): CUDA
+kernels quantize every float field, mark the invalid points, write the `+-inf` chunks raw,
+and turn the residuals against the previous point into zigzag varints (a scan per stream
+for the predictions and the byte offsets). Only that output comes back to the CPU (15 to
+65 % of the cloud), where the worker thread compresses it with ZSTD or LZ4 and adds
+cloudini's header. The message is the same as the CPU encoder's, of the same size within a
+few percent, and decodes to exactly the same values: the subscriber can't tell them apart.
+`<encoder>cpu</encoder>` keeps the CPU encoder. It needs a build with `cuda_buffer` and a
+CUDA compiler (see Build); clouds the GPU encoder does not take (a `FLOAT64` field, not
+`x`, `y`, `z` first) go to the CPU encoder, logged once.
+
+Per frame, in the example world with `/cloudini` subscribers only (gpu mode, `cuda`, ZSTD;
+encoder's CPU time = its worker thread's, compression and publishing included; latency =
+the frame handed to the worker to the compressed message published):
+
+| Cloud | `nonfinite` | Encoder | i7-12700K + RTX 3080: CPU / latency | Jetson Thor: CPU / latency | Read back |
+|---|---|---|---|---|---|
+| `/rgbd/points` 640 x 480 | `keep` | cpu | 7.5 ms / 8.4 ms | 12.2 ms / 15.7 ms | 4800 KB |
+| | | gpu | 2.7 ms / 3.7 ms | 5.9 ms / 9.7 ms | 2970 KB |
+| | `nan` | cpu | 8.2 ms / 9.0 ms | 12.4 ms / 15.3 ms | 4800 KB |
+| | | gpu | 1.4 ms / 2.3 ms | 3.1 ms / 6.2 ms | 1920 KB |
+| `/depth/points` 640 x 480 | `keep` | cpu | 6.5 ms / 8.1 ms | 11.6 ms / 15.8 ms | 4800 KB |
+| | | gpu | 2.9 ms / 5.4 ms | 6.0 ms / 14.1 ms | 3250 KB |
+| | `nan` | cpu | 7.0 ms / 8.4 ms | 11.8 ms / 15.4 ms | 4800 KB |
+| | | gpu | 1.3 ms / 3.3 ms | 2.5 ms / 9.6 ms | 1900 KB |
+| `/lidar/points` 1800 x 16 | `keep` | cpu | 1.8 ms / 1.9 ms | 2.3 ms / 3.6 ms | 675 KB |
+| | | gpu | 0.6 ms / 1.4 ms | 1.3 ms / 3.0 ms | 394 KB |
+| | `nan` | cpu | 1.5 ms / 1.5 ms | 2.0 ms / 3.0 ms | 675 KB |
+| | | gpu | 0.3 ms / 1.0 ms | 0.7 ms / 2.1 ms | 101 KB |
+
+The CPU time left is mostly ZSTD and publishing (the `keep` clouds' raw chunks are the
+slowest to compress). Real time factor with these subscribers, gpu mode: 0.676 (cpu) and
+0.696 (gpu) on the workstation, 0.421 and 0.452 on the Thor, with `keep`; 0.690 and
+0.709, 0.430 and 0.452 with `nan` (0.718 and 0.447 without subscribers: the example is
+bound by rendering). The GPU encoder's work is a few kernels per cloud (0.3 to 1.3 ms of
+GPU time for a 640 x 480 cloud) and one wait; on a Jetson its output is written in mapped
+host memory, nothing is copied (on a discrete GPU the chunks are copied back while the
+first ones are being compressed). The depth camera's cloud waits for the RGB-D camera's on
+the GPU (they are encoded at the same time), hence its longer latency.
 
 ## Modes
 
@@ -271,7 +316,11 @@ What the `gpu` mode does with each frame, in Gazebo's render thread:
   clouds). rosdep installs them.
 - For the `gpu` mode, at least one accelerator storage from
   [rosidl_buffer_backends](https://github.com/ros2/rosidl_buffer_backends):
-  - `cuda_buffer`, for NVIDIA GPUs: also the CUDA toolkit (`nvcc`, `cudart`);
+  - `cuda_buffer`, for NVIDIA GPUs: also the CUDA toolkit (`nvcc`, `cudart`), and
+    `libzstd-dev` and `liblz4-dev` for the GPU cloudini encoder (built when CMake finds a
+    CUDA compiler: the toolkit's `nvcc`, or `CUDACXX`; for every major GPU architecture of
+    the toolkit, Jetson Thor's `sm_110` included, or the ones in
+    `-DCMAKE_CUDA_ARCHITECTURES=...`, e.g. `86` to build faster for an RTX 30x0);
   - `qc_buffer`, for Qualcomm platforms: see its README for what it needs.
 
   Without either, the plugin builds with the `cpu` mode only.
@@ -330,7 +379,8 @@ colcon test --packages-select gz_sensors_rosidl_buffer
 colcon test-result --verbose
 ```
 
-The test loads the system and checks its interfaces; it needs no GPU.
+The test loads the system and checks its interfaces; it needs no GPU. The GPU cloudini
+encoder's test (built with `cuda_buffer`) is skipped without a CUDA device.
 
 The tests also run the ROS 2 linters (`ament_lint_common`: copyright, cpplint,
 uncrustify, lint_cmake, xmllint, flake8, pep257) on the three packages, with 100-column
