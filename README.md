@@ -276,6 +276,54 @@ that of the plugin without compression (the same within the run-to-run noise of 
 images at 30 Hz (thermal 5 Hz) take about a quarter of a core on the i7-12700K and one core
 on the Thor (at its default CPU clocks), at a real time factor of 1.
 
+### Compressed point clouds (cloudini)
+
+With `<compression>` (a sensor's, or the plugin's for every sensor and the SDF sensors),
+each point cloud, `/lidar/points`, an RGB-D or depth camera's `/<name>/points`, gets a
+twin on `<cloud>/cloudini`: `point_cloud_interfaces/CompressedPointCloud2` exactly as
+`point_cloud_transport`'s `cloudini` plugin (`cloudini_ros`) publishes it, so any
+`point_cloud_transport` subscriber with the `cloudini` transport, or `cloudini_ros`'s topic
+converter, decodes it unchanged:
+
+```xml
+<compression>
+  <enabled>true</enabled>
+  <cloudini_resolution>0.001</cloudini_resolution>   <!-- m: x, y, z and other float fields -->
+  <cloudini_compression>zstd</cloudini_compression>  <!-- zstd | lz4 -->
+  <nonfinite>keep</nonfinite>                        <!-- keep | nan -->
+</compression>
+```
+
+- Encoded with `cloudini_lib`, wire version 6, in the plugin's worker threads, only while
+  the `/cloudini` topic has subscribers (the RGB-D and depth camera clouds, published only
+  while subscribed, also render for a `/cloudini` subscriber alone). Without subscribers
+  it costs nothing.
+- Lossy on the float fields, as the official plugin: each value within half of
+  `<cloudini_resolution>` (1 mm by default) of the original; Gazebo's integer intensities
+  are found to be integers and kept exact. `rgb` and the integer fields (`ring`) are
+  exact.
+- `+inf` and `-inf` (the sky, no return; REP 117) are kept exact by default
+  (`keep`): cloudini writes the 32768-point chunks that have them raw, which costs size.
+  `<nonfinite>nan</nonfinite>` turns them into NaN before encoding: 5 to 9 times smaller,
+  but a subscriber can no longer tell "no return" (`+inf`) from an invalid point (NaN).
+  Versions 4 and 5 of the format would decode them as +-2147483.75 m: the plugin always
+  writes version 6 (cloudini_lib 1.5, Rolling).
+- In the `gpu` mode the cloud is copied to the CPU for the encoder, in the worker thread
+  (the raw message stays on the GPU).
+
+Sizes of the example's clouds (one encode on one core of an i7-12700K, ZSTD; LZ4 is about
+1.5 times faster and 1.3 to 2 times larger):
+
+| Cloud | Raw | `keep` | `nan` |
+|---|---|---|---|
+| `/lidar/points`, 1800 x 16 | 675 KB | 141 KB (1:4.8), 0.4 ms | 17 KB (1:39), 0.35 ms |
+| `/rgbd/points`, 640 x 480 | 4800 KB | 372 KB (1:12.9), 3.1 ms | 75 KB (1:64), 3.2 ms |
+| `/depth/points`, 640 x 480 | 4800 KB | 464 KB (1:10.3), 3.1 ms | 54 KB (1:90), 3.0 ms |
+
+A node decodes it by subscribing to the raw topic through `point_cloud_transport` with the
+`cloudini` transport (`point_cloud_transport::TransportHints("cloudini")`); it gets the
+`sensor_msgs/PointCloud2`.
+
 ## Modes
 
 - `cpu`: each frame is read back to the CPU, as Gazebo's sensors do, and published in CPU
@@ -297,7 +345,8 @@ What the `gpu` mode does with each frame, in Gazebo's render thread:
 
 - ROS 2 Rolling (where `rosidl::Buffer` is), on Ubuntu, with its Gazebo vendor packages
   (`gz_sim_vendor`, `gz_rendering_vendor`, ...) and `vision_msgs` (the bounding box
-  camera's boxes), OpenCV and libturbojpeg (the compressed images). rosdep installs them.
+  camera's boxes), OpenCV and libturbojpeg (the compressed images), `point_cloud_interfaces`
+  and `cloudini_lib` (the `/cloudini` point clouds). rosdep installs them.
 - For the `gpu` mode, at least one accelerator storage from
   [rosidl_buffer_backends](https://github.com/ros2/rosidl_buffer_backends):
   - `cuda_buffer`, for NVIDIA GPUs: also the CUDA toolkit (`nvcc`, `cudart`);

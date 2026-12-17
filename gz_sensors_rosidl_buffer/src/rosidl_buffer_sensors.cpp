@@ -242,6 +242,13 @@
 // the message it published (one frame waiting per output; a newer one replaces it). In the
 // gpu mode the CPU encoders copy the frame from the GPU, in the worker thread, only then.
 // See compression.hpp and image_encoders.hpp.
+// Point clouds (lidar, rgbd_camera and depth_camera points): <cloud>/cloudini,
+// point_cloud_interfaces/CompressedPointCloud2 as point_cloud_transport's cloudini plugin
+// (cloudini_lib, version 6; <cloudini_resolution> on x, y, z and the other float fields,
+// refined to the data as that plugin does; rgb and integers exact; <cloudini_compression>
+// zstd | lz4). <nonfinite>keep</nonfinite> keeps +-inf (sky, no return) exact, in raw
+// chunks; nan turns them into NaN, 5 to 9 times smaller; see cloudini_encoder.hpp. The
+// on-demand clouds render for a cloudini subscriber too.
 //
 // The world must load the Sensors system (gz-sim-sensors-system) before this one:
 // these sensors render in its events::Render callback (render thread, after Gazebo's
@@ -333,6 +340,7 @@
 #include <sdf/Lidar.hh>
 #include <sdf/Sensor.hh>
 
+#include "cloudini_output.hpp"
 #include "compression.hpp"
 #include "gl_packer.hpp"
 #include "image_encoders.hpp"
@@ -1898,7 +1906,14 @@ private:
     if (o.kind == Kind::kCloudFromRays || o.kind == Kind::kCloudFromDepth ||
       o.kind == Kind::kCloudFromDepthGray)
     {
-      why_not = "no point cloud encoder in this build";
+      // cloudini on the CPU (in the gpu mode, from a copy made in the worker thread).
+      if (set.encoder == "gpu") {
+        gzwarn << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": " << raw
+               << ": no GPU cloudini encoder yet, using the CPU one\n";
+      }
+      encoder = std::make_unique<compression::CloudiniCpuEncoder>(
+        compression::cloudini_settings(set));
+      sink = std::make_unique<compression::CompressedCloudSink>(*node_, raw, qos);
     } else {
       // A labels map is data: lossless.
       encoder = compression::make_image_encoder(set, o.encoding,

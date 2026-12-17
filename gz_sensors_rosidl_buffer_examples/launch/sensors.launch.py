@@ -25,6 +25,9 @@ Topics:
     not the depth images)
   sensor_msgs/PointCloud2: /rgbd/points, /depth/points (while subscribed), /lidar/points,
     /laser/points
+  point_cloud_interfaces/CompressedPointCloud2 (point_cloud_transport's cloudini, while
+    subscribed): /rgbd/points/cloudini, /depth/points/cloudini, /lidar/points/cloudini,
+    /laser/points/cloudini
   sensor_msgs/LaserScan: /laser/scan
   sensor_msgs/CameraInfo: /camera/camera_info, /rgbd/camera_info, /depth/camera_info,
     /fisheye/camera_info, /segmentation/camera_info, /boxes/camera_info,

@@ -29,6 +29,9 @@
   <!-- The compressed images: PNG and JPEG (OpenCV), JPEG from RGB rows (libturbojpeg). -->
   <depend>libopencv-dev</depend>
   <depend>libturbojpeg</depend>
+  <!-- The point clouds' <cloud>/cloudini: CompressedPointCloud2, cloudini's encoder. -->
+  <depend>point_cloud_interfaces</depend>
+  <depend>cloudini_lib</depend>
   <!-- The gpu mode's storages, optional: with these variables set colcon builds them
        first and CMake requires them (see the README). -->
   <depend condition="$GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA == 1">cuda_buffer</depend>
@@ -40,6 +43,9 @@
   <test_depend>image_transport</test_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
+  <!-- The cloudini decoders of the subscribers. -->
+  <test_depend>point_cloud_transport</test_depend>
+  <test_depend>cloudini_ros</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

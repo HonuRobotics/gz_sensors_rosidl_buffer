@@ -30,7 +30,8 @@
       <rate>30</rate>  <!-- every sensor's, but the 3D lidar's and the thermal camera's -->
       <!-- Every image also on <topic>/compressed (sensor_msgs/CompressedImage, as
            compressed_image_transport: JPEG q95; PNG for the thermal camera's mono16 and the
-           labels map), encoded in worker threads only while it has subscribers. -->
+           labels map) and every point cloud on <cloud>/cloudini (point_cloud_transport's
+           cloudini format), encoded in worker threads only while they have subscribers. -->
       <compression><enabled>true</enabled></compression>
       <camera name="camera">
         <parent>rig::link</parent>
