@@ -1,0 +1,391 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 622" width="960" height="622" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>What each column of the real time factor tables measures</title>
+  <desc>For each column, the work of Gazebo's render thread during one camera period at 30 Hz (33 physics steps of 1 ms). With stock Gazebo, any system on the Render event makes the render thread update the scene at every physics step, and each step waits for it. With on-demand rendering (gz-sim PR #4405) the render thread only runs when a sensor is due. The cpu mode reads every frame back to the CPU; the gpu mode packs it on the GPU.</desc>
+  <style>
+    .t { font-size: 13px; fill: #1f2328; }
+    .b { font-size: 14px; font-weight: 600; fill: #1f2328; }
+    .s { font-size: 11px; fill: #59636e; }
+    .w { font-size: 10px; fill: #ffffff; }
+  </style>
+  <rect x="0.5" y="0.5" width="959" height="621" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="24" y="18" width="14" height="12" rx="2" fill="#d4a72c"/>
+  <text class="s" x="44" y="28">scene update + Render event</text>
+  <rect x="225.3" y="18" width="14" height="12" rx="2" fill="#2da44e"/>
+  <text class="s" x="245.3" y="28">render (GPU)</text>
+  <rect x="338.1" y="18" width="14" height="12" rx="2" fill="#116329"/>
+  <text class="s" x="358.1" y="28">pack on the GPU</text>
+  <rect x="468.6" y="18" width="14" height="12" rx="2" fill="#8c959f"/>
+  <text class="s" x="488.6" y="28">read back to the CPU</text>
+  <rect x="628.6" y="18" width="14" height="12" rx="2" fill="#424a53"/>
+  <text class="s" x="648.6" y="28">serialize / publish</text>
+  <text class="s" x="24" y="72">column</text>
+  <text class="s" x="300" y="72">render thread over 33 physics steps of 1 ms (one 30 Hz frame)</text>
+  <text class="s" x="718" y="72">the frame</text>
+  <line x1="24" y1="82" x2="936" y2="82" stroke="#d0d7de"/>
+  <text class="b" x="24" y="112">bridge</text>
+  <text class="s" x="24" y="130">Gazebo sensors + ros_gz_bridge</text>
+  <text class="s" x="24" y="146">stock Gazebo</text>
+  <rect x="300" y="110" width="400" height="28" rx="4" fill="#f6f8fa" stroke="#d0d7de"/>
+  <line x1="300.0" y1="141" x2="300.0" y2="145" stroke="#afb8c1"/>
+  <line x1="311.8" y1="141" x2="311.8" y2="145" stroke="#afb8c1"/>
+  <line x1="323.5" y1="141" x2="323.5" y2="145" stroke="#afb8c1"/>
+  <line x1="335.3" y1="141" x2="335.3" y2="145" stroke="#afb8c1"/>
+  <line x1="347.1" y1="141" x2="347.1" y2="145" stroke="#afb8c1"/>
+  <line x1="358.8" y1="141" x2="358.8" y2="145" stroke="#afb8c1"/>
+  <line x1="370.6" y1="141" x2="370.6" y2="145" stroke="#afb8c1"/>
+  <line x1="382.4" y1="141" x2="382.4" y2="145" stroke="#afb8c1"/>
+  <line x1="394.1" y1="141" x2="394.1" y2="145" stroke="#afb8c1"/>
+  <line x1="405.9" y1="141" x2="405.9" y2="145" stroke="#afb8c1"/>
+  <line x1="417.6" y1="141" x2="417.6" y2="145" stroke="#afb8c1"/>
+  <line x1="429.4" y1="141" x2="429.4" y2="145" stroke="#afb8c1"/>
+  <line x1="441.2" y1="141" x2="441.2" y2="145" stroke="#afb8c1"/>
+  <line x1="452.9" y1="141" x2="452.9" y2="145" stroke="#afb8c1"/>
+  <line x1="464.7" y1="141" x2="464.7" y2="145" stroke="#afb8c1"/>
+  <line x1="476.5" y1="141" x2="476.5" y2="145" stroke="#afb8c1"/>
+  <line x1="488.2" y1="141" x2="488.2" y2="145" stroke="#afb8c1"/>
+  <line x1="500.0" y1="141" x2="500.0" y2="145" stroke="#afb8c1"/>
+  <line x1="511.8" y1="141" x2="511.8" y2="145" stroke="#afb8c1"/>
+  <line x1="523.5" y1="141" x2="523.5" y2="145" stroke="#afb8c1"/>
+  <line x1="535.3" y1="141" x2="535.3" y2="145" stroke="#afb8c1"/>
+  <line x1="547.1" y1="141" x2="547.1" y2="145" stroke="#afb8c1"/>
+  <line x1="558.8" y1="141" x2="558.8" y2="145" stroke="#afb8c1"/>
+  <line x1="570.6" y1="141" x2="570.6" y2="145" stroke="#afb8c1"/>
+  <line x1="582.4" y1="141" x2="582.4" y2="145" stroke="#afb8c1"/>
+  <line x1="594.1" y1="141" x2="594.1" y2="145" stroke="#afb8c1"/>
+  <line x1="605.9" y1="141" x2="605.9" y2="145" stroke="#afb8c1"/>
+  <line x1="617.6" y1="141" x2="617.6" y2="145" stroke="#afb8c1"/>
+  <line x1="629.4" y1="141" x2="629.4" y2="145" stroke="#afb8c1"/>
+  <line x1="641.2" y1="141" x2="641.2" y2="145" stroke="#afb8c1"/>
+  <line x1="652.9" y1="141" x2="652.9" y2="145" stroke="#afb8c1"/>
+  <line x1="664.7" y1="141" x2="664.7" y2="145" stroke="#afb8c1"/>
+  <line x1="676.5" y1="141" x2="676.5" y2="145" stroke="#afb8c1"/>
+  <line x1="688.2" y1="141" x2="688.2" y2="145" stroke="#afb8c1"/>
+  <line x1="700.0" y1="141" x2="700.0" y2="145" stroke="#afb8c1"/>
+  <rect x="311.8" y="112" width="30" height="24" fill="#2da44e"/>
+  <rect x="341.8" y="112" width="44" height="24" fill="#8c959f"/>
+  <rect x="385.8" y="112" width="22" height="24" fill="#424a53"/>
+  <path d="M311.8,104 l-4,-6 h8 z" fill="#1f2328"/>
+  <text class="s" x="319.8" y="106">camera due</text>
+  <text class="s" x="300" y="158">physics steps run free; they wait only for the frame</text>
+  <text class="s" x="718" y="118">read back → gz.msgs → gz-transport</text>
+  <text class="s" x="718" y="133">→ ros_gz_bridge → ROS 2 (2 processes)</text>
+  <line x1="24" y1="168" x2="936" y2="168" stroke="#eaeef2"/>
+  <text class="b" x="24" y="192">hook alone</text>
+  <text class="s" x="24" y="210">the same + a system on the Render event</text>
+  <text class="s" x="24" y="226">stock Gazebo; the system does nothing</text>
+  <rect x="300" y="190" width="400" height="28" rx="4" fill="#f6f8fa" stroke="#d0d7de"/>
+  <line x1="300.0" y1="221" x2="300.0" y2="225" stroke="#afb8c1"/>
+  <line x1="311.8" y1="221" x2="311.8" y2="225" stroke="#afb8c1"/>
+  <line x1="323.5" y1="221" x2="323.5" y2="225" stroke="#afb8c1"/>
+  <line x1="335.3" y1="221" x2="335.3" y2="225" stroke="#afb8c1"/>
+  <line x1="347.1" y1="221" x2="347.1" y2="225" stroke="#afb8c1"/>
+  <line x1="358.8" y1="221" x2="358.8" y2="225" stroke="#afb8c1"/>
+  <line x1="370.6" y1="221" x2="370.6" y2="225" stroke="#afb8c1"/>
+  <line x1="382.4" y1="221" x2="382.4" y2="225" stroke="#afb8c1"/>
+  <line x1="394.1" y1="221" x2="394.1" y2="225" stroke="#afb8c1"/>
+  <line x1="405.9" y1="221" x2="405.9" y2="225" stroke="#afb8c1"/>
+  <line x1="417.6" y1="221" x2="417.6" y2="225" stroke="#afb8c1"/>
+  <line x1="429.4" y1="221" x2="429.4" y2="225" stroke="#afb8c1"/>
+  <line x1="441.2" y1="221" x2="441.2" y2="225" stroke="#afb8c1"/>
+  <line x1="452.9" y1="221" x2="452.9" y2="225" stroke="#afb8c1"/>
+  <line x1="464.7" y1="221" x2="464.7" y2="225" stroke="#afb8c1"/>
+  <line x1="476.5" y1="221" x2="476.5" y2="225" stroke="#afb8c1"/>
+  <line x1="488.2" y1="221" x2="488.2" y2="225" stroke="#afb8c1"/>
+  <line x1="500.0" y1="221" x2="500.0" y2="225" stroke="#afb8c1"/>
+  <line x1="511.8" y1="221" x2="511.8" y2="225" stroke="#afb8c1"/>
+  <line x1="523.5" y1="221" x2="523.5" y2="225" stroke="#afb8c1"/>
+  <line x1="535.3" y1="221" x2="535.3" y2="225" stroke="#afb8c1"/>
+  <line x1="547.1" y1="221" x2="547.1" y2="225" stroke="#afb8c1"/>
+  <line x1="558.8" y1="221" x2="558.8" y2="225" stroke="#afb8c1"/>
+  <line x1="570.6" y1="221" x2="570.6" y2="225" stroke="#afb8c1"/>
+  <line x1="582.4" y1="221" x2="582.4" y2="225" stroke="#afb8c1"/>
+  <line x1="594.1" y1="221" x2="594.1" y2="225" stroke="#afb8c1"/>
+  <line x1="605.9" y1="221" x2="605.9" y2="225" stroke="#afb8c1"/>
+  <line x1="617.6" y1="221" x2="617.6" y2="225" stroke="#afb8c1"/>
+  <line x1="629.4" y1="221" x2="629.4" y2="225" stroke="#afb8c1"/>
+  <line x1="641.2" y1="221" x2="641.2" y2="225" stroke="#afb8c1"/>
+  <line x1="652.9" y1="221" x2="652.9" y2="225" stroke="#afb8c1"/>
+  <line x1="664.7" y1="221" x2="664.7" y2="225" stroke="#afb8c1"/>
+  <line x1="676.5" y1="221" x2="676.5" y2="225" stroke="#afb8c1"/>
+  <line x1="688.2" y1="221" x2="688.2" y2="225" stroke="#afb8c1"/>
+  <line x1="700.0" y1="221" x2="700.0" y2="225" stroke="#afb8c1"/>
+  <rect x="419.1" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="430.9" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="442.7" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="454.4" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="466.2" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="478.0" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="489.7" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="501.5" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="513.3" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="525.0" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="536.8" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="548.6" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="560.3" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="572.1" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="583.9" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="595.6" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="607.4" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="619.1" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="630.9" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="642.7" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="654.4" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="666.2" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="678.0" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="689.7" y="194" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="311.8" y="192" width="30" height="24" fill="#2da44e"/>
+  <rect x="341.8" y="192" width="44" height="24" fill="#8c959f"/>
+  <rect x="385.8" y="192" width="22" height="24" fill="#424a53"/>
+  <path d="M311.8,184 l-4,-6 h8 z" fill="#1f2328"/>
+  <text class="s" x="300" y="238">every physics step waits for the render thread</text>
+  <text class="s" x="718" y="198">frames as in bridge; the cost is only</text>
+  <text class="s" x="718" y="213">the scene update at every step</text>
+  <line x1="24" y1="248" x2="936" y2="248" stroke="#eaeef2"/>
+  <text class="b" x="24" y="272">cpu</text>
+  <text class="s" x="24" y="290">this plugin, cpu mode</text>
+  <text class="s" x="24" y="306">stock Gazebo</text>
+  <rect x="300" y="270" width="400" height="28" rx="4" fill="#f6f8fa" stroke="#d0d7de"/>
+  <line x1="300.0" y1="301" x2="300.0" y2="305" stroke="#afb8c1"/>
+  <line x1="311.8" y1="301" x2="311.8" y2="305" stroke="#afb8c1"/>
+  <line x1="323.5" y1="301" x2="323.5" y2="305" stroke="#afb8c1"/>
+  <line x1="335.3" y1="301" x2="335.3" y2="305" stroke="#afb8c1"/>
+  <line x1="347.1" y1="301" x2="347.1" y2="305" stroke="#afb8c1"/>
+  <line x1="358.8" y1="301" x2="358.8" y2="305" stroke="#afb8c1"/>
+  <line x1="370.6" y1="301" x2="370.6" y2="305" stroke="#afb8c1"/>
+  <line x1="382.4" y1="301" x2="382.4" y2="305" stroke="#afb8c1"/>
+  <line x1="394.1" y1="301" x2="394.1" y2="305" stroke="#afb8c1"/>
+  <line x1="405.9" y1="301" x2="405.9" y2="305" stroke="#afb8c1"/>
+  <line x1="417.6" y1="301" x2="417.6" y2="305" stroke="#afb8c1"/>
+  <line x1="429.4" y1="301" x2="429.4" y2="305" stroke="#afb8c1"/>
+  <line x1="441.2" y1="301" x2="441.2" y2="305" stroke="#afb8c1"/>
+  <line x1="452.9" y1="301" x2="452.9" y2="305" stroke="#afb8c1"/>
+  <line x1="464.7" y1="301" x2="464.7" y2="305" stroke="#afb8c1"/>
+  <line x1="476.5" y1="301" x2="476.5" y2="305" stroke="#afb8c1"/>
+  <line x1="488.2" y1="301" x2="488.2" y2="305" stroke="#afb8c1"/>
+  <line x1="500.0" y1="301" x2="500.0" y2="305" stroke="#afb8c1"/>
+  <line x1="511.8" y1="301" x2="511.8" y2="305" stroke="#afb8c1"/>
+  <line x1="523.5" y1="301" x2="523.5" y2="305" stroke="#afb8c1"/>
+  <line x1="535.3" y1="301" x2="535.3" y2="305" stroke="#afb8c1"/>
+  <line x1="547.1" y1="301" x2="547.1" y2="305" stroke="#afb8c1"/>
+  <line x1="558.8" y1="301" x2="558.8" y2="305" stroke="#afb8c1"/>
+  <line x1="570.6" y1="301" x2="570.6" y2="305" stroke="#afb8c1"/>
+  <line x1="582.4" y1="301" x2="582.4" y2="305" stroke="#afb8c1"/>
+  <line x1="594.1" y1="301" x2="594.1" y2="305" stroke="#afb8c1"/>
+  <line x1="605.9" y1="301" x2="605.9" y2="305" stroke="#afb8c1"/>
+  <line x1="617.6" y1="301" x2="617.6" y2="305" stroke="#afb8c1"/>
+  <line x1="629.4" y1="301" x2="629.4" y2="305" stroke="#afb8c1"/>
+  <line x1="641.2" y1="301" x2="641.2" y2="305" stroke="#afb8c1"/>
+  <line x1="652.9" y1="301" x2="652.9" y2="305" stroke="#afb8c1"/>
+  <line x1="664.7" y1="301" x2="664.7" y2="305" stroke="#afb8c1"/>
+  <line x1="676.5" y1="301" x2="676.5" y2="305" stroke="#afb8c1"/>
+  <line x1="688.2" y1="301" x2="688.2" y2="305" stroke="#afb8c1"/>
+  <line x1="700.0" y1="301" x2="700.0" y2="305" stroke="#afb8c1"/>
+  <rect x="407.4" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="419.1" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="430.9" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="442.7" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="454.4" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="466.2" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="478.0" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="489.7" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="501.5" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="513.3" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="525.0" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="536.8" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="548.6" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="560.3" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="572.1" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="583.9" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="595.6" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="607.4" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="619.1" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="630.9" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="642.7" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="654.4" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="666.2" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="678.0" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="689.7" y="274" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="311.8" y="272" width="30" height="24" fill="#2da44e"/>
+  <rect x="341.8" y="272" width="44" height="24" fill="#8c959f"/>
+  <rect x="385.8" y="272" width="10" height="24" fill="#424a53"/>
+  <path d="M311.8,264 l-4,-6 h8 z" fill="#1f2328"/>
+  <text class="s" x="300" y="318">every physics step waits for the render thread</text>
+  <text class="s" x="718" y="278">read back → publish from the render</text>
+  <text class="s" x="718" y="293">thread (1 process, no bridge)</text>
+  <line x1="24" y1="328" x2="936" y2="328" stroke="#eaeef2"/>
+  <text class="b" x="24" y="352">gpu</text>
+  <text class="s" x="24" y="370">this plugin, gpu mode</text>
+  <text class="s" x="24" y="386">stock Gazebo</text>
+  <rect x="300" y="350" width="400" height="28" rx="4" fill="#f6f8fa" stroke="#d0d7de"/>
+  <line x1="300.0" y1="381" x2="300.0" y2="385" stroke="#afb8c1"/>
+  <line x1="311.8" y1="381" x2="311.8" y2="385" stroke="#afb8c1"/>
+  <line x1="323.5" y1="381" x2="323.5" y2="385" stroke="#afb8c1"/>
+  <line x1="335.3" y1="381" x2="335.3" y2="385" stroke="#afb8c1"/>
+  <line x1="347.1" y1="381" x2="347.1" y2="385" stroke="#afb8c1"/>
+  <line x1="358.8" y1="381" x2="358.8" y2="385" stroke="#afb8c1"/>
+  <line x1="370.6" y1="381" x2="370.6" y2="385" stroke="#afb8c1"/>
+  <line x1="382.4" y1="381" x2="382.4" y2="385" stroke="#afb8c1"/>
+  <line x1="394.1" y1="381" x2="394.1" y2="385" stroke="#afb8c1"/>
+  <line x1="405.9" y1="381" x2="405.9" y2="385" stroke="#afb8c1"/>
+  <line x1="417.6" y1="381" x2="417.6" y2="385" stroke="#afb8c1"/>
+  <line x1="429.4" y1="381" x2="429.4" y2="385" stroke="#afb8c1"/>
+  <line x1="441.2" y1="381" x2="441.2" y2="385" stroke="#afb8c1"/>
+  <line x1="452.9" y1="381" x2="452.9" y2="385" stroke="#afb8c1"/>
+  <line x1="464.7" y1="381" x2="464.7" y2="385" stroke="#afb8c1"/>
+  <line x1="476.5" y1="381" x2="476.5" y2="385" stroke="#afb8c1"/>
+  <line x1="488.2" y1="381" x2="488.2" y2="385" stroke="#afb8c1"/>
+  <line x1="500.0" y1="381" x2="500.0" y2="385" stroke="#afb8c1"/>
+  <line x1="511.8" y1="381" x2="511.8" y2="385" stroke="#afb8c1"/>
+  <line x1="523.5" y1="381" x2="523.5" y2="385" stroke="#afb8c1"/>
+  <line x1="535.3" y1="381" x2="535.3" y2="385" stroke="#afb8c1"/>
+  <line x1="547.1" y1="381" x2="547.1" y2="385" stroke="#afb8c1"/>
+  <line x1="558.8" y1="381" x2="558.8" y2="385" stroke="#afb8c1"/>
+  <line x1="570.6" y1="381" x2="570.6" y2="385" stroke="#afb8c1"/>
+  <line x1="582.4" y1="381" x2="582.4" y2="385" stroke="#afb8c1"/>
+  <line x1="594.1" y1="381" x2="594.1" y2="385" stroke="#afb8c1"/>
+  <line x1="605.9" y1="381" x2="605.9" y2="385" stroke="#afb8c1"/>
+  <line x1="617.6" y1="381" x2="617.6" y2="385" stroke="#afb8c1"/>
+  <line x1="629.4" y1="381" x2="629.4" y2="385" stroke="#afb8c1"/>
+  <line x1="641.2" y1="381" x2="641.2" y2="385" stroke="#afb8c1"/>
+  <line x1="652.9" y1="381" x2="652.9" y2="385" stroke="#afb8c1"/>
+  <line x1="664.7" y1="381" x2="664.7" y2="385" stroke="#afb8c1"/>
+  <line x1="676.5" y1="381" x2="676.5" y2="385" stroke="#afb8c1"/>
+  <line x1="688.2" y1="381" x2="688.2" y2="385" stroke="#afb8c1"/>
+  <line x1="700.0" y1="381" x2="700.0" y2="385" stroke="#afb8c1"/>
+  <rect x="360.3" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="372.1" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="383.9" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="395.6" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="407.4" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="419.1" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="430.9" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="442.7" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="454.4" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="466.2" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="478.0" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="489.7" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="501.5" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="513.3" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="525.0" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="536.8" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="548.6" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="560.3" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="572.1" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="583.9" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="595.6" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="607.4" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="619.1" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="630.9" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="642.7" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="654.4" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="666.2" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="678.0" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="689.7" y="354" width="7.8" height="20" rx="2" fill="#d4a72c"/>
+  <rect x="311.8" y="352" width="30" height="24" fill="#2da44e"/>
+  <rect x="341.8" y="352" width="8" height="24" fill="#116329"/>
+  <rect x="349.8" y="352" width="5" height="24" fill="#424a53"/>
+  <path d="M311.8,344 l-4,-6 h8 z" fill="#1f2328"/>
+  <text class="s" x="300" y="398">every physics step waits for the render thread</text>
+  <text class="s" x="718" y="358">pack on the GPU → publish a handle</text>
+  <text class="s" x="718" y="373">(the frame never goes to the CPU)</text>
+  <line x1="24" y1="408" x2="936" y2="408" stroke="#eaeef2"/>
+  <text class="b" x="24" y="432">cpu, on demand</text>
+  <text class="s" x="24" y="450">this plugin, cpu mode</text>
+  <text class="s" x="24" y="466">Gazebo with PR #4405</text>
+  <rect x="300" y="430" width="400" height="28" rx="4" fill="#f6f8fa" stroke="#d0d7de"/>
+  <line x1="300.0" y1="461" x2="300.0" y2="465" stroke="#afb8c1"/>
+  <line x1="311.8" y1="461" x2="311.8" y2="465" stroke="#afb8c1"/>
+  <line x1="323.5" y1="461" x2="323.5" y2="465" stroke="#afb8c1"/>
+  <line x1="335.3" y1="461" x2="335.3" y2="465" stroke="#afb8c1"/>
+  <line x1="347.1" y1="461" x2="347.1" y2="465" stroke="#afb8c1"/>
+  <line x1="358.8" y1="461" x2="358.8" y2="465" stroke="#afb8c1"/>
+  <line x1="370.6" y1="461" x2="370.6" y2="465" stroke="#afb8c1"/>
+  <line x1="382.4" y1="461" x2="382.4" y2="465" stroke="#afb8c1"/>
+  <line x1="394.1" y1="461" x2="394.1" y2="465" stroke="#afb8c1"/>
+  <line x1="405.9" y1="461" x2="405.9" y2="465" stroke="#afb8c1"/>
+  <line x1="417.6" y1="461" x2="417.6" y2="465" stroke="#afb8c1"/>
+  <line x1="429.4" y1="461" x2="429.4" y2="465" stroke="#afb8c1"/>
+  <line x1="441.2" y1="461" x2="441.2" y2="465" stroke="#afb8c1"/>
+  <line x1="452.9" y1="461" x2="452.9" y2="465" stroke="#afb8c1"/>
+  <line x1="464.7" y1="461" x2="464.7" y2="465" stroke="#afb8c1"/>
+  <line x1="476.5" y1="461" x2="476.5" y2="465" stroke="#afb8c1"/>
+  <line x1="488.2" y1="461" x2="488.2" y2="465" stroke="#afb8c1"/>
+  <line x1="500.0" y1="461" x2="500.0" y2="465" stroke="#afb8c1"/>
+  <line x1="511.8" y1="461" x2="511.8" y2="465" stroke="#afb8c1"/>
+  <line x1="523.5" y1="461" x2="523.5" y2="465" stroke="#afb8c1"/>
+  <line x1="535.3" y1="461" x2="535.3" y2="465" stroke="#afb8c1"/>
+  <line x1="547.1" y1="461" x2="547.1" y2="465" stroke="#afb8c1"/>
+  <line x1="558.8" y1="461" x2="558.8" y2="465" stroke="#afb8c1"/>
+  <line x1="570.6" y1="461" x2="570.6" y2="465" stroke="#afb8c1"/>
+  <line x1="582.4" y1="461" x2="582.4" y2="465" stroke="#afb8c1"/>
+  <line x1="594.1" y1="461" x2="594.1" y2="465" stroke="#afb8c1"/>
+  <line x1="605.9" y1="461" x2="605.9" y2="465" stroke="#afb8c1"/>
+  <line x1="617.6" y1="461" x2="617.6" y2="465" stroke="#afb8c1"/>
+  <line x1="629.4" y1="461" x2="629.4" y2="465" stroke="#afb8c1"/>
+  <line x1="641.2" y1="461" x2="641.2" y2="465" stroke="#afb8c1"/>
+  <line x1="652.9" y1="461" x2="652.9" y2="465" stroke="#afb8c1"/>
+  <line x1="664.7" y1="461" x2="664.7" y2="465" stroke="#afb8c1"/>
+  <line x1="676.5" y1="461" x2="676.5" y2="465" stroke="#afb8c1"/>
+  <line x1="688.2" y1="461" x2="688.2" y2="465" stroke="#afb8c1"/>
+  <line x1="700.0" y1="461" x2="700.0" y2="465" stroke="#afb8c1"/>
+  <rect x="311.8" y="432" width="30" height="24" fill="#2da44e"/>
+  <rect x="341.8" y="432" width="44" height="24" fill="#8c959f"/>
+  <rect x="385.8" y="432" width="10" height="24" fill="#424a53"/>
+  <path d="M311.8,424 l-4,-6 h8 z" fill="#1f2328"/>
+  <text class="s" x="300" y="478">physics steps run free; they wait only for the frame</text>
+  <text class="s" x="718" y="438">as cpu; the render thread wakes up</text>
+  <text class="s" x="718" y="453">only when a sensor is due</text>
+  <line x1="24" y1="488" x2="936" y2="488" stroke="#eaeef2"/>
+  <text class="b" x="24" y="512">gpu, on demand</text>
+  <text class="s" x="24" y="530">this plugin, gpu mode</text>
+  <text class="s" x="24" y="546">Gazebo with PR #4405</text>
+  <rect x="300" y="510" width="400" height="28" rx="4" fill="#f6f8fa" stroke="#d0d7de"/>
+  <line x1="300.0" y1="541" x2="300.0" y2="545" stroke="#afb8c1"/>
+  <line x1="311.8" y1="541" x2="311.8" y2="545" stroke="#afb8c1"/>
+  <line x1="323.5" y1="541" x2="323.5" y2="545" stroke="#afb8c1"/>
+  <line x1="335.3" y1="541" x2="335.3" y2="545" stroke="#afb8c1"/>
+  <line x1="347.1" y1="541" x2="347.1" y2="545" stroke="#afb8c1"/>
+  <line x1="358.8" y1="541" x2="358.8" y2="545" stroke="#afb8c1"/>
+  <line x1="370.6" y1="541" x2="370.6" y2="545" stroke="#afb8c1"/>
+  <line x1="382.4" y1="541" x2="382.4" y2="545" stroke="#afb8c1"/>
+  <line x1="394.1" y1="541" x2="394.1" y2="545" stroke="#afb8c1"/>
+  <line x1="405.9" y1="541" x2="405.9" y2="545" stroke="#afb8c1"/>
+  <line x1="417.6" y1="541" x2="417.6" y2="545" stroke="#afb8c1"/>
+  <line x1="429.4" y1="541" x2="429.4" y2="545" stroke="#afb8c1"/>
+  <line x1="441.2" y1="541" x2="441.2" y2="545" stroke="#afb8c1"/>
+  <line x1="452.9" y1="541" x2="452.9" y2="545" stroke="#afb8c1"/>
+  <line x1="464.7" y1="541" x2="464.7" y2="545" stroke="#afb8c1"/>
+  <line x1="476.5" y1="541" x2="476.5" y2="545" stroke="#afb8c1"/>
+  <line x1="488.2" y1="541" x2="488.2" y2="545" stroke="#afb8c1"/>
+  <line x1="500.0" y1="541" x2="500.0" y2="545" stroke="#afb8c1"/>
+  <line x1="511.8" y1="541" x2="511.8" y2="545" stroke="#afb8c1"/>
+  <line x1="523.5" y1="541" x2="523.5" y2="545" stroke="#afb8c1"/>
+  <line x1="535.3" y1="541" x2="535.3" y2="545" stroke="#afb8c1"/>
+  <line x1="547.1" y1="541" x2="547.1" y2="545" stroke="#afb8c1"/>
+  <line x1="558.8" y1="541" x2="558.8" y2="545" stroke="#afb8c1"/>
+  <line x1="570.6" y1="541" x2="570.6" y2="545" stroke="#afb8c1"/>
+  <line x1="582.4" y1="541" x2="582.4" y2="545" stroke="#afb8c1"/>
+  <line x1="594.1" y1="541" x2="594.1" y2="545" stroke="#afb8c1"/>
+  <line x1="605.9" y1="541" x2="605.9" y2="545" stroke="#afb8c1"/>
+  <line x1="617.6" y1="541" x2="617.6" y2="545" stroke="#afb8c1"/>
+  <line x1="629.4" y1="541" x2="629.4" y2="545" stroke="#afb8c1"/>
+  <line x1="641.2" y1="541" x2="641.2" y2="545" stroke="#afb8c1"/>
+  <line x1="652.9" y1="541" x2="652.9" y2="545" stroke="#afb8c1"/>
+  <line x1="664.7" y1="541" x2="664.7" y2="545" stroke="#afb8c1"/>
+  <line x1="676.5" y1="541" x2="676.5" y2="545" stroke="#afb8c1"/>
+  <line x1="688.2" y1="541" x2="688.2" y2="545" stroke="#afb8c1"/>
+  <line x1="700.0" y1="541" x2="700.0" y2="545" stroke="#afb8c1"/>
+  <rect x="311.8" y="512" width="30" height="24" fill="#2da44e"/>
+  <rect x="341.8" y="512" width="8" height="24" fill="#116329"/>
+  <rect x="349.8" y="512" width="5" height="24" fill="#424a53"/>
+  <path d="M311.8,504 l-4,-6 h8 z" fill="#1f2328"/>
+  <text class="s" x="300" y="558">physics steps run free; they wait only for the frame</text>
+  <text class="s" x="718" y="518">as gpu; the render thread wakes up</text>
+  <text class="s" x="718" y="533">only when a sensor is due</text>
+  <line x1="300" y1="104" x2="300" y2="546" stroke="#0969da" stroke-width="1.5" opacity="0.7">
+    <animate attributeName="x1" values="300;700" dur="5s" repeatCount="indefinite"/>
+    <animate attributeName="x2" values="300;700" dur="5s" repeatCount="indefinite"/>
+  </line>
+  <text class="s" x="24" y="590">Stock Gazebo: one system on the Render event makes the Sensors system wake the render thread at every physics step, so the world steps only as fast as the render thread.</text>
+  <text class="s" x="24" y="606">On demand (gz-sim PR #4405): the plugin asks for a frame only when one of its sensors is due, so the steps in between don't wait.</text>
+</svg>

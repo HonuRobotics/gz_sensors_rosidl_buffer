@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Three paths of a sensor frame from Gazebo to a ROS 2 subscriber</title>
+  <desc>Gazebo sensors with ros_gz_bridge read the frame back to the CPU and send it through two processes; the cpu mode reads it back and publishes it once from the render thread; the gpu mode packs it on the GPU into accelerator storage, so it never goes through the CPU.</desc>
+  <style>
+    .card { fill: #ffffff; stroke: #d0d7de; }
+    .gpu { fill: #dafbe1; stroke: #2da44e; }
+    .cpu { fill: #f6f8fa; stroke: #8c959f; }
+    .t { font-size: 13px; fill: #1f2328; }
+    .s { font-size: 11px; fill: #59636e; }
+    .lane { font-size: 14px; font-weight: 600; fill: #1f2328; }
+    .note { font-size: 12px; fill: #59636e; }
+    .arrow { stroke: #8c959f; stroke-width: 1.5; fill: none; marker-end: url(#a); }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8c959f"/>
+    </marker>
+  </defs>
+  <rect class="card" x="0.5" y="0.5" width="959" height="469" rx="10"/>
+
+  <!-- legend -->
+  <rect class="gpu" x="24" y="18" width="16" height="12" rx="3"/>
+  <text class="s" x="46" y="28">GPU memory</text>
+  <rect class="cpu" x="136" y="18" width="16" height="12" rx="3"/>
+  <text class="s" x="158" y="28">CPU memory</text>
+  <rect x="250" y="18" width="12" height="12" rx="2" fill="#2da44e"/>
+  <text class="s" x="268" y="28">a frame (on the GPU)</text>
+  <rect x="392" y="18" width="12" height="12" rx="2" fill="#6e7781"/>
+  <text class="s" x="410" y="28">a frame (on the CPU)</text>
+
+  <!-- lane 1: Gazebo sensors + ros_gz_bridge -->
+  <text class="lane" x="24" y="66">Gazebo sensors + ros_gz_bridge</text>
+  <text class="note" x="936" y="66" text-anchor="end">read back · serialized twice · two processes</text>
+  <rect class="gpu" x="24" y="80" width="150" height="56" rx="8"/>
+  <text class="t" x="99" y="104" text-anchor="middle">render</text>
+  <text class="s" x="99" y="121" text-anchor="middle">Gazebo sensor</text>
+  <rect class="cpu" x="210" y="80" width="150" height="56" rx="8"/>
+  <text class="t" x="285" y="104" text-anchor="middle">read back</text>
+  <text class="s" x="285" y="121" text-anchor="middle">GPU → CPU copy</text>
+  <rect class="cpu" x="396" y="80" width="150" height="56" rx="8"/>
+  <text class="t" x="471" y="104" text-anchor="middle">gz-transport</text>
+  <text class="s" x="471" y="121" text-anchor="middle">gz.msgs, serialize, send</text>
+  <rect class="cpu" x="582" y="80" width="150" height="56" rx="8"/>
+  <text class="t" x="657" y="104" text-anchor="middle">ros_gz_bridge</text>
+  <text class="s" x="657" y="121" text-anchor="middle">convert, publish</text>
+  <rect class="cpu" x="768" y="80" width="168" height="56" rx="8"/>
+  <text class="t" x="852" y="104" text-anchor="middle">subscriber</text>
+  <text class="s" x="852" y="121" text-anchor="middle">gets CPU bytes</text>
+  <path class="arrow" d="M174,108 H208"/>
+  <path class="arrow" d="M360,108 H394"/>
+  <path class="arrow" d="M546,108 H580"/>
+  <path class="arrow" d="M732,108 H766"/>
+
+  <!-- lane 2: cpu mode -->
+  <text class="lane" x="24" y="196">gz_sensors_rosidl_buffer, cpu mode</text>
+  <text class="note" x="936" y="196" text-anchor="end">read back · published once, from the render thread</text>
+  <rect class="gpu" x="24" y="210" width="150" height="56" rx="8"/>
+  <text class="t" x="99" y="234" text-anchor="middle">render</text>
+  <text class="s" x="99" y="251" text-anchor="middle">in the plugin</text>
+  <rect class="cpu" x="210" y="210" width="150" height="56" rx="8"/>
+  <text class="t" x="285" y="234" text-anchor="middle">read back</text>
+  <text class="s" x="285" y="251" text-anchor="middle">GPU → CPU copy</text>
+  <rect class="cpu" x="396" y="210" width="150" height="56" rx="8"/>
+  <text class="t" x="471" y="234" text-anchor="middle">publish</text>
+  <text class="s" x="471" y="251" text-anchor="middle">CPU rosidl::Buffer</text>
+  <rect class="cpu" x="768" y="210" width="168" height="56" rx="8"/>
+  <text class="t" x="852" y="234" text-anchor="middle">subscriber</text>
+  <text class="s" x="852" y="251" text-anchor="middle">gets CPU bytes</text>
+  <path class="arrow" d="M174,238 H208"/>
+  <path class="arrow" d="M360,238 H394"/>
+  <path class="arrow" d="M546,238 H766"/>
+  <text class="s" x="657" y="230" text-anchor="middle">no gz-transport, no bridge</text>
+
+  <!-- lane 3: gpu mode -->
+  <text class="lane" x="24" y="326">gz_sensors_rosidl_buffer, gpu mode</text>
+  <text class="note" x="936" y="326" text-anchor="end">never goes through the CPU</text>
+  <rect class="gpu" x="24" y="340" width="150" height="56" rx="8"/>
+  <text class="t" x="99" y="364" text-anchor="middle">render</text>
+  <text class="s" x="99" y="381" text-anchor="middle">in the plugin</text>
+  <rect class="gpu" x="210" y="340" width="150" height="56" rx="8"/>
+  <text class="t" x="285" y="364" text-anchor="middle">pack on the GPU</text>
+  <text class="s" x="285" y="381" text-anchor="middle">pixels → message bytes</text>
+  <rect class="gpu" x="396" y="340" width="150" height="56" rx="8"/>
+  <text class="t" x="471" y="364" text-anchor="middle">publish</text>
+  <text class="s" x="471" y="381" text-anchor="middle">cuda_buffer / qc_buffer</text>
+  <rect class="gpu" x="768" y="340" width="168" height="56" rx="8"/>
+  <text class="t" x="852" y="364" text-anchor="middle">subscriber on the GPU</text>
+  <text class="s" x="852" y="381" text-anchor="middle">reads the bytes in place</text>
+  <path class="arrow" d="M174,368 H208"/>
+  <path class="arrow" d="M360,368 H394"/>
+  <path class="arrow" d="M546,368 H766"/>
+  <text class="s" x="657" y="360" text-anchor="middle">a handle, not the bytes</text>
+
+  <text class="note" x="24" y="438">A subscriber that only takes CPU messages (RViz, for instance) still works in the gpu mode: it receives a CPU copy.</text>
+  <text class="note" x="24" y="456">Same topics, message types and data as Gazebo's sensors through ros_gz_bridge: sensor_msgs/Image (rgb8, 32FC1) and PointCloud2.</text>
+
+  <!-- frames: lane 1 stops at every stage; it turns gray once read back -->
+  <g>
+    <rect x="-6" y="-6" width="12" height="12" rx="2" fill="#2da44e">
+      <animateMotion dur="6s" repeatCount="indefinite" calcMode="linear"
+        keyPoints="0;0.26;0.26;0.52;0.52;0.78;0.78;1;1" keyTimes="0;0.12;0.25;0.37;0.5;0.62;0.75;0.87;1"
+        path="M99,148 H285 H471 H657 H852"/>
+      <animate attributeName="fill" dur="6s" repeatCount="indefinite" calcMode="discrete"
+        values="#2da44e;#6e7781;#6e7781" keyTimes="0;0.12;1"/>
+    </rect>
+  </g>
+  <!-- lane 2: one stop at read back -->
+  <g>
+    <rect x="-6" y="-6" width="12" height="12" rx="2" fill="#2da44e">
+      <animateMotion dur="6s" repeatCount="indefinite" calcMode="linear"
+        keyPoints="0;0.249;0.249;0.497;0.497;1;1" keyTimes="0;0.12;0.25;0.37;0.5;0.62;1"
+        path="M99,278 H285 H471 H852"/>
+      <animate attributeName="fill" dur="6s" repeatCount="indefinite" calcMode="discrete"
+        values="#2da44e;#6e7781;#6e7781" keyTimes="0;0.12;1"/>
+    </rect>
+  </g>
+  <!-- lane 3: straight through, green all the way -->
+  <g>
+    <rect x="-6" y="-6" width="12" height="12" rx="2" fill="#2da44e">
+      <animateMotion dur="6s" repeatCount="indefinite" calcMode="linear"
+        keyPoints="0;1;1" keyTimes="0;0.4;1" path="M99,408 H852"/>
+    </rect>
+  </g>
+</svg>

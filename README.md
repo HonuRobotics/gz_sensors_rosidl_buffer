@@ -7,6 +7,8 @@ accelerator memory (`cuda_buffer` on NVIDIA, `qc_buffer` on Qualcomm): a subscri
 same accelerator, a neural network for instance, reads them in place, and no frame goes
 through the CPU.
 
+![Three paths of a sensor frame from Gazebo to a ROS 2 subscriber](docs/paths.svg)
+
 | Package | What it is |
 |---|---|
 | `gz_sensors_rosidl_buffer` | The Gazebo system `gz_sensors_rosidl_buffer::RosidlBufferSensors` |
@@ -40,6 +42,10 @@ A sensor with a `<parent>` link moves with it, and its pose is published in `/tf
   `qc_buffer` each row of a message must be a multiple of 64 bytes (the storage is imported
   into GL as a dma-buf): camera widths that are multiples of 64 pixels, lidars with a
   multiple of 8 samples.
+
+What the `gpu` mode does with each frame, in Gazebo's render thread:
+
+![The gpu mode, for each frame, in Gazebo's render thread](docs/gpu_mode.svg)
 
 ## Build
 
@@ -216,6 +222,79 @@ plugin:
 - `<hook_render>` subscribes to the render event, as `gz_sensors_rosidl_buffer` does,
   without publishing anything: the cost of the subscription alone (with it the Sensors
   system updates the scene at every step).
+
+## Real time factor
+
+How much each path slows the simulation down, with 1 to 16 sensors of a kind in an empty
+world, and in a packing cell (a warehouse with a belt, an arm, products and 3 cameras).
+The simulation steps at 1 ms and runs as fast as it can up to real time: a real time factor
+of 1.00 means the sensors cost nothing to the simulation.
+
+![What each column measures: the render thread over one camera period](docs/columns.svg)
+
+| Column | Gazebo | Frames reach ROS 2 through | Render thread runs |
+|---|---|---|---|
+| **bridge** | stock | Gazebo sensors, gz-transport and `ros_gz_bridge` | when a sensor is due |
+| **hook alone** | stock | the same, plus a system on the Render event that does nothing (`<hook_render>` of the probe) | at every physics step |
+| **cpu** | stock | this plugin, `cpu` mode | at every physics step |
+| **gpu** | stock | this plugin, `gpu` mode (`cuda_buffer`) | at every physics step |
+| **cpu, on demand** | with gz-sim PR 4405 | this plugin, `cpu` mode | when a sensor is due |
+| **gpu, on demand** | with gz-sim PR 4405 | this plugin, `gpu` mode (`cuda_buffer`) | when a sensor is due |
+
+"hook alone" separates the two costs of stock Gazebo: it drops as the `cpu` mode does, so
+that drop comes from the render thread running at every step, not from the frames. With on
+demand rendering only the cost of the frames is left: reading them back to the CPU for
+`cpu`, almost nothing for `gpu`.
+
+Measured on a workstation (NVIDIA RTX 3080, Intel i7-12700K), gz-sim 11.0.0~pre3, Fast
+DDS with shared memory. A ROS 2 node subscribes to every topic; all messages were
+delivered in every run. Each sensor count is one run of 20 s (about ±0.05); the packing
+cell is the mean of 3 runs of 30 s.
+
+**Cameras, 1280x720 at 30 Hz**
+
+| Cameras | bridge | hook alone | cpu | gpu | cpu, on demand | gpu, on demand |
+|---|---|---|---|---|---|---|
+| 1 | 0.99 | 0.92 | 0.89 | 0.99 | 1.00 | 1.00 |
+| 2 | 0.99 | 0.81 | 0.79 | 0.97 | 1.00 | 1.00 |
+| 4 | 0.99 | 0.65 | 0.64 | 0.88 | 1.00 | 1.00 |
+| 8 | 0.92 | 0.50 | 0.48 | 0.77 | 0.98 | 1.00 |
+| 16 | 0.48 | 0.34 | 0.32 | 0.63 | 0.59 | 1.00 |
+
+**RGB-D cameras, 640x480 at 30 Hz** (image, depth and point cloud)
+
+| RGB-D cameras | bridge | cpu | gpu | cpu, on demand | gpu, on demand |
+|---|---|---|---|---|---|
+| 1 | 1.00 | 0.88 | 1.00 | 1.00 | 1.00 |
+| 2 | 1.00 | 0.77 | 1.00 | 1.00 | 1.00 |
+| 4 | 1.00 | 0.61 | 0.94 | 1.00 | 1.00 |
+| 8 | 0.77 | 0.43 | 0.85 | 0.86 | 1.00 |
+| 16 | 0.37 | 0.28 | 0.72 | 0.44 | 1.00 |
+
+**Lidars, 16x1800 rays at 10 Hz**
+
+| Lidars | bridge | cpu | gpu | cpu, on demand | gpu, on demand |
+|---|---|---|---|---|---|
+| 1 | 1.00 | 0.99 | 1.00 | 1.00 | 1.00 |
+| 2 | 1.00 | 0.98 | 1.00 | 1.00 | 1.00 |
+| 4 | 1.00 | 0.94 | 1.00 | 1.00 | 1.00 |
+| 8 | 1.00 | 0.89 | 1.00 | 1.00 | 1.00 |
+| 16 | 1.00 | 0.78 | 0.96 | 1.00 | 1.00 |
+
+**Packing cell, 3 cameras 640x480 at 30 Hz**
+
+| | bridge | cpu | gpu | cpu, on demand | gpu, on demand |
+|---|---|---|---|---|---|
+| Real time factor | 1.00 | 0.78 | 0.98 | 1.00 | 1.00 |
+| CPU cores (Gazebo + bridge) | 0.94 | 0.73 | 0.69 | 0.86 | 0.63 |
+
+CPU cores used by Gazebo (and the bridge, for bridge), at 16 sensors:
+
+| 16 of | bridge | hook alone | cpu | gpu | cpu, on demand | gpu, on demand |
+|---|---|---|---|---|---|---|
+| Cameras | 1.76 | 1.20 | 0.79 | 0.62 | 1.13 | 0.89 |
+| RGB-D cameras | 1.54 | | 0.83 | 0.69 | 1.10 | 0.81 |
+| Lidars | 0.55 | | 0.43 | 0.35 | 0.49 | 0.29 |
 
 ## Troubleshooting
 

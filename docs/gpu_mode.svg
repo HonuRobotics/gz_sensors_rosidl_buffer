@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>The gpu mode, for each frame, in Gazebo's render thread</title>
+  <desc>The Sensors system emits the render event; the plugin renders each sensor that is due, converts the rendered texture into message bytes with one GL draw, and the bytes land in cuda_buffer (copied GPU to GPU through CUDA-GL interop) or qc_buffer (a dma-buf the draw writes directly). The message published carries a handle to them.</desc>
+  <style>
+    .card { fill: #ffffff; stroke: #d0d7de; }
+    .zone { fill: #f6f8fa; stroke: #d0d7de; stroke-dasharray: 4 3; }
+    .gpu { fill: #dafbe1; stroke: #2da44e; }
+    .cpu { fill: #ffffff; stroke: #8c959f; }
+    .t { font-size: 13px; fill: #1f2328; }
+    .b { font-size: 13px; font-weight: 600; fill: #1f2328; }
+    .s { font-size: 11px; fill: #59636e; }
+    .z { font-size: 12px; font-weight: 600; fill: #59636e; }
+    .arrow { stroke: #8c959f; stroke-width: 1.5; fill: none; marker-end: url(#a); }
+      </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8c959f"/>
+    </marker>
+  </defs>
+  <rect class="card" x="0.5" y="0.5" width="959" height="429" rx="10"/>
+
+  <!-- Gazebo server, render thread -->
+  <rect class="zone" x="16" y="16" width="928" height="286" rx="10"/>
+  <text class="z" x="30" y="36">Gazebo server · render thread · each frame</text>
+
+  <rect class="cpu" x="30" y="52" width="190" height="62" rx="8"/>
+  <text class="b" x="125" y="76" text-anchor="middle">Sensors system</text>
+  <text class="s" x="125" y="94" text-anchor="middle">emits events::Render</text>
+  <path class="arrow" d="M220,83 H262"/>
+  <rect class="cpu" x="264" y="52" width="230" height="62" rx="8"/>
+  <text class="b" x="379" y="76" text-anchor="middle">RosidlBufferSensors</text>
+  <text class="s" x="379" y="94" text-anchor="middle">each sensor due at its &lt;rate&gt;</text>
+  <text class="s" x="520" y="76">poses of the sensors in /tf_static</text>
+  <text class="s" x="520" y="94">(parent link → sensor frame)</text>
+
+  <path class="arrow" d="M300,114 C300,132 125,124 125,140"/>
+
+  <rect class="gpu" x="30" y="142" width="190" height="72" rx="8"/>
+  <text class="b" x="125" y="166" text-anchor="middle">render</text>
+  <text class="s" x="125" y="184" text-anchor="middle">Ogre 2 camera, depth</text>
+  <text class="s" x="125" y="199" text-anchor="middle">camera or GPU lidar</text>
+  <path class="arrow" d="M220,178 H262"/>
+  <rect class="gpu" x="264" y="142" width="230" height="72" rx="8"/>
+  <text class="b" x="379" y="166" text-anchor="middle">rendered texture</text>
+  <text class="s" x="379" y="184" text-anchor="middle">color RGBA8 · depth RGBA32UI</text>
+  <text class="s" x="379" y="199" text-anchor="middle">lidar RGBA32F (range, intensity)</text>
+  <path class="arrow" d="M494,178 H536"/>
+  <rect class="gpu" x="538" y="142" width="392" height="72" rx="8"/>
+  <text class="b" x="734" y="166" text-anchor="middle">pack: one GL draw per message</text>
+  <text class="s" x="734" y="184" text-anchor="middle">each texel = 4 bytes of the message, a texel row = a message row</text>
+  <text class="s" x="734" y="199" text-anchor="middle">rgb8 · 32FC1 depth · PointCloud2 points (x, y, z, intensity, ring: 24 B)</text>
+
+  <!-- two storages -->
+  <path class="arrow" d="M640,214 V240"/>
+  <path class="arrow" d="M830,214 V240"/>
+  <rect class="gpu" x="538" y="242" width="194" height="48" rx="8"/>
+  <text class="t" x="635" y="262" text-anchor="middle">cuda_buffer (NVIDIA)</text>
+  <text class="s" x="635" y="279" text-anchor="middle">CUDA-GL interop, GPU → GPU copy</text>
+  <rect class="gpu" x="744" y="242" width="186" height="48" rx="8"/>
+  <text class="t" x="837" y="262" text-anchor="middle">qc_buffer (Qualcomm)</text>
+  <text class="s" x="837" y="279" text-anchor="middle">the draw writes its dma-buf</text>
+
+  <text class="s" x="30" y="250">The first frame of each sensor is also read back</text>
+  <text class="s" x="30" y="266">and compared byte by byte with the packed one.</text>
+
+  <!-- publish and subscribers -->
+  <path class="arrow" d="M635,290 C635,310 700,306 712,324"/>
+  <path class="arrow" d="M837,290 C837,310 770,306 756,324"/>
+  <rect class="cpu" x="538" y="326" width="392" height="44" rx="8"/>
+  <text class="t" x="734" y="345" text-anchor="middle">rclcpp publish: sensor_msgs with a rosidl::Buffer</text>
+  <text class="s" x="734" y="361" text-anchor="middle">the message carries a handle to the bytes, not the bytes</text>
+  <path class="arrow" d="M538,348 H470"/>
+  <rect class="gpu" x="232" y="320" width="236" height="44" rx="8"/>
+  <text class="t" x="350" y="339" text-anchor="middle">subscriber on the same GPU</text>
+  <text class="s" x="350" y="355" text-anchor="middle">a CUDA kernel or a neural network, in place</text>
+  <rect class="cpu" x="232" y="372" width="236" height="44" rx="8"/>
+  <text class="t" x="350" y="391" text-anchor="middle">subscriber on the CPU</text>
+  <text class="s" x="350" y="407" text-anchor="middle">RViz, a logger: gets a CPU copy</text>
+  <path class="arrow" d="M538,360 C505,360 505,394 470,394"/>
+
+</svg>
