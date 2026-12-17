@@ -118,6 +118,8 @@ if(BUILD_TESTING)
   target_compile_definitions(test_plugin PRIVATE
     PLUGIN_PATH="$<TARGET_FILE:${PROJECT_NAME}-system>")
   add_dependencies(test_plugin ${PROJECT_NAME}-system)
+  ament_add_gtest(test_range_noise test/test_range_noise.cpp)
+  target_include_directories(test_range_noise PRIVATE src)
 endif()
 ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/${PROJECT_NAME}.dsv.in")
 ament_package()

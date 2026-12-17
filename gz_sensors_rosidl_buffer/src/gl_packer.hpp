@@ -20,13 +20,18 @@
 #include <string>
 #include <vector>
 
+#include "range_noise.hpp"
+
 namespace gz_sensors_rosidl_buffer
 {
 
-/// Angles of a lidar's rays: first ray and step, horizontal and vertical.
+/// Angles of a lidar's rays: first ray and step, horizontal and vertical; and the noise
+/// of its ranges, with the seed of the frame.
 struct LidarGeometry
 {
   float angle_min = 0, angle_step = 0, vertical_min = 0, vertical_step = 0;
+  RangeNoise noise;
+  uint32_t seed = 0;
 };
 
 /// Turns what Gazebo renders into the bytes of a ROS message, on the GPU.
@@ -47,7 +52,8 @@ struct LidarGeometry
 ///   kCloudFromDepth  same texture -> PointCloud2 points x, y, z (float32, the
 ///                    texture's own bits) and rgb (bytes B, G, R, 0), 16 bytes.
 ///   kCloudFromRays   GPU lidar texture (RGBA32F: range, intensity) -> PointCloud2
-///                    points x, y, z, intensity (float32), ring (uint16), 24 bytes.
+///                    points x, y, z, intensity (float32), ring (uint16), 24 bytes;
+///                    with the lidar's range noise (range_noise.hpp), if it has one.
 ///   kMono16FromThermal  thermal camera texture (R16_UNORM: temperature / resolution)
 ///                    -> mono16, 2 bytes/pixel (little endian).
 ///   kMono8FromThermal   thermal camera texture (R8_UNORM) -> mono8, 1 byte/pixel.
@@ -121,7 +127,8 @@ private:
   struct Program
   {
     unsigned int id = 0;
-    int src = -1, size = -1, flip = -1, rays = -1, overlay = -1;
+    int src = -1, size = -1, flip = -1, rays = -1, overlay = -1, noise = -1, limits = -1,
+      seed = -1;
   };
 
   unsigned int framebuffer_for(unsigned int texture);

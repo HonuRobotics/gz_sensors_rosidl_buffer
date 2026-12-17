@@ -155,6 +155,32 @@ CPU memory: in the `gpu` mode that ring alone is read back from the GPU (8 bytes
 5.8 kB a frame for 720 rays), while the lidar's point cloud stays on the GPU.
 `<scan_topic>` changes its topic.
 
+### Noise
+
+A sensor takes SDF's `<noise>`, Gaussian only, where Gazebo's sensors have one, and gets
+it as they do:
+
+```xml
+<noise type="gaussian">
+  <mean>0</mean>
+  <stddev>0.01</stddev>
+</noise>
+```
+
+| Sensor | Noise on | How (as in Gazebo) |
+|---|---|---|
+| `<camera>` | the image (color, 0 to 1) | gz-rendering's Gaussian noise render pass: a sample `z` per pixel, `sign(z) * abs(z)^2.1` added to R, G and B |
+| `<rgbd_camera>`, `<depth_camera>` | the depth and the points (meters); an RGB-D camera's color gets `abs(z)^2.1` too | the depth camera's Gaussian noise render pass: a sample per pixel added to the point's x, y and z |
+| `<lidar>` | the ranges (meters) of the point cloud and the LaserScan | gz-sensors' `Lidar::ApplyNoise`: range + bias + N(`mean`, `stddev`), rounded to `<precision>` if set, then clamped (NaN to `<far>`, finite ranges into `[near, far]`); `<bias_mean>`, `<bias_stddev>` (the bias is drawn once, with a random sign) |
+| the others | no noise in Gazebo: `<noise>` is ignored, with a warning | |
+
+The cameras' noise is gz-rendering's own render pass, in the texture both modes read, so
+the `cpu` and `gpu` modes publish the same noisy frame. gz-sensors adds a lidar's noise on
+the CPU, after the read back; here its samples are a hash of the ray and the frame,
+computed with the same operations by the conversion shader in the `gpu` mode and on the CPU
+in the `cpu` mode (`range_noise.hpp`), so the lidar's point cloud stays on the GPU. Like
+Gazebo, a camera with a zero `mean` and `stddev` gets no noise pass.
+
 ## Modes
 
 - `cpu`: each frame is read back to the CPU, as Gazebo's sensors do, and published in CPU
