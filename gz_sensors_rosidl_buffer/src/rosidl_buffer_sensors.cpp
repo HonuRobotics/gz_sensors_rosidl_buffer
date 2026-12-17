@@ -444,6 +444,15 @@ public:
     }
     tf_static_.reset();
     node_.reset();
+    // Ogre2WideAngleCamera's destructor destroys its Ogre workspaces, which are gone
+    // once Gazebo has shut the render engine down at exit (a crash): leave those cameras
+    // to the scene, which owns them.
+    for (auto & s : sensors_) {
+      if (s->wide) {
+        static auto * kept = new std::vector<gz::rendering::WideAngleCameraPtr>();
+        kept->push_back(std::move(s->wide));
+      }
+    }
     if (owns_context_ && rclcpp::ok()) {
       rclcpp::shutdown();
     }
