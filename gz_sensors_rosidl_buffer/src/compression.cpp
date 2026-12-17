@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <ctime>
 #include <exception>
 #include <stdexcept>
 #include <sstream>
@@ -44,6 +45,14 @@ using Clock = std::chrono::steady_clock;
 uint64_t micros(Clock::duration d)
 {
   return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(d).count());
+}
+
+/// The calling thread's CPU time, microseconds.
+uint64_t thread_cpu_us()
+{
+  timespec t{};
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+  return static_cast<uint64_t>(t.tv_sec) * 1000000u + static_cast<uint64_t>(t.tv_nsec) / 1000u;
 }
 
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
@@ -252,6 +261,7 @@ Channel::Channel(std::string name, std::unique_ptr<Encoder> encoder, std::unique
 void Channel::run(Input && in)
 {
   const auto t0 = Clock::now();
+  const uint64_t cpu0 = thread_cpu_us();
   try {
     payload_.clear();
     std::string format;
@@ -261,6 +271,7 @@ void Channel::run(Input && in)
     sink_->publish(in, std::move(payload_), format);
     payload_ = std::vector<uint8_t>();
     const double copy_ms = in.copy_ms();
+    stats_.cpu_us += thread_cpu_us() - cpu0;
     stats_.published++;
     stats_.bytes_in += in.size();
     stats_.bytes_out += out_bytes;
@@ -291,8 +302,8 @@ void Channel::run(Input && in)
 
 std::string Channel::report()
 {
-  const uint64_t now[6] = {stats_.published, stats_.dropped, stats_.encode_us, stats_.copy_us,
-    stats_.latency_us, stats_.post_ns};
+  const uint64_t now[7] = {stats_.published, stats_.dropped, stats_.encode_us, stats_.copy_us,
+    stats_.latency_us, stats_.post_ns, stats_.cpu_us};
   const uint64_t posted = stats_.posted;
   const uint64_t bytes[2] = {stats_.bytes_in, stats_.bytes_out};
   const uint64_t n = now[0] - reported_[0];
@@ -308,6 +319,7 @@ std::string Channel::report()
     if (now[3] != reported_[3]) {
       m << " + copy to CPU " << (now[3] - reported_[3]) / 1000.0 / n << " ms";
     }
+    m << " (worker CPU " << (now[6] - reported_[6]) / 1000.0 / n << " ms)";
     m << ", post to publish " << (now[4] - reported_[4]) / 1000.0 / n << " ms, ratio 1:"
       << static_cast<double>(bytes[0] - reported_bytes_[0]) /
       std::max<uint64_t>(1, bytes[1] - reported_bytes_[1]);
@@ -317,7 +329,7 @@ std::string Channel::report()
       " us a frame posting";
   }
   reported_posted_ = posted;
-  std::copy(now, now + 6, reported_);
+  std::copy(now, now + 7, reported_);
   std::copy(bytes, bytes + 2, reported_bytes_);
   return m.str();
 }

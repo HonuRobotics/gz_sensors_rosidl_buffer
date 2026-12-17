@@ -28,6 +28,18 @@
 // it right. A mono16 image is always PNG (the transport's JPEG would scale it to 8 bits).
 // The JPEG encoder takes the RGB rows directly with libturbojpeg when the build has it
 // (TJPF_RGB: no RGB -> BGR pass), otherwise cv::imencode after cvtColor, the transport's way.
+//
+// The GPU encoder (nvjpeg_encoder.cpp, builds with cuda_buffer and CUDA::nvjpeg) writes the
+// same JPEGs with the same format strings from the frame in GPU memory: rgb8 and mono8 JPEG
+// only (PNG and mono16 are always the CPU's). Which encoder an output gets (<encoder>):
+//
+//   <encoder>  frames in (mode, storage)   JPEG rgb8 / mono8            PNG, mono16, labels
+//   auto       cuda (gpu, cuda)            nvJPEG (CPU if unavailable)  CPU
+//   auto       cpu, qc                     CPU                          CPU
+//   gpu        cuda, or cpu (uploaded)     nvJPEG; without it: CPU,     CPU, with a note
+//                                          with a warning
+//   gpu        qc                          CPU, with a warning          CPU
+//   cpu        any                         CPU                          CPU
 
 #ifndef IMAGE_ENCODERS_HPP_
 #define IMAGE_ENCODERS_HPP_
@@ -45,16 +57,28 @@ namespace compression
 /// The encoder for images of `encoding` (rgb8, mono8, mono16) with these settings; null,
 /// with the reason in `why_not`, if there is none (32FC1 needs compressedDepth). `lossless`
 /// forces PNG (data images, e.g. a segmentation camera's labels map, whose values JPEG
-/// would change); `note` says when the settings were not taken as they are.
+/// would change). `frames` is where the raw frames are ("cpu", "cuda", "qc": the backend of
+/// the messages' buffers), which with settings.encoder picks the CPU or the GPU encoder (see
+/// the table above). `note` says when the settings were not taken as they are; `warn`
+/// that settings.encoder asked for the GPU and did not get it.
 std::unique_ptr<Encoder> make_image_encoder(
   const Settings & settings, const std::string & encoding, bool lossless,
-  std::string & why_not, std::string & note);
+  const std::string & frames, std::string & why_not, std::string & note, bool & warn);
 
 /// The CPU encoders themselves (for the tests; make_image_encoder picks one).
 std::unique_ptr<Encoder> make_jpeg_encoder(int quality, bool turbojpeg);
 std::unique_ptr<Encoder> make_png_encoder(int level);
 /// Whether this build has libturbojpeg.
 bool have_turbojpeg();
+
+/// The nvJPEG encoder of rgb8 or mono8 frames (any backend: a frame in CPU memory is
+/// uploaded first); null, with the reason in `why_not`, if this build has no nvJPEG, there
+/// is no CUDA device or the encoding is not one of those.
+std::unique_ptr<Encoder> make_nvjpeg_encoder(
+  int quality, const std::string & encoding,
+  std::string & why_not);
+/// Whether this build has nvJPEG (cuda_buffer and CUDA::nvjpeg).
+bool have_nvjpeg();
 
 }  // namespace compression
 }  // namespace gz_sensors_rosidl_buffer

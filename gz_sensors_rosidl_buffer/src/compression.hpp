@@ -46,11 +46,12 @@
 //               - A CPU encoder (device_input() false) reads the bytes with
 //                 Input::host_bytes(): the message's own memory in the cpu mode; in the gpu
 //                 mode a copy to the CPU, made in the worker thread (timed in the stats).
-//               - A GPU encoder (device_input() true; phases 3 and 4) reads Input::data()
-//                 in place through its backend, e.g. a cuda_buffer ReadHandle on its own
-//                 stream (cuda_buffer_backend::from_input_buffer(input.data(), stream)),
-//                 which waits on the producer's event on the GPU, and copies only the
-//                 result to the CPU.
+//               - A GPU encoder (device_input() true; nvjpeg_encoder.cpp) reads
+//                 Input::data() in place through its backend, e.g. a cuda_buffer ReadHandle
+//                 on its own stream (cuda_buffer_backend::from_input_buffer(input.data(),
+//                 stream)), which waits on the producer's event on the GPU, and copies only
+//                 the result to the CPU. It waits for its stream without spinning (a
+//                 blocking-sync event): the worker's CPU time is in the statistics.
 //   Sink      Makes the compressed message from the raw one's metadata (header; for clouds
 //             width, height, fields, point_step, ...) and the payload, and publishes it.
 //             It owns the publisher; subscribers() is what makes an output lazy.
@@ -205,6 +206,9 @@ struct Stats
   std::atomic<uint64_t> posted{0}, published{0}, dropped{0}, failed{0};
   std::atomic<uint64_t> bytes_in{0}, bytes_out{0};
   std::atomic<uint64_t> encode_us{0}, copy_us{0}, latency_us{0};  // sums
+  // The worker thread's CPU time in encode() and publish() (with the copy), a sum: below
+  // the wall time when the encoder waits (on the GPU, for a copy).
+  std::atomic<uint64_t> cpu_us{0};
   std::atomic<uint64_t> post_ns{0};  // the render thread's time in Pool::post, sum
 };
 
@@ -239,8 +243,8 @@ private:
   Input pending_;
   std::chrono::steady_clock::time_point pending_at_;
   bool logged_first_ = false;
-  uint64_t reported_[6] = {0, 0, 0, 0, 0, 0};  // published, dropped, encode, copy, latency,
-  // post (ns); and posted
+  uint64_t reported_[7] = {0, 0, 0, 0, 0, 0, 0};  // published, dropped, encode, copy,
+  // latency, post (ns), cpu; and posted
   uint64_t reported_bytes_[2] = {0, 0};
   uint64_t reported_posted_ = 0;
 };

@@ -224,24 +224,58 @@ std::unique_ptr<Encoder> make_png_encoder(int level)
   return std::make_unique<PngEncoder>(level);
 }
 
+#ifndef GZ_SENSORS_ROSIDL_BUFFER_HAVE_NVJPEG
+bool have_nvjpeg()
+{
+  return false;
+}
+
+std::unique_ptr<Encoder> make_nvjpeg_encoder(int, const std::string &, std::string & why_not)
+{
+  why_not = "this build has no nvJPEG (it needs cuda_buffer and CUDA::nvjpeg)";
+  return nullptr;
+}
+#endif
+
 std::unique_ptr<Encoder> make_image_encoder(
   const Settings & settings, const std::string & encoding, bool lossless,
-  std::string & why_not, std::string & note)
+  const std::string & frames, std::string & why_not, std::string & note, bool & warn)
 {
+  warn = false;
+  auto add_note = [&note](const std::string & n) {
+      note += (note.empty() ? "" : "; ") + n;
+    };
   if (encoding != "rgb8" && encoding != "mono8" && encoding != "mono16") {
     why_not = "the compressed transport has no lossless format for " + encoding +
       " (compressedDepth is not supported)";
     return nullptr;
   }
-  if (settings.encoder == "gpu") {
-    note = "no GPU image encoder in this build: the CPU one";
-  }
   if (settings.format == "png" || lossless || encoding == "mono16") {
     if (settings.format == "jpeg") {
-      note += std::string(note.empty() ? "" : "; ") + "png: " +
-        (encoding == "mono16" ? "mono16 is PNG only" : "a data image (JPEG would change it)");
+      add_note(std::string("png: ") +
+        (encoding == "mono16" ? "mono16 is PNG only" : "a data image (JPEG would change it)"));
+    }
+    if (settings.encoder == "gpu") {
+      add_note("PNG has no GPU encoder: the CPU one");
     }
     return make_png_encoder(settings.png_level);
+  }
+  // JPEG of rgb8 or mono8: nvJPEG when asked (gpu) or when the frames are on an NVIDIA GPU
+  // already (auto), so only the JPEG comes back to the CPU.
+  const bool gpu_wanted = settings.encoder == "gpu" ||
+    (settings.encoder == "auto" && frames == "cuda");
+  if (gpu_wanted) {
+    std::string why;
+    if (frames == "qc") {
+      why = "nvJPEG does not read qc buffers";
+    } else if (auto e = make_nvjpeg_encoder(settings.jpeg_quality, encoding, why)) {
+      if (frames == "cpu") {
+        add_note("each frame is uploaded to the GPU first");
+      }
+      return e;
+    }
+    warn = settings.encoder == "gpu";
+    add_note(why + ": the CPU encoder");
   }
   return make_jpeg_encoder(settings.jpeg_quality, true);
 }

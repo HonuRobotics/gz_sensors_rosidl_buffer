@@ -215,7 +215,7 @@ one by one.
   <format>jpeg</format>             <!-- jpeg | png -->
   <jpeg_quality>95</jpeg_quality>   <!-- 1 to 100; the transport's default -->
   <png_level>3</png_level>          <!-- 0 to 9; the transport's default -->
-  <encoder>auto</encoder>           <!-- auto | cpu | gpu (this build: the CPU) -->
+  <encoder>auto</encoder>           <!-- auto | cpu | gpu: see "Encoders" below -->
 </compression>
 <compression_threads>4</compression_threads>  <!-- in <plugin>: the encoders' threads -->
 ```
@@ -232,9 +232,67 @@ one by one.
 
 The files are standard JPEG (4:2:0, as OpenCV writes them) and PNG with the true colors, so
 any JPEG/PNG reader (a browser, Foxglove) shows them right; `bgr8` in the `format` tells
-the transport's decoder how to order the channels in memory. The JPEG is written straight
-from the RGB rows with libturbojpeg (without it, with OpenCV as the transport does), PNG
-with OpenCV.
+the transport's decoder how to order the channels in memory.
+
+#### Encoders
+
+Two encoders write the same files with the same `format` strings, so a subscriber cannot
+tell them apart:
+
+- **CPU**: JPEG straight from the RGB rows with libturbojpeg (without it, with OpenCV as the
+  transport does), PNG with OpenCV. Every mode and storage; in the `gpu` mode a worker first
+  copies the frame from the GPU.
+- **GPU, nvJPEG** (NVIDIA; built when the plugin has `cuda_buffer` and the CUDA toolkit's
+  nvJPEG, `CUDA::nvjpeg`; `-DGZ_SENSORS_ROSIDL_BUFFER_WITH_NVJPEG=OFF` leaves it out): JPEG
+  of `rgb8` and `mono8` from the frame where the `gpu` mode left it, in the `cuda_buffer`.
+  Only the JPEG (tens of kB) comes back to the CPU, not the frame. On a Jetson (Thor) the
+  color images go to the NVJPG hardware engine, which leaves the GPU to rendering; on
+  desktop GPUs (no such engine) nvJPEG's CUDA backend encodes them. PNG and `mono16` have
+  no GPU encoder.
+
+| `<encoder>` | `mode` / `storage` | JPEG (`rgb8`, `mono8`) | PNG, `mono16`, labels map |
+|---|---|---|---|
+| `auto` (default) | `gpu` / `cuda` | nvJPEG (the CPU if this build or machine has none) | CPU |
+| `auto` | `cpu`, or `gpu` / `qc` | CPU | CPU |
+| `gpu` | `gpu` / `cuda`, or `cpu` (each frame uploaded) | nvJPEG; without it the CPU, with a warning | CPU |
+| `gpu` | `gpu` / `qc` | CPU, with a warning (nvJPEG does not read qc buffers) | CPU |
+| `cpu` | any | CPU | CPU |
+
+The log says which one each topic got, e.g. `/camera/image/compressed (jpeg q95, nvJPEG
+hardware backend, gpu)`. `GZ_SENSORS_ROSIDL_BUFFER_NVJPEG_BACKEND=gpu` (or `hardware`) in
+the environment forces nvJPEG's backend, to compare them.
+
+The CPU and nvJPEG encoders in the `gpu` mode (`cuda`), N cameras of 1280 x 720 at 30 Hz, each
+with a `/compressed` subscriber only (JPEG q95; means of two 30 s runs; "worker CPU" is the
+worker thread's CPU time per frame, encode + publish, and "latency" the time from the render
+thread handing the frame over to the JPEG being published):
+
+| Machine | N | Encoder | Worker CPU / frame | Latency | Gazebo process CPU | Real time factor |
+|---|---|---|---|---|---|---|
+| i7-12700K + RTX 3080 | 1 | CPU (copy + libturbojpeg) | 1.57 ms | 2.3 ms | 0.35 cores | 1.00 |
+| | 1 | nvJPEG (CUDA backend) | 0.34 ms | 0.93 ms | 0.31 cores | 1.00 |
+| | 4 | CPU | 1.54 ms | 2.3 ms | 0.57 cores | 0.87 |
+| | 4 | nvJPEG | 0.36 ms | 1.1 ms | 0.47 cores | 0.85 |
+| | 16 | CPU | 1.63 ms | 2.4 ms | 1.09 cores | 0.57 |
+| | 16 | nvJPEG | 0.28 ms | 0.91 ms | 0.72 cores | 0.60 |
+| Jetson Thor | 1 | CPU | 8.2 ms | 10 ms | 0.58 cores | 0.92 |
+| | 1 | nvJPEG, NVJPG hardware (default) | 0.37 ms | 5.0 ms | 0.36 cores | 0.92 |
+| | 1 | nvJPEG, CUDA backend | 0.46 ms | 2.9 ms | 0.36 cores | 0.92 |
+| | 4 | CPU | 8.0 ms | 9.6 ms | 1.18 cores | 0.67 |
+| | 4 | nvJPEG, NVJPG hardware | 0.26 ms | 5.4 ms | 0.56 cores | 0.66 |
+| | 4 | nvJPEG, CUDA backend | 0.31 ms | 5.2 ms | 0.56 cores | 0.66 |
+| | 16 | CPU | 7.7 ms | 8.5 ms | 2.10 cores | 0.36 |
+| | 16 | nvJPEG, NVJPG hardware | 0.21 ms | 3.5 ms | 0.81 cores | 0.35 |
+| | 16 | nvJPEG, CUDA backend | 0.27 ms | 1.6 ms | 0.82 cores | 0.36 |
+
+The same files (about 35 kB, 1:77, at 720p; PSNR 52.7 to 52.9 dB on the example camera, as the
+CPU's 52.5). nvJPEG takes the encoding off the CPU: 4 to 6 times less worker CPU on the
+i7-12700K and 20 to 37 times less on the Thor, which saves 1.3 cores there with 16 cameras,
+and the frame (2.7 MB) is no longer copied to the CPU. The latency is 2 to 2.6 times shorter
+(RTX 3080) and 1.8 to 5 times (Thor). The real time factor does not change: with several 720p
+cameras it is the rendering that limits it. On the Thor the NVJPG engine's latency is higher
+than the CUDA backend's, but it leaves the GPU to rendering and inference;
+`GZ_SENSORS_ROSIDL_BUFFER_NVJPEG_BACKEND=gpu` chooses the other.
 
 How it runs:
 
@@ -246,11 +304,13 @@ How it runs:
   on: per output one frame waits at most, and a newer frame replaces it (the older one is
   dropped and counted), so a slow encoder falls behind by whole frames and the messages of
   a topic stay in order. The workers encode and publish.
-- **In the `gpu` mode** the frame stays on the GPU for the raw subscribers; a compressed
-  subscriber makes a worker copy that frame to the CPU (a pinned buffer, its own CUDA
-  stream, waiting on the frame's event on the GPU) and encode it there.
+- **In the `gpu` mode** the frame stays on the GPU for the raw subscribers. With nvJPEG a
+  worker encodes it there (its own CUDA stream, after the frame's event on the GPU) and
+  brings back only the JPEG; for a CPU encoder a worker copies the frame to the CPU (a
+  pinned buffer, its own CUDA stream, the same wait) and encodes it there.
 - `<log_timing>` also logs, per compressed topic, the frames published and dropped, the
-  encode and copy times and the compression ratio.
+  encode and copy times, the worker's CPU time per frame (below the encode time when it
+  waits on the GPU) and the compression ratio.
 
 The example world's images with a compressed subscriber each (`format` jpeg, the defaults;
 encode time per frame in a worker; decoded by `compressed_image_transport` and compared
@@ -347,6 +407,8 @@ What the `gpu` mode does with each frame, in Gazebo's render thread:
   (`gz_sim_vendor`, `gz_rendering_vendor`, ...) and `vision_msgs` (the bounding box
   camera's boxes), OpenCV and libturbojpeg (the compressed images), `point_cloud_interfaces`
   and `cloudini_lib` (the `/cloudini` point clouds). rosdep installs them.
+- Optional, with `cuda_buffer`: nvJPEG (part of the CUDA toolkit and of JetPack), the GPU
+  JPEG encoder of the compressed images.
 - For the `gpu` mode, at least one accelerator storage from
   [rosidl_buffer_backends](https://github.com/ros2/rosidl_buffer_backends):
   - `cuda_buffer`, for NVIDIA GPUs: also the CUDA toolkit (`nvcc`, `cudart`);
@@ -411,7 +473,9 @@ colcon test-result --verbose
 The tests load the system and check its interfaces, and encode images and decode them with
 `compressed_image_transport`'s own subscriber (PSNR of at least 40 dB for JPEG quality 95,
 PNG exact; skipped without that transport); they need no GPU (with `cuda_buffer` and a
-CUDA device, one also copies a `cuda_buffer` image to the CPU as the encoders do).
+CUDA device, one also copies a `cuda_buffer` image to the CPU as the encoders do, and with
+nvJPEG its encoder's JPEGs, from `cuda_buffer` images written just before, are decoded and
+compared with the CPU encoder's: same `format`, PSNR and size).
 
 The tests also run the ROS 2 linters (`ament_lint_common`: copyright, cpplint,
 uncrustify, lint_cmake, xmllint, flake8, pep257) on the three packages, with 100-column

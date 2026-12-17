@@ -118,6 +118,16 @@ if(cuda_buffer_FOUND)
   target_compile_definitions(${PROJECT_NAME}-compression PRIVATE
     GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
   target_link_libraries(${PROJECT_NAME}-compression PUBLIC cuda_buffer::cuda_buffer CUDA::cudart)
+  # The GPU JPEG encoder (nvJPEG, in the CUDA toolkit and in JetPack), optional.
+  option(GZ_SENSORS_ROSIDL_BUFFER_WITH_NVJPEG "nvJPEG for the compressed images" ON)
+  if(GZ_SENSORS_ROSIDL_BUFFER_WITH_NVJPEG AND TARGET CUDA::nvjpeg)
+    target_sources(${PROJECT_NAME}-compression PRIVATE src/nvjpeg_encoder.cpp)
+    target_compile_definitions(${PROJECT_NAME}-compression PUBLIC
+      GZ_SENSORS_ROSIDL_BUFFER_HAVE_NVJPEG)
+    target_link_libraries(${PROJECT_NAME}-compression PUBLIC CUDA::nvjpeg)
+  else()
+    message(STATUS "no nvJPEG (CUDA::nvjpeg): the compressed images are encoded on the CPU")
+  endif()
 endif()
 if(_qc_usable)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER)

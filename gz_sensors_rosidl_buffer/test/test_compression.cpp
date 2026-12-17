@@ -18,6 +18,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -119,6 +120,42 @@ double psnr(const std::vector<uint8_t> & a, const std::vector<uint8_t> & b, bool
   const double peak = sixteen ? 65535.0 : 255.0;
   return se == 0 ? INFINITY : 10 * std::log10(peak * peak / (se / n));
 }
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+bool cuda_device()
+{
+  int devices = 0;
+  return cudaGetDeviceCount(&devices) == cudaSuccess && devices > 0;
+}
+
+/// The image with its data in a cuda_buffer, as the gpu mode publishes it. The copy is
+/// asynchronous (from pinned memory, on a stream of its own) and not waited for here: a
+/// consumer must wait on the buffer's write event, as the encoders do.
+std::shared_ptr<Image> on_gpu(const Image & img)
+{
+  const std::vector<uint8_t> bytes = img.data.to_vector();
+  auto gpu = std::make_shared<Image>(img);
+  gpu->data = cuda_buffer_backend::allocate_buffer(bytes.size());
+  static cudaStream_t stream = nullptr;
+  static void * pinned = nullptr;
+  static size_t capacity = 0;
+  if (!stream) {
+    cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
+  }
+  cudaStreamSynchronize(stream);  // the previous copy is done with the pinned buffer
+  if (bytes.size() > capacity) {
+    cudaFreeHost(pinned);
+    cudaMallocHost(&pinned, bytes.size());
+    capacity = bytes.size();
+  }
+  std::memcpy(pinned, bytes.data(), bytes.size());
+  {
+    auto wh = cuda_buffer_backend::from_output_buffer(gpu->data, stream);
+    cudaMemcpyAsync(wh.get_ptr(), pinned, bytes.size(), cudaMemcpyHostToDevice, stream);
+  }
+  return gpu;
+}
+#endif
 
 /// An encoder that takes its time and records what it saw.
 class SlowEncoder : public c::Encoder
@@ -247,17 +284,50 @@ TEST(Compression, EncoderChoice)
 {
   c::Settings s;
   std::string why, note;
-  EXPECT_EQ(nullptr, c::make_image_encoder(s, "32FC1", false, why, note));
+  bool warn = false;
+  EXPECT_EQ(nullptr, c::make_image_encoder(s, "32FC1", false, "cpu", why, note, warn));
   EXPECT_NE(std::string::npos, why.find("compressedDepth"));
-  auto e = c::make_image_encoder(s, "mono16", false, why, note);
+  auto e = c::make_image_encoder(s, "mono16", false, "cpu", why, note, warn);
   ASSERT_NE(nullptr, e);
   EXPECT_NE(std::string::npos, e->describe().find("png level 3"));
   note.clear();
-  e = c::make_image_encoder(s, "rgb8", true, why, note);
+  e = c::make_image_encoder(s, "rgb8", true, "cpu", why, note, warn);
   EXPECT_NE(std::string::npos, e->describe().find("png"));
   EXPECT_FALSE(note.empty());
-  e = c::make_image_encoder(s, "rgb8", false, why, note);
+  e = c::make_image_encoder(s, "rgb8", false, "cpu", why, note, warn);
   EXPECT_NE(std::string::npos, e->describe().find("jpeg q95"));
+  EXPECT_FALSE(e->device_input());
+  // auto: the CPU unless the frames are cuda buffers and nvJPEG works.
+  note.clear();
+  e = c::make_image_encoder(s, "rgb8", false, "cuda", why, note, warn);
+  EXPECT_FALSE(warn);
+  std::string nv_why;
+  const bool nvjpeg = c::make_nvjpeg_encoder(95, "rgb8", nv_why) != nullptr;
+  EXPECT_EQ(nvjpeg, e->device_input()) << e->describe() << " " << note;
+  if (!nvjpeg) {
+    EXPECT_NE(std::string::npos, note.find("the CPU encoder")) << note;
+  }
+  // gpu without nvJPEG (qc frames): the CPU, with a warning.
+  s.encoder = "gpu";
+  note.clear();
+  e = c::make_image_encoder(s, "rgb8", false, "qc", why, note, warn);
+  EXPECT_TRUE(warn);
+  EXPECT_FALSE(e->device_input());
+  // gpu with PNG: the CPU, a note but no warning (there is no GPU PNG encoder).
+  note.clear();
+  e = c::make_image_encoder(s, "mono16", false, "cuda", why, note, warn);
+  EXPECT_FALSE(warn);
+  EXPECT_FALSE(e->device_input());
+  EXPECT_NE(std::string::npos, note.find("PNG has no GPU encoder"));
+  // cpu: always the CPU.
+  s.encoder = "cpu";
+  e = c::make_image_encoder(s, "rgb8", false, "cuda", why, note, warn);
+  EXPECT_FALSE(e->device_input());
+  // nvJPEG does not do 16 bits.
+  EXPECT_EQ(nullptr, c::make_nvjpeg_encoder(95, "mono16", nv_why));
+  if (!c::have_nvjpeg()) {
+    EXPECT_NE(std::string::npos, nv_why.find("no nvJPEG")) << nv_why;
+  }
 }
 
 /// Encodes and checks the payload with a plain decoder (cv::imdecode, any JPEG/PNG reader):
@@ -339,6 +409,76 @@ TEST(Compression, CudaInputToTheCpu)
 }
 #endif
 
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_NVJPEG
+/// nvJPEG from cuda buffers (and from a CPU one, uploaded): the format strings of the CPU
+/// encoder, a plain JPEG reader sees the true colors, PSNR as the CPU encoder's, about the
+/// same size. Each frame is a different picture, copied asynchronously just before the
+/// encode: a frame encoded before its copy ended (no wait on the write event) would fail.
+TEST(Compression, NvJpeg)
+{
+  if (!cuda_device()) {
+    GTEST_SKIP() << "no CUDA device";
+  }
+  struct Case
+  {
+    std::string encoding;
+    int w, h;
+  };
+  for (const Case & k : {Case{"rgb8", 1280, 720}, Case{"rgb8", 640, 480},
+      Case{"rgb8", 333, 201}, Case{"mono8", 1280, 720}, Case{"mono8", 333, 201}})
+  {
+    SCOPED_TRACE(k.encoding + " " + std::to_string(k.w) + "x" + std::to_string(k.h));
+    std::string why;
+    auto nv = c::make_nvjpeg_encoder(95, k.encoding, why);
+    ASSERT_NE(nullptr, nv) << why;
+    EXPECT_TRUE(nv->device_input());
+    auto cpu = c::make_jpeg_encoder(95, true);
+    for (int frame = 0; frame < 4; ++frame) {
+      auto img = picture(k.encoding, k.w, k.h);
+      // A different picture each frame: its rows rolled down.
+      auto bytes = img->data.to_vector();
+      std::rotate(bytes.begin(), bytes.begin() + frame * 37 * img->step, bytes.end());
+      img->data = rosidl::Buffer<uint8_t>(bytes);
+      const bool upload = frame == 3;  // the last one from a CPU buffer
+      const c::Input in{std::shared_ptr<const Image>(upload ? img : on_gpu(*img))};
+      EXPECT_EQ(upload ? "cpu" : "cuda", in.backend());
+      std::vector<uint8_t> out, ref;
+      std::string format, ref_format;
+      nv->encode(in, out, format);
+      cpu->encode(c::Input{std::shared_ptr<const Image>(img)}, ref, ref_format);
+      EXPECT_EQ(ref_format, format);
+      cv::Mat decoded = cv::imdecode(out, cv::IMREAD_UNCHANGED);
+      ASSERT_FALSE(decoded.empty());
+      ASSERT_EQ(k.encoding == "rgb8" ? 3 : 1, decoded.channels());
+      if (decoded.channels() == 3) {
+        cv::cvtColor(decoded, decoded, cv::COLOR_BGR2RGB);
+      }
+      std::vector<uint8_t> got(decoded.datastart, decoded.dataend);
+      cv::Mat cpu_dec = cv::imdecode(ref, cv::IMREAD_UNCHANGED);
+      if (cpu_dec.channels() == 3) {
+        cv::cvtColor(cpu_dec, cpu_dec, cv::COLOR_BGR2RGB);
+      }
+      std::vector<uint8_t> cpu_got(cpu_dec.datastart, cpu_dec.dataend);
+      const double p = psnr(bytes, got, false), p_cpu = psnr(bytes, cpu_got, false);
+      if (frame == 0) {
+        std::printf("%s %s %dx%d: %.2f dB, %zu bytes (CPU %.2f dB, %zu bytes)\n",
+          nv->describe().c_str(), k.encoding.c_str(), k.w, k.h, p, out.size(), p_cpu,
+          ref.size());
+      }
+      // As the CPU encoder (q95: >= 40 dB but on the small picture, all edges, where the
+      // CPU gets 38 dB too); a frame read before its copy ended would be far below.
+      EXPECT_GE(p, p_cpu - 1.5);
+      if (k.w >= 640 && frame == 0) {
+        EXPECT_GE(p, 40.0);
+      }
+      // nvJPEG's grayscale files come out about 10 % smaller, at a higher PSNR.
+      EXPECT_LE(static_cast<double>(out.size()), 1.1 * ref.size());
+      EXPECT_GE(static_cast<double>(out.size()), 0.8 * ref.size());
+    }
+  }
+}
+#endif
+
 #ifdef HAVE_IMAGE_TRANSPORT
 /// The messages of the sink, decoded by compressed_image_transport's subscriber.
 TEST(Compression, DecodedByTheCompressedTransport)
@@ -360,9 +500,20 @@ TEST(Compression, DecodedByTheCompressedTransport)
   cases.push_back({"rgb8", c::make_png_encoder(3), INFINITY});
   cases.push_back({"mono8", c::make_png_encoder(3), INFINITY});
   cases.push_back({"mono16", c::make_png_encoder(3), INFINITY});
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_NVJPEG
+  // nvJPEG from cuda buffers, if there is a GPU.
+  std::string why;
+  for (const char * enc : {"rgb8", "mono8"}) {
+    if (cuda_device()) {
+      cases.push_back({enc, c::make_nvjpeg_encoder(95, enc, why), 40});
+    }
+  }
+#endif
   int i = 0;
   for (auto & k : cases) {
+    ASSERT_NE(nullptr, k.encoder);
     SCOPED_TRACE(k.encoder->describe() + " " + k.encoding);
+    const bool device_input = k.encoder->device_input();
     const std::string topic = "/test_compression_" + std::to_string(i++) + "/image";
     Image::ConstSharedPtr got;
     image_transport::Subscriber sub;
@@ -376,14 +527,22 @@ TEST(Compression, DecodedByTheCompressedTransport)
     auto channel = std::make_shared<c::Channel>("test", std::move(k.encoder),
         std::make_unique<c::CompressedImageSink>(*node, topic, rclcpp::QoS(3)));
     ASSERT_EQ(topic + "/compressed", channel->sink().topic());
-    const auto img = picture(k.encoding);
+    auto img = picture(k.encoding);
     img->header.frame_id = "cam";
     img->header.stamp.sec = 7;
+    std::shared_ptr<const Image> frame = img;
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+    if (device_input) {
+      frame = on_gpu(*img);
+    }
+#else
+    (void)device_input;
+#endif
     c::Pool pool(1);
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (!got && std::chrono::steady_clock::now() < end) {
       if (channel->wanted()) {
-        pool.post(channel, c::Input(std::shared_ptr<const Image>(img)));
+        pool.post(channel, c::Input(frame));
       }
       executor.spin_some();
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
