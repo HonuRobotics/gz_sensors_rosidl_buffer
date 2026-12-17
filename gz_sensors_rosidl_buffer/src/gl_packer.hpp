@@ -114,6 +114,10 @@ public:
   /// (RGBA32F), read back to the CPU: 2 floats per ray. Empty on a GL error.
   static std::vector<float> read_rays_row(unsigned int tex, int row, int elements);
 
+  /// Forget what was made for a texture that is going (a sensor destroyed): its GL name
+  /// can come back for another one.
+  void forget(unsigned int texture);
+
   /// What the source texture of each kind's first conversion looked like.
   const std::string & source_info(Kind kind) const {return src_info_[kind];}
 

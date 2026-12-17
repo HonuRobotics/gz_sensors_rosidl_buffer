@@ -32,5 +32,7 @@ TEST(RosidlBufferSensors, IsAGazeboSystem)
   EXPECT_NE(nullptr, plugin->QueryInterface<gz::sim::System>());
   EXPECT_NE(nullptr, plugin->QueryInterface<gz::sim::ISystemConfigure>());
   EXPECT_NE(nullptr, plugin->QueryInterface<gz::sim::ISystemPreUpdate>());
+  // The SDF sensors (<sdf_sensors>) are found after each step.
+  EXPECT_NE(nullptr, plugin->QueryInterface<gz::sim::ISystemPostUpdate>());
   EXPECT_NE(nullptr, plugin->QueryInterface<gz::sim::ISystemReset>());
 }

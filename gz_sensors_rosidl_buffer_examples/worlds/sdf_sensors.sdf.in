@@ -1,0 +1,219 @@
+<?xml version="1.0"?>
+<!-- Copyright 2026 Honu Robotics. Licensed under the Apache License, Version 2.0.
+
+     gz_sensors_rosidl_buffer taking the standard SDF <sensor>s of a robot, as a world or a
+     robot (or a URDF, through <gazebo> tags) has them: <sdf_sensors>true</sdf_sensors>.
+     Their topics, frames and rates are those of Gazebo's sensors (and ros_gz_bridge):
+       camera        /camera/image                       sensor_msgs/Image rgb8
+       rgbd          /rgbd/image, /rgbd/depth_image, /rgbd/points (while subscribed)
+       depth         /depth                              32FC1, frame_id depth_optical
+       fisheye       /fisheye/image                      wide angle camera
+       thermal       /world/sdf_sensors/model/robot/link/head/sensor/thermal/image
+                                                         (no <topic>: Gazebo's default)
+       segmentation  /segmentation/colored_map, /segmentation/labels_map
+       boxes         /boxes (vision_msgs/Detection2DArray), /boxes_image
+       lidar         /lidar (LaserScan), /lidar/points, at 10 Hz (its <update_rate>)
+     and /tf_static from each link to the sensor frames (robot::base_link::camera, ...),
+     but for depth, whose <frame_id> is the robot's own.
+     launch/sensors.launch.py world:=sdf_sensors fills in @MODE@ and @STORAGE@. -->
+<sdf version="1.11">
+  <world name="sdf_sensors">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <!-- Before gz_sensors_rosidl_buffer: its sensors render in this system's render event.
+         It also makes Gazebo's own sensors of these <sensor>s: they do not render while
+         nothing subscribes to their gz-transport topics. -->
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz_sensors_rosidl_buffer-system"
+            name="gz_sensors_rosidl_buffer::RosidlBufferSensors">
+      <mode>@MODE@</mode>
+      <storage>@STORAGE@</storage>
+      <rate>30</rate>
+      <sdf_sensors>true</sdf_sensors>
+    </plugin>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.8 0.8 0.8 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <model name="ground">
+      <static>true</static>
+      <link name="link">
+        <collision name="c"><geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry></collision>
+        <visual name="v"><geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry>
+          <material><ambient>0.5 0.5 0.5 1</ambient><diffuse>0.6 0.6 0.6 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- A robot with its sensors as SDF <sensor>s, on two links. -->
+    <model name="robot">
+      <static>true</static>
+      <link name="base_link">
+        <visual name="body"><pose>0 0 0.15 0 0 0</pose>
+          <geometry><box><size>0.4 0.3 0.3</size></box></geometry>
+          <material><ambient>0.2 0.2 0.2 1</ambient><diffuse>0.2 0.2 0.2 1</diffuse></material>
+        </visual>
+        <sensor name="camera" type="camera">
+          <pose>0.2 0 0.4 0 0.2 0</pose>
+          <update_rate>30</update_rate>
+          <topic>camera/image</topic>
+          <camera>
+            <horizontal_fov>1.2</horizontal_fov>
+            <image><width>1280</width><height>720</height></image>
+            <clip><near>0.05</near><far>50</far></clip>
+          </camera>
+        </sensor>
+        <sensor name="rgbd" type="rgbd_camera">
+          <pose>0.2 0.1 0.4 0 0.2 0.4</pose>
+          <update_rate>30</update_rate>
+          <topic>rgbd</topic>
+          <camera>
+            <horizontal_fov>1.2</horizontal_fov>
+            <image><width>640</width><height>480</height></image>
+            <clip><near>0.1</near><far>20</far></clip>
+          </camera>
+        </sensor>
+        <sensor name="lidar" type="gpu_lidar">
+          <pose>0 0 0.5 0 0 0</pose>
+          <update_rate>10</update_rate>
+          <topic>lidar</topic>
+          <lidar>
+            <scan>
+              <horizontal><samples>1800</samples><min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle></horizontal>
+              <vertical><samples>16</samples><min_angle>-0.26</min_angle><max_angle>0.26</max_angle></vertical>
+            </scan>
+            <range><min>0.1</min><max>30</max></range>
+          </lidar>
+        </sensor>
+        <sensor name="boxes" type="boundingbox_camera">
+          <pose>0.2 -0.1 0.4 0 0.1 0.3</pose>
+          <update_rate>30</update_rate>
+          <topic>boxes</topic>
+          <camera>
+            <box_type>2d</box_type>
+            <horizontal_fov>1.2</horizontal_fov>
+            <image><width>640</width><height>480</height></image>
+            <clip><near>0.1</near><far>20</far></clip>
+          </camera>
+        </sensor>
+      </link>
+      <link name="head">
+        <pose>0 0 0.3 0 0 0</pose>
+        <sensor name="depth" type="depth_camera">
+          <pose>0.2 -0.1 0.1 0 0.2 -0.4</pose>
+          <update_rate>30</update_rate>
+          <topic>depth</topic>
+          <frame_id>depth_optical</frame_id>
+          <camera>
+            <horizontal_fov>1.2</horizontal_fov>
+            <image><width>640</width><height>480</height><format>R_FLOAT32</format></image>
+            <clip><near>0.1</near><far>20</far></clip>
+          </camera>
+        </sensor>
+        <sensor name="fisheye" type="wideanglecamera">
+          <pose>0.2 -0.1 0.1 0 0.2 -0.4</pose>
+          <update_rate>30</update_rate>
+          <topic>fisheye/image</topic>
+          <camera>
+            <horizontal_fov>3.4</horizontal_fov>
+            <image><width>640</width><height>640</height></image>
+            <clip><near>0.05</near><far>50</far></clip>
+            <lens>
+              <type>equidistant</type>
+              <scale_to_hfov>true</scale_to_hfov>
+              <cutoff_angle>1.7</cutoff_angle>
+              <env_texture_size>512</env_texture_size>
+            </lens>
+          </camera>
+        </sensor>
+        <sensor name="segmentation" type="segmentation_camera">
+          <pose>0.2 -0.1 0.1 0 0.2 0.3</pose>
+          <update_rate>30</update_rate>
+          <topic>segmentation</topic>
+          <camera>
+            <segmentation_type>semantic</segmentation_type>
+            <horizontal_fov>1.2</horizontal_fov>
+            <image><width>640</width><height>480</height></image>
+            <clip><near>0.1</near><far>20</far></clip>
+          </camera>
+        </sensor>
+        <!-- No <topic>: Gazebo's default one. -->
+        <sensor name="thermal" type="thermal_camera">
+          <pose>0.2 -0.1 0.1 0 0.1 0.3</pose>
+          <update_rate>30</update_rate>
+          <camera>
+            <horizontal_fov>1.2</horizontal_fov>
+            <image><width>320</width><height>240</height><format>L16</format></image>
+            <clip><near>0.1</near><far>50</far></clip>
+          </camera>
+          <plugin filename="gz-sim-thermal-sensor-system" name="gz::sim::systems::ThermalSensor">
+            <min_temp>253.15</min_temp>
+            <max_temp>673.15</max_temp>
+            <resolution>0.01</resolution>
+          </plugin>
+        </sensor>
+      </link>
+    </model>
+
+    <model name="red_box">
+      <static>true</static>
+      <pose>3 -0.5 0.4 0 0 0.5</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.8 0.8 0.8</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.8 0.8 0.8</size></box></geometry>
+          <material><ambient>0.8 0.1 0.1 1</ambient><diffuse>0.8 0.1 0.1 1</diffuse></material>
+          <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal">
+            <temperature>310</temperature>
+          </plugin>
+        </visual>
+      </link>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label">
+        <label>10</label>
+      </plugin>
+    </model>
+    <model name="green_cylinder">
+      <static>true</static>
+      <pose>4 1.2 0.6 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><cylinder><radius>0.4</radius><length>1.2</length></cylinder></geometry></collision>
+        <visual name="v"><geometry><cylinder><radius>0.4</radius><length>1.2</length></cylinder></geometry>
+          <material><ambient>0.1 0.7 0.2 1</ambient><diffuse>0.1 0.7 0.2 1</diffuse></material>
+          <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal">
+            <temperature>373.15</temperature>
+          </plugin>
+        </visual>
+      </link>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label">
+        <label>20</label>
+      </plugin>
+    </model>
+    <model name="blue_sphere">
+      <static>true</static>
+      <pose>2.5 2 0.35 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><sphere><radius>0.35</radius></sphere></geometry></collision>
+        <visual name="v"><geometry><sphere><radius>0.35</radius></sphere></geometry>
+          <material><ambient>0.1 0.2 0.8 1</ambient><diffuse>0.1 0.2 0.8 1</diffuse></material>
+          <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal">
+            <temperature>500</temperature>
+          </plugin>
+        </visual>
+      </link>
+      <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label">
+        <label>30</label>
+      </plugin>
+    </model>
+  </world>
+</sdf>

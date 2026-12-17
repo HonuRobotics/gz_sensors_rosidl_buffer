@@ -442,6 +442,22 @@ unsigned int GlPacker::texture_from_dmabuf(
   return tex;
 }
 
+void GlPacker::forget(unsigned int texture)
+{
+  auto view = views_.find(texture);
+  if (view != views_.end()) {
+    GLuint v = view->second;
+    glDeleteTextures(1, &v);
+    views_.erase(view);
+  }
+  auto fb = framebuffers_.find(texture);
+  if (fb != framebuffers_.end()) {
+    GLuint f = fb->second;
+    glDeleteFramebuffers(1, &f);
+    framebuffers_.erase(fb);
+  }
+}
+
 unsigned int GlPacker::framebuffer_for(unsigned int texture)
 {
   auto it = framebuffers_.find(texture);

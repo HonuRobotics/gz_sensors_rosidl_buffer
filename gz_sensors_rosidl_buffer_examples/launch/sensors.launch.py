@@ -14,7 +14,7 @@
 """Gazebo with the example world: every kind of sensor of gz_sensors_rosidl_buffer in ROS 2.
 
   ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py [mode:=cpu|gpu]
-      [storage:=cuda|qc] [headless:=true] [rviz:=true]
+      [storage:=cuda|qc] [headless:=true] [rviz:=true] [world:=sensors|sdf_sensors]
 
 Topics:
   sensor_msgs/Image: /camera/image, /rgbd/image, /rgbd/depth, /depth/depth,
@@ -24,6 +24,10 @@ Topics:
   sensor_msgs/LaserScan: /laser/scan
   vision_msgs/Detection2DArray: /boxes/boxes
   /tf_static, from rig's link to each sensor.
+
+world:=sdf_sensors: the same kinds of sensors as standard SDF <sensor>s of a robot, with the
+topics of Gazebo's sensors (see worlds/sdf_sensors.sdf.in; rviz/sensors.rviz does not show
+them).
 """
 import os
 import tempfile
@@ -40,10 +44,11 @@ def gazebo(context):
     mode = LaunchConfiguration('mode').perform(context)
     storage = LaunchConfiguration('storage').perform(context)
     headless = LaunchConfiguration('headless').perform(context).lower() == 'true'
+    name = LaunchConfiguration('world').perform(context)
     share = get_package_share_directory('gz_sensors_rosidl_buffer_examples')
-    with open(os.path.join(share, 'worlds', 'sensors.sdf.in')) as f:
+    with open(os.path.join(share, 'worlds', name + '.sdf.in')) as f:
         world = f.read().replace('@MODE@', mode).replace('@STORAGE@', storage)
-    path = os.path.join(tempfile.mkdtemp(prefix='gz_sensors_rosidl_buffer_'), 'sensors.sdf')
+    path = os.path.join(tempfile.mkdtemp(prefix='gz_sensors_rosidl_buffer_'), name + '.sdf')
     with open(path, 'w') as f:
         f.write(world)
     cmd = ['gz', 'sim', '-r', path]
@@ -62,6 +67,9 @@ def generate_launch_description():
                               description='only the server, rendering without a display'),
         DeclareLaunchArgument('rviz', default_value='false',
                               description='RViz with the images and the point cloud'),
+        DeclareLaunchArgument('world', default_value='sensors',
+                              description='sensors: the elements of the plugin; sdf_sensors: '
+                              'the SDF <sensor>s of a robot'),
         OpaqueFunction(function=gazebo),
         Node(package='rviz2', executable='rviz2', output='screen',
              arguments=['-d', os.path.join(get_package_share_directory(

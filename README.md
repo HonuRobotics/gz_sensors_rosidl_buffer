@@ -12,30 +12,32 @@ through the CPU.
 | Package | What it is |
 |---|---|
 | `gz_sensors_rosidl_buffer` | The Gazebo system `gz_sensors_rosidl_buffer::RosidlBufferSensors` |
-| `gz_sensors_rosidl_buffer_examples` | A world with every kind of sensor on a rig, its launch file and an RViz config |
+| `gz_sensors_rosidl_buffer_examples` | A world with every kind of sensor on a rig, one with them as SDF `<sensor>`s of a robot, a launch file and an RViz config |
 | `gz_sensors_rosidl_buffer_tools` | A probe for measuring sensor plugins: the simulation clock against the wall clock, and the cost of a render event subscriber |
 
 Contents: [Sensors and messages](#sensors-and-messages) · [Modes](#modes) · [Build](#build) ·
 [Run the example](#run-the-example) · [Use it in a world](#use-it-in-a-world) ·
-[Measure](#measure) · [Real time factor](#real-time-factor) ·
+[Use the SDF sensors of a world/robot](#use-the-sdf-sensors-of-a-worldrobot) · [Measure](#measure) · [Real time factor](#real-time-factor) ·
 [Troubleshooting](#troubleshooting)
 
 ## Sensors and messages
 
 The data and layouts are those of Gazebo's own sensors and `ros_gz_bridge`, so a node that
-uses them works unchanged. Each sensor is an element inside the plugin's `<plugin>`
-(not an SDF `<sensor>`); its name is the `frame_id` of its messages.
+uses them works unchanged. Each sensor is an element inside the plugin's `<plugin>`; its
+name is the `frame_id` of its messages. The plugin can also take the standard SDF
+`<sensor>`s of a world or a robot (`<sdf_sensors>`, the second column): see
+[Use the SDF sensors of a world/robot](#use-the-sdf-sensors-of-a-worldrobot).
 
-| SDF element | Gazebo sensor | Topics | Message | In the `gpu` mode |
+| Plugin element | SDF `<sensor type>` | Topics | Message | In the `gpu` mode |
 |---|---|---|---|---|
 | `<camera>` | `camera` | `/<name>/image` | `sensor_msgs/Image` `rgb8` | stays on the GPU |
-| `<rgbd_camera>` | `rgbd_camera` | `/<name>/image`, `/<name>/depth`, `/<name>/points` (while subscribed; `<points>`) | `sensor_msgs/Image` `rgb8` and `32FC1`; `sensor_msgs/PointCloud2` x, y, z, rgb | stays on the GPU |
-| `<depth_camera>` | `depth_camera` | `/<name>/depth` | `sensor_msgs/Image` `32FC1` | stays on the GPU |
-| `<wide_angle_camera>` | `wide_angle_camera` | `/<name>/image` | `sensor_msgs/Image` `rgb8` | stays on the GPU |
-| `<thermal_camera>` | `thermal_camera` | `/<name>/image` | `sensor_msgs/Image` `mono16` (`<format>L8</format>`: `mono8`) | stays on the GPU |
-| `<segmentation_camera>` | `segmentation_camera` | `/<name>/colored_map`, `/<name>/labels_map` | `sensor_msgs/Image` `rgb8` | stays on the GPU (renders twice) |
+| `<rgbd_camera>` | `rgbd_camera`, `rgbd` | `/<name>/image`, `/<name>/depth`, `/<name>/points` (while subscribed; `<points>`) | `sensor_msgs/Image` `rgb8` and `32FC1`; `sensor_msgs/PointCloud2` x, y, z, rgb | stays on the GPU |
+| `<depth_camera>` | `depth_camera`, `depth` | `/<name>/depth` | `sensor_msgs/Image` `32FC1` | stays on the GPU |
+| `<wide_angle_camera>` | `wideanglecamera` | `/<name>/image` | `sensor_msgs/Image` `rgb8` | stays on the GPU |
+| `<thermal_camera>` | `thermal_camera`, `thermal` | `/<name>/image` | `sensor_msgs/Image` `mono16` (`<format>L8</format>`: `mono8`) | stays on the GPU |
+| `<segmentation_camera>` | `segmentation_camera`, `segmentation` | `/<name>/colored_map`, `/<name>/labels_map` | `sensor_msgs/Image` `rgb8` | stays on the GPU (renders twice) |
 | `<bounding_box_camera>` | `boundingbox_camera` | `/<name>/image`, `/<name>/boxes` | `sensor_msgs/Image` `rgb8`, boxes drawn; `vision_msgs/Detection2DArray` or `Detection3DArray` | the image stays on the GPU; the boxes come from the CPU |
-| `<lidar>` | `gpu_lidar` | `/<name>/points` | `sensor_msgs/PointCloud2` x, y, z, intensity, ring | stays on the GPU |
+| `<lidar>` | `gpu_lidar`, `gpu_ray` | `/<name>/points` | `sensor_msgs/PointCloud2` x, y, z, intensity, ring | stays on the GPU |
 | `<lidar>` with `<laser_scan>true</laser_scan>` | `gpu_lidar` (2D or its middle ring) | also `/<name>/scan` | `sensor_msgs/LaserScan` | one ring read back (no `rosidl::Buffer` in the message) |
 
 Only `uint8[]` fields are `rosidl::Buffer`s: those of `Image` and `PointCloud2` can stay in
@@ -251,6 +253,7 @@ ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=gpu storag
 | `storage` | `cuda`, `qc` (gpu mode) | `cuda` |
 | `headless` | `true`: only the server, rendering without a display | `false` |
 | `rviz` | `true`: RViz with the images, the point clouds and the laser scan (`rviz/sensors.rviz`) | `false` |
+| `world` | `sensors`: the plugin's own elements; `sdf_sensors`: the same kinds of sensors as SDF `<sensor>`s of a robot (`worlds/sdf_sensors.sdf.in`, with Gazebo's topics: `/camera/image`, `/rgbd/depth_image`, `/lidar`, ...) | `sensors` |
 
 In another terminal (sourced the same way):
 
@@ -316,6 +319,113 @@ of sensor. `<log_timing>true</log_timing>` logs the mean render and publish time
 
 If gz-sim can render on demand (gz-sim pull request 4405), the system asks for the frames
 its sensors need and the scene is not rendered at every simulation step.
+
+## Use the SDF sensors of a world/robot
+
+The plugin can take the standard SDF `<sensor>`s of links, as worlds and robot models have
+them (and URDFs, through `<gazebo>` tags), instead of sensors declared inside its
+`<plugin>`: the robot's description stays as it is, and its sensors publish in ROS 2 with
+`rosidl::Buffer`s, without `ros_gz_bridge`. The types are those of the table above:
+`camera`, `rgbd_camera`, `depth_camera`, `wideanglecamera`, `thermal_camera`,
+`segmentation_camera`, `boundingbox_camera` and `gpu_lidar` (and their aliases). Other types
+(IMU, contact, ...) are left to Gazebo.
+
+In a world, for every SDF sensor of the world, also of models spawned later:
+
+```xml
+<plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+  <render_engine>ogre2</render_engine>
+</plugin>
+<plugin filename="gz_sensors_rosidl_buffer-system"
+        name="gz_sensors_rosidl_buffer::RosidlBufferSensors">
+  <mode>gpu</mode>
+  <storage>cuda</storage>
+  <rate>30</rate>
+  <sdf_sensors>true</sdf_sensors>
+</plugin>
+```
+
+Or in a robot, for its own sensors only: a `<plugin>` of the model, or in a URDF (the world
+still needs the Sensors system):
+
+```xml
+<gazebo>
+  <plugin filename="gz_sensors_rosidl_buffer-system"
+          name="gz_sensors_rosidl_buffer::RosidlBufferSensors">
+    <mode>gpu</mode>
+    <storage>cuda</storage>
+  </plugin>
+</gazebo>
+```
+
+In a model `<sdf_sensors>` is `true` by default; a world's plugin leaves the sensors of a
+model with its own plugin to it (so a world can use one mode and a robot another, without
+publishing twice). The model form fits a robot that is spawned into worlds you do not
+write; the world form, a world whose sensors you want all at once. Both are the same
+system, and the plugin's own elements still work alongside.
+
+Each SDF sensor is made as Gazebo's Sensors system and gz-sensors make it, so its messages
+are those `ros_gz_bridge` would give for Gazebo's sensor:
+
+- **Properties**: `<camera>` image size, `<horizontal_fov>`, `<clip>`, `<anti_aliasing>`
+  (a camera), `<lens>` (a wide angle camera), `<segmentation_type>`, `<box_type>`,
+  `<format>` `L8`/`L16` of a thermal camera and the `<resolution>`, `<min_temp>` and
+  `<max_temp>` of gz-sim's ThermalSensor system in it; `<lidar>` `<scan>` samples and angles
+  and `<range>`.
+- **Pose**: the sensor's pose in its link, resolved by gz-sim (`relative_to` included); the
+  sensor moves with the link.
+- **Topics**: those of Gazebo's sensor, from `<topic>` (relative to the model's namespace) or,
+  without it, Gazebo's default (`/world/<world>/model/<model>/link/<link>/sensor/<sensor>/image`, ...):
+
+  | SDF type | Topics, from the base topic `T` |
+  |---|---|
+  | `camera`, `wideanglecamera`, `thermal_camera`, `depth_camera` | `T` |
+  | `rgbd_camera` | `T/image`, `T/depth_image`, `T/points` (while subscribed) |
+  | `segmentation_camera` | `T/colored_map`, `T/labels_map` |
+  | `boundingbox_camera` | `T` (boxes), `T_image` |
+  | `gpu_lidar` | `T` (`LaserScan`, the middle ring), `T/points` |
+
+  Characters that ROS names do not allow (`-`, `.`, a digit starting a token) become `_`.
+- **Frames**: the `frame_id` is the sensor's `<frame_id>` (or `<gz_frame_id>`) if it has
+  one, which the robot's TF tree (robot_state_publisher) is expected to have; else, as in
+  Gazebo, its scoped name `<model>::<link>::<sensor>`, and the plugin publishes its pose in
+  `/tf_static` from the link's frame (the link's name).
+- **Rate**: its `<update_rate>`, up to the plugin's `<rate>`, which is the most frames per
+  second the plugin renders (0 or no `<update_rate>`: the plugin's `<rate>`).
+
+What the plugin does not do yet is logged for each sensor and left out: `<noise>`,
+`<distortion>`, a camera's `<lens>` `<intrinsics>`/`<projection>` (the projection comes from
+`<horizontal_fov>`), `<triggered>`, `<depth_camera><clip>`, camera image formats other than
+`R8G8B8` (the image is `rgb8`), a lidar `<resolution>` other than 1, and a depth camera's
+`T/points`. As in the rest of the plugin, a wide angle camera applies `<cutoff_angle>` and
+`<env_texture_size>`, which gz-sensors ignores.
+
+Checked on the example robot (`world:=sdf_sensors`): with the same SDF, each message is
+byte for byte the one of Gazebo's own sensor at the same sim time (camera, RGB-D image and
+depth, depth camera, thermal camera, the LaserScan; the wide angle camera with gz-sensors'
+cutoff angle), in both modes.
+
+**Gazebo's own sensors.** Gazebo's Sensors system also makes its own sensor of each SDF
+sensor, but renders a sensor only while it has gz-transport subscribers: its
+`RunOnce` turns off the sensors without connections before rendering. Without
+`ros_gz_bridge` or `gz topic` on those topics, they cost no render time, only the memory of
+their render targets. Measured with the plugin in the `gpu` mode and 4 sensors (camera
+1280x720, RGB-D and depth cameras 640x480, lidar 1800x16, all at 30 Hz):
+
+| The 4 sensors as | Real time factor | Plugin render, per sensor frame | GPU memory |
+|---|---|---|---|
+| plugin elements | 0.94, 0.93 | 0.76 to 0.85 ms | 527 MiB |
+| SDF `<sensor>`s | 0.94, 0.94 | 0.73 to 0.80 ms | 705 MiB |
+| SDF `<sensor>`s, with a gz-transport subscriber to each | 0.73, 0.75 | | 708 MiB |
+
+So do not bridge the same sensors with `ros_gz_bridge` too: Gazebo would then render each of
+them a second time.
+
+Models can be spawned and removed while the simulation runs: the sensors of a spawned model
+start once its links are in the render scene, and stop (publishers and render objects
+destroyed) when it is removed; spawned again, they are made again. The `/tf_static` parent
+frame is the link's name alone, as robot_state_publisher names a URDF's links: two robots
+with the same link names need their own `<frame_id>`s.
 
 ## Measure
 
