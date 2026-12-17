@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -46,9 +47,41 @@ CloudiniEncoder::CloudiniEncoder(const CloudiniSettings & settings)
 {
 }
 
+std::string CloudiniEncoder::describe() const
+{
+  std::ostringstream s;
+  s << "cloudini v6 " << (settings_.lz4 ? "lz4 " : "zstd ") << settings_.resolution
+    << " m, nonfinite " << (settings_.nonfinite_nan ? "nan" : "keep");
+  return s.str();
+}
+
+void CloudiniEncoder::fill(
+  const sensor_msgs::msg::PointCloud2 & raw,
+  point_cloud_interfaces::msg::CompressedPointCloud2 & out)
+{
+  out.header = raw.header;
+  out.height = raw.height;
+  out.width = raw.width;
+  out.fields = raw.fields;
+  out.is_bigendian = false;
+  out.point_step = raw.point_step;
+  out.row_step = raw.row_step;
+  out.is_dense = raw.is_dense;
+  out.format = "cloudini";
+}
+
 void CloudiniEncoder::encode(
   const sensor_msgs::msg::PointCloud2 & raw, const uint8_t * data,
   point_cloud_interfaces::msg::CompressedPointCloud2 & out)
+{
+  fill(raw, out);
+  // encode() sizes the vector to what it writes.
+  std::vector<uint8_t> & bytes = out.compressed_data;
+  encode(raw, data, bytes);
+}
+
+void CloudiniEncoder::encode(
+  const sensor_msgs::msg::PointCloud2 & raw, const uint8_t * data, std::vector<uint8_t> & out)
 {
   const size_t size = size_t(raw.point_step) * raw.width * raw.height;
 
@@ -94,19 +127,8 @@ void CloudiniEncoder::encode(
   const Cloudini::ConstBufferView view(data, size);
   Cloudini::RefineResolutionsToData(info, view);
   info_ = info;
-
-  out.header = raw.header;
-  out.height = raw.height;
-  out.width = raw.width;
-  out.fields = raw.fields;
-  out.is_bigendian = false;
-  out.point_step = raw.point_step;
-  out.row_step = raw.row_step;
-  out.is_dense = raw.is_dense;
-  out.format = "cloudini";
-  // encode() sizes the vector to what it writes.
-  std::vector<uint8_t> & bytes = out.compressed_data;
-  cache_.get(info).encode(view, bytes);
+  // Sizes `out` to what it writes.
+  cache_.get(info).encode(view, out);
 }
 
 }  // namespace gz_sensors_rosidl_buffer

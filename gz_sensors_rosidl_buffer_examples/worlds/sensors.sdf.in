@@ -28,6 +28,9 @@
       <mode>@MODE@</mode>
       <storage>@STORAGE@</storage>
       <rate>30</rate>  <!-- every sensor's, but the 3D lidar's and the thermal camera's -->
+      <!-- Every sensor's compressed twins, encoded only while subscribed: the point
+           clouds' <cloud>/cloudini (point_cloud_transport's cloudini format). -->
+      <compression><enabled>true</enabled></compression>
       <camera name="camera">
         <parent>rig::link</parent>
         <pose>0.1 0 0.3 0 0.2 0</pose>

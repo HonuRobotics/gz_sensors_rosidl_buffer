@@ -85,7 +85,7 @@ target_link_libraries(${PROJECT_NAME}-cloudini PUBLIC
   cloudini_lib::cloudini_lib ${point_cloud_interfaces_TARGETS} ${sensor_msgs_TARGETS})
 
 add_library(${PROJECT_NAME}-system SHARED src/rosidl_buffer_sensors.cpp src/gl_packer.cpp
-  src/compression.cpp)
+  src/compression.cpp src/cloudini_output.cpp)
 target_link_libraries(${PROJECT_NAME}-system
   gz-sim::gz-sim gz-rendering::gz-rendering PkgConfig::OGRE_NEXT gz-plugin::register
   OpenGL::OpenGL OpenGL::EGL

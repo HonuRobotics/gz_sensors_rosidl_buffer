@@ -58,12 +58,23 @@ public:
   explicit CloudiniEncoder(const CloudiniSettings & settings = {});
 
   // Encodes `data`, raw.width * raw.height points of raw.point_step bytes laid out as
-  // raw.fields, into `out`, with everything else of `raw` (header, size, fields, steps,
-  // is_dense) and format "cloudini". raw.data is not read: it may be in GPU memory, or
-  // moved out. Not thread safe: one encoder per output (it keeps the V6 state of the stream).
+  // raw.fields, into `out` (CompressedPointCloud2::compressed_data). raw.data is not read:
+  // it may be in GPU memory, or moved out. Not thread safe: one encoder per output (it keeps
+  // the V6 state of the stream).
+  void encode(
+    const sensor_msgs::msg::PointCloud2 & raw, const uint8_t * data,
+    std::vector<uint8_t> & out);
+  // The same, into a whole message (see fill()).
   void encode(
     const sensor_msgs::msg::PointCloud2 & raw, const uint8_t * data,
     point_cloud_interfaces::msg::CompressedPointCloud2 & out);
+  // Everything of `out` but compressed_data, from `raw` (header, size, fields, steps,
+  // is_dense; raw.data not read), as cloudini_ros, and format "cloudini".
+  static void fill(
+    const sensor_msgs::msg::PointCloud2 & raw,
+    point_cloud_interfaces::msg::CompressedPointCloud2 & out);
+  // E.g. "cloudini v6 zstd 0.001 m, nonfinite keep".
+  std::string describe() const;
 
   const CloudiniSettings & settings() const {return settings_;}
   // The EncodingInfo of the last encode() (resolutions after RefineResolutionsToData).
