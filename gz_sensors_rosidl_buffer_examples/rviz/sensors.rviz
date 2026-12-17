@@ -58,6 +58,10 @@ Visualization Manager:
       Normalize Range: false
       Min Value: 0
       Max Value: 8
+      Name: Wide angle camera
+      Enabled: true
+      Topic:
+        Value: /fisheye/image
   Global Options:
     Fixed Frame: link
     Background Color: 48; 48; 48

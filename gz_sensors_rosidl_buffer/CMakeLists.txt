@@ -77,7 +77,7 @@ target_link_libraries(${PROJECT_NAME}-system
   gz-sim::gz-sim gz-rendering::gz-rendering PkgConfig::OGRE_NEXT gz-plugin::register
   OpenGL::OpenGL OpenGL::EGL
   rclcpp::rclcpp rosidl_buffer::rosidl_buffer ${sensor_msgs_TARGETS}
-  ${geometry_msgs_TARGETS} tf2_ros::tf2_ros)
+  ${geometry_msgs_TARGETS} tf2_ros::tf2_ros ${CMAKE_DL_LIBS})
 if(cuda_buffer_FOUND)
   find_package(CUDAToolkit REQUIRED)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
