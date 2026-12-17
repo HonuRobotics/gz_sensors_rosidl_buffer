@@ -29,13 +29,18 @@
 //       <horizontal_fov>1.5</horizontal_fov><near>0.1</near><far>30</far>
 //       <anti_aliasing>4</anti_aliasing>
 //       <topic>/cam0/image</topic>
+//       <noise type="gaussian">                 <!-- optional, as SDF's camera <noise> -->
+//         <mean>0</mean><stddev>0.007</stddev>  <!-- color, 0 to 1 -->
+//       </noise>
 //     </camera>
 //     <rgbd_camera name="cam1">                <!-- rgb8 /<name>/image, 32FC1 /<name>/depth -->
-//       (same elements as camera; anti_aliasing defaults to 2, as the RGB-D sensor)
+//       (same elements as camera; anti_aliasing defaults to 2, as the RGB-D sensor;
+//        <noise> in meters, on the depth and the points)
 //       <points>true</points>                  <!-- optional: PointCloud2 /<name>/points -->
 //     </rgbd_camera>
 //     <depth_camera name="cam2">               <!-- 32FC1 /<name>/depth -->
-//       (same elements as camera; anti_aliasing defaults to 2, as the depth sensor)
+//       (same elements as camera; anti_aliasing defaults to 2, as the depth sensor;
+//        <noise> in meters)
 //     </depth_camera>
 //     <wide_angle_camera name="cam3">       <!-- sensor_msgs/Image rgb8 /<name>/image -->
 //       (same elements as camera; horizontal_fov can be over pi, anti_aliasing defaults to 2)
@@ -66,6 +71,11 @@
 //       <near>0.1</near><far>30</far>
 //       <laser_scan>true</laser_scan>         <!-- optional: also sensor_msgs/LaserScan -->
 //       <scan_topic>/lidar0/scan</scan_topic>  <!-- optional, default /<name>/scan -->
+//       <noise type="gaussian">                <!-- optional, as SDF's lidar <noise> -->
+//         <mean>0</mean><stddev>0.01</stddev>  <!-- m, on the ranges -->
+//         <bias_mean>0</bias_mean><bias_stddev>0</bias_stddev>  <!-- optional, m -->
+//         <precision>0</precision>             <!-- optional: ranges rounded to it, m -->
+//       </noise>
 //     </lidar>
 //     <thermal_camera name="cam6">         <!-- sensor_msgs/Image mono16 /<name>/image -->
 //       (the elements of camera but anti_aliasing, and:)
@@ -122,6 +132,23 @@
 //                        intensities): in the gpu mode that one ring is read back from the
 //                        GPU (8 bytes a ray); the point cloud stays on the GPU.
 //
+// Noise (<noise>, Gaussian only) where Gazebo's sensors have it, as they add it:
+//   camera               gz-rendering's Gaussian noise render pass (ImageGaussianNoiseModel):
+//                        a sample z per pixel, sign(z) |z|^2.1 added to R, G and B (0 to 1)
+//                        in the shader.
+//   rgbd_camera,         the depth camera's Gaussian noise pass: a sample per pixel (m)
+//   depth_camera         added to the point's x, y and z, so to the depth (and |sample|^2.1
+//                        to the color of an rgbd_camera).
+//   lidar                as gz-sensors' Lidar::ApplyNoise: range + bias + N(mean, stddev),
+//                        rounded to <precision>, then clamped (NaN -> far, finite ranges
+//                        into [near, far]), in the point cloud and the LaserScan. gz-sensors
+//                        does it on the CPU after the readback; here the samples are a
+//                        hash of the ray and the frame (range_noise.hpp), computed by the
+//                        conversion shader in the gpu mode and on the CPU in the cpu mode.
+// The render passes noise the texture itself, so both modes publish the same frame, and
+// the gpu mode's first frame check compares like with like. The other sensors have no
+// noise in Gazebo; their <noise> is ignored, with a warning.
+//
 // A sensor with a <parent> link moves with it (it is a child of the link's visual in
 // the render scene, as Gazebo's sensors are) and the plugin publishes its pose in
 // /tf_static, from the link frame (the link name) to the sensor frame (its name,
@@ -171,12 +198,16 @@
 #include <gz/common/Console.hh>
 #include <gz/math/Color.hh>
 #include <gz/math/Pose3.hh>
+#include <gz/math/Rand.hh>
 #include <gz/plugin/Register.hh>
 #include <gz/rendering/BoundingBoxCamera.hh>
 #include <gz/rendering/Camera.hh>
 #include <gz/rendering/DepthCamera.hh>
+#include <gz/rendering/GaussianNoisePass.hh>
 #include <gz/rendering/GpuRays.hh>
 #include <gz/rendering/PixelBuffer.hh>
+#include <gz/rendering/RenderEngine.hh>
+#include <gz/rendering/RenderPassSystem.hh>
 #include <gz/rendering/RenderingIface.hh>
 #include <gz/rendering/Scene.hh>
 #include <gz/rendering/WideAngleCamera.hh>
@@ -412,6 +443,10 @@ struct Config
   double resolution = 0.01, ambient = 288.15, ambient_range = 0;
   double min_temp = -std::numeric_limits<double>::infinity();
   double max_temp = std::numeric_limits<double>::infinity();
+  // <noise>, Gaussian: camera, rgbd_camera, depth_camera (a render pass), lidar (ranges;
+  // with the bias, sampled once, and the precision)
+  bool noise = false;
+  double noise_mean = 0, noise_stddev = 0, noise_bias = 0, noise_precision = 0;
 };
 
 }  // namespace
@@ -530,6 +565,7 @@ public:
         if (c.type == "thermal_camera" && !configure_thermal(*el, ambient, gradient, c)) {
           continue;
         }
+        configure_noise(*el, c);
         const std::string suffix = c.type == "lidar" ? "/points" :
           c.type == "depth_camera" ? "/depth" : c.type == "segmentation_camera" ? "" : "/image";
         c.topic = el->Get<std::string>("topic", "/" + c.name + suffix).first;
@@ -594,6 +630,53 @@ public:
 #else
           << "paced by the Sensors system\n";
 #endif
+  }
+
+  /// A sensor's <noise>, as gz-sensors takes SDF's <noise> of the sensors it applies one
+  /// to (its camera's for the cameras, its lidar's for the lidar): only Gaussian noise
+  /// (`type` an attribute, as in SDF, or an element), and none when it would change
+  /// nothing.
+  static void configure_noise(const sdf::Element & el, Config & c)
+  {
+    if (!el.HasElement("noise")) {
+      return;
+    }
+    const auto n = el.FindElement("noise");
+    const std::string type = n->Get<std::string>("type", "none").first;
+    const bool lidar = c.type == "lidar";
+    if (!lidar && c.type != "camera" && c.type != "rgbd_camera" && c.type != "depth_camera") {
+      gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": Gazebo's " << c.type
+             << " has no noise; <noise> ignored\n";
+      return;
+    }
+    if (type == "none") {
+      return;
+    }
+    if (type != "gaussian") {
+      gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": only Gaussian noise is "
+             << "supported, as in Gazebo; noise type [" << type << "] ignored\n";
+      return;
+    }
+    c.noise_mean = n->Get<double>("mean", 0.0).first;
+    c.noise_stddev = n->Get<double>("stddev", 0.0).first;
+    if (lidar) {
+      // As GaussianNoiseModel::Load: the bias is drawn once, with a random sign.
+      const double bias_mean = n->Get<double>("bias_mean", 0.0).first;
+      const double bias_stddev = n->Get<double>("bias_stddev", 0.0).first;
+      c.noise_bias = bias_stddev > 0.0 ?
+        gz::math::Rand::DblNormal(bias_mean, bias_stddev) : bias_mean;
+      if (gz::math::Rand::DblUniform() < 0.5) {
+        c.noise_bias = -c.noise_bias;
+      }
+      c.noise_precision = std::max(0.0, n->Get<double>("precision", 0.0).first);
+      if (n->HasElement("dynamic_bias_stddev")) {
+        // gz-sensors' lidar applies its noise without a time step: no dynamic bias.
+        gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": a lidar's noise has no "
+               << "dynamic bias in Gazebo; dynamic_bias_stddev ignored\n";
+      }
+    }
+    c.noise = c.noise_mean != 0.0 || c.noise_stddev != 0.0 || c.noise_bias != 0.0 ||
+      c.noise_precision > 0.0;
   }
 
   /// The elements of a thermal_camera; false if they are not valid.
@@ -731,6 +814,7 @@ private:
       if (c.type == "camera") {
         s->camera = scene_->CreateCamera("rosidl_buffer_" + c.name);
         set_camera(*s->camera, c);
+        add_noise_pass(s->camera, c);
         parent->AddChild(s->camera);
         s->outputs.push_back(image_output(Kind::kRgbFromCamera, c, c.topic, "rgb8"));
       } else if (c.type == "bounding_box_camera") {
@@ -767,6 +851,7 @@ private:
         s->depth->SetAspectRatio(static_cast<double>(c.width) / c.height);
         s->depth->SetHFOV(c.hfov);
         s->depth->CreateDepthTexture();
+        add_noise_pass(s->depth, c);
         parent->AddChild(s->depth);
         s->c1 = s->depth->ConnectNewDepthFrame(
           [sp](const float * d, unsigned int w, unsigned int h, unsigned int, const std::string &) {
@@ -912,8 +997,18 @@ private:
           static_cast<float>((c.max_angle - c.min_angle) / (o.elements - 1)) : 0.f;
         const float vstep = o.rows > 1 ?
           static_cast<float>((c.vertical_max - c.vertical_min) / (o.rows - 1)) : 0.f;
-        s->geometry = {static_cast<float>(c.min_angle), hstep,
-          static_cast<float>(c.vertical_min), vstep};
+        s->geometry.angle_min = static_cast<float>(c.min_angle);
+        s->geometry.angle_step = hstep;
+        s->geometry.vertical_min = static_cast<float>(c.vertical_min);
+        s->geometry.vertical_step = vstep;
+        if (c.noise) {
+          s->geometry.noise = {true, static_cast<float>(c.noise_mean + c.noise_bias),
+            static_cast<float>(c.noise_stddev), static_cast<float>(c.noise_precision),
+            static_cast<float>(c.near), static_cast<float>(c.far)};
+          gzmsg << "[gz_sensors_rosidl_buffer] " << c.name << ": range noise, mean "
+                << c.noise_mean << " m, stddev " << c.noise_stddev << " m, bias "
+                << c.noise_bias << " m, precision " << c.noise_precision << " m\n";
+        }
         if (c.laser_scan) {
           s->scan_pub = node_->create_publisher<sensor_msgs::msg::LaserScan>(c.scan_topic, 3);
           if (mode_ == "gpu") {
@@ -973,6 +1068,31 @@ private:
     return cam;
   }
 
+  /// Gaussian noise as gz-sensors' ImageGaussianNoiseModel adds it to a camera: a render
+  /// pass of gz-rendering (color: sign(z) |z|^2.1 of a sample z per pixel added to R, G
+  /// and B, in 0-1; depth cameras: z added to the point, |z|^2.1 to the color). It is in the texture
+  /// both modes read, so they publish the same noisy frame.
+  void add_noise_pass(const gz::rendering::CameraPtr & camera, const Config & c)
+  {
+    if (!c.noise) {
+      return;
+    }
+    auto system = scene_->Engine()->RenderPassSystem();
+    auto pass = system ? std::dynamic_pointer_cast<gz::rendering::GaussianNoisePass>(
+      system->Create<gz::rendering::GaussianNoisePass>()) : nullptr;
+    if (!pass) {
+      gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": the render engine has no "
+             << "Gaussian noise pass; no noise\n";
+      return;
+    }
+    pass->SetMean(c.noise_mean);
+    pass->SetStdDev(c.noise_stddev);
+    pass->SetEnabled(true);
+    camera->AddRenderPass(pass);
+    gzmsg << "[gz_sensors_rosidl_buffer] " << c.name << ": Gaussian noise, mean "
+          << c.noise_mean << ", stddev " << c.noise_stddev << "\n";
+  }
+
   /// The image properties of a camera sensor.
   static void set_camera(gz::rendering::Camera & camera, const Config & c)
   {
@@ -1030,7 +1150,12 @@ private:
     rendered_slot_ = slot;
     using Clock = std::chrono::steady_clock;
     try {
-      for (auto & s : sensors_) {
+      for (size_t i = 0; i < sensors_.size(); ++i) {
+        auto & s = sensors_[i];
+        // The lidar noise of this frame: new for every frame and sensor, the same in
+        // both modes and runs.
+        s->geometry.seed = noise_hash(static_cast<uint32_t>(slot)) ^
+          noise_hash(static_cast<uint32_t>(i) + 0x9e3779b9u);
         const auto t0 = Clock::now();
         render(*s);
         const auto t1 = Clock::now();
@@ -1198,6 +1323,19 @@ private:
         throw std::runtime_error(s.cfg.name + ": cannot read the lidar texture back");
       }
     }
+    // The ranges of the point cloud's ring: with its noise (computed again here, the
+    // same samples), as gz-sensors makes both of the noisy ranges.
+    auto add_noise = [&](std::vector<float> & ranges) {
+        const auto & g = s.geometry;
+        if (!g.noise.on) {
+          return;
+        }
+        for (int i = 0; i < count; ++i) {
+          ranges[i * 2] = noisy_range(g.noise, ranges[i * 2],
+            static_cast<uint32_t>(ring) * static_cast<uint32_t>(count) + i, g.seed);
+        }
+      };
+    add_noise(rays);
     auto msg = header<sensor_msgs::msg::LaserScan>(s, sim_ns);
     const auto & c = s.cfg;
     msg->angle_min = static_cast<float>(c.min_angle);
@@ -1223,7 +1361,8 @@ private:
     }
     if (mode_ == "gpu" && !s.scan_checked) {
       // This frame was also read back (PostRender): compare the ring with it.
-      const std::vector<float> expected = from_readback();
+      std::vector<float> expected = from_readback();
+      add_noise(expected);
       Bytes a(rays.size() * 4), b(expected.size() * 4);
       std::memcpy(a.data(), rays.data(), a.size());
       std::memcpy(b.data(), expected.data(), b.size());
@@ -1369,7 +1508,11 @@ private:
                 continue;
               }
               const float az = g.angle_min + static_cast<float>(i) * g.angle_step;
-              const float r = s.rays_frame[idx];
+              float r = s.rays_frame[idx];
+              if (g.noise.on) {
+                r = noisy_range(g.noise, r,
+                  static_cast<uint32_t>(j) * static_cast<uint32_t>(o.elements) + i, g.seed);
+              }
               uint8_t * p = out + (static_cast<size_t>(j) * o.elements + i) * 24;
               put_f32(p, r * std::cos(incl) * std::cos(az));
               put_f32(p + 4, r * std::cos(incl) * std::sin(az));

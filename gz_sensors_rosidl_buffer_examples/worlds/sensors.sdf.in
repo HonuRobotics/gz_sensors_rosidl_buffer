@@ -6,7 +6,8 @@
      segmentation camera, a bounding box camera, a thermal camera, a 3D lidar and a 2D lidar
      with a LaserScan. The shapes have labels (gz-sim's Label system: box 10, cylinder 20,
      sphere 30) for the segmentation and bounding box cameras, and temperatures (gz-sim's
-     Thermal system: 310 K, 373.15 K, 500 K) for the thermal camera.
+     Thermal system: 310 K, 373.15 K, 500 K) for the thermal camera. The 2D lidar has a
+     little Gaussian noise.
      launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
 <sdf version="1.9">
   <world name="sensors">
@@ -88,6 +89,11 @@
         <vertical_samples>1</vertical_samples>
         <near>0.1</near><far>12</far>
         <laser_scan>true</laser_scan>
+        <!-- 1 cm of Gaussian noise on its ranges, as Gazebo's lidar <noise>. -->
+        <noise type="gaussian">
+          <mean>0</mean>
+          <stddev>0.01</stddev>
+        </noise>
       </lidar>
       <thermal_camera name="thermal">
         <parent>rig::link</parent>

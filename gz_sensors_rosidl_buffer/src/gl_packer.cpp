@@ -123,6 +123,7 @@ void main()
 
 // Points as gz-sensors' GpuLidarSensor writes them: x, y, z, intensity (float32),
 // ring (uint16), padding to 24 bytes: 6 texels per point.
+// With the lidar's range noise (kRangeNoiseGlsl, before this) on the range.
 const char * kShaderCloudFromRays = R"(
 uniform sampler2D src;
 uniform vec4 rays;  // angle min, angle step, vertical min, vertical step
@@ -132,7 +133,7 @@ void main()
   int p = o.x / 6;
   int word = o.x - p * 6;
   vec4 t = texelFetch(src, ivec2(p, src_row(o.y)), 0);
-  float range = t.x;
+  float range = noisy_range(t.x, uint(p + o.y * size.x));
   float azimuth = rays.x + float(p) * rays.y;
   float inclination = rays.z + float(o.y) * rays.w;
   uint u = 0u;
@@ -340,7 +341,11 @@ bool GlPacker::init(std::string & error)
   for (int k = 0; k < kKinds; ++k) {
     GLuint vs = glCreateShader(GL_VERTEX_SHADER);
     GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);
-    if (!compile(vs, {kVertex}, error) || !compile(fs, {kCommon, bodies[k]}, error)) {
+    std::vector<const char *> sources = {kCommon, bodies[k]};
+    if (k == kCloudFromRays) {
+      sources.insert(sources.begin() + 1, kRangeNoiseGlsl);
+    }
+    if (!compile(vs, {kVertex}, error) || !compile(fs, sources, error)) {
       error = "conversion " + std::to_string(k) + ": " + error;
       return false;
     }
@@ -360,7 +365,9 @@ bool GlPacker::init(std::string & error)
     }
     programs_[k] = {program, glGetUniformLocation(program, "src"),
       glGetUniformLocation(program, "size"), glGetUniformLocation(program, "flip"),
-      glGetUniformLocation(program, "rays"), glGetUniformLocation(program, "overlay")};
+      glGetUniformLocation(program, "rays"), glGetUniformLocation(program, "overlay"),
+      glGetUniformLocation(program, "noise"), glGetUniformLocation(program, "limits"),
+      glGetUniformLocation(program, "seed")};
   }
   GLint vao_saved = 0;
   glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao_saved);
@@ -529,6 +536,12 @@ bool GlPacker::convert(
     if (p.rays >= 0) {
       glUniform4f(p.rays, rays.angle_min, rays.angle_step, rays.vertical_min,
         rays.vertical_step);
+    }
+    if (p.noise >= 0) {
+      const RangeNoise & n = rays.noise;
+      glUniform4f(p.noise, n.mean, n.stddev, n.precision, n.on ? 1.0f : 0.0f);
+      glUniform2f(p.limits, n.near, n.far);
+      glUniform1ui(p.seed, rays.seed);
     }
     first_error("uniforms", where);
     glDrawArrays(GL_TRIANGLES, 0, 3);
