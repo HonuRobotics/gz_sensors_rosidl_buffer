@@ -4,8 +4,9 @@
   <name>gz_sensors_rosidl_buffer</name>
   <version>0.1.0</version>
   <description>
-    Gazebo system that renders cameras, RGB-D cameras and GPU lidars and publishes
-    their data in ROS 2 straight from the render thread, in rosidl::Buffer messages:
+    Gazebo system that renders cameras, RGB-D cameras, bounding box cameras and GPU
+    lidars and publishes their data in ROS 2 straight from the render thread, in
+    rosidl::Buffer messages:
     in CPU memory, or left in accelerator memory (cuda_buffer, qc_buffer).
   </description>
   <maintainer email="acordero@honurobotics.com">Alejandro Hernandez Cordero</maintainer>
@@ -23,6 +24,9 @@
   <depend>sensor_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>tf2_ros</depend>
+  <!-- The bounding box camera's boxes. Optional when building (CMake leaves that sensor
+       out without it), but rosdep installs it: it is released for Rolling. -->
+  <depend>vision_msgs</depend>
   <!-- The gpu mode's storages, optional: with these variables set colcon builds them
        first and CMake requires them (see the README). -->
   <depend condition="$GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA == 1">cuda_buffer</depend>

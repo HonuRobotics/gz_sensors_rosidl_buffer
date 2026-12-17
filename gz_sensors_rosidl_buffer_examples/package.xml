@@ -5,7 +5,7 @@
   <version>0.1.0</version>
   <description>
     An example world and launch file for gz_sensors_rosidl_buffer: a camera, an RGB-D
-    camera and a lidar publishing in ROS 2 with rosidl::Buffer.
+    camera, a bounding box camera and a lidar publishing in ROS 2 with rosidl::Buffer.
   </description>
   <maintainer email="acordero@honurobotics.com">Alejandro Hernandez Cordero</maintainer>
   <author email="acordero@honurobotics.com">Alejandro Hernandez Cordero</author>

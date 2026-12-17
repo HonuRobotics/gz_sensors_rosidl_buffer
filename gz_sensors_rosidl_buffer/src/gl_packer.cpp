@@ -73,6 +73,27 @@ void main()
 }
 )";
 
+// As kRgbFromCamera; where the overlay has a color (not black) that color instead,
+// as gz-sensors draws the bounding boxes into the camera image.
+const char * kShaderRgbBoxesFromCamera = R"(
+uniform sampler2D src;
+uniform sampler2D overlay;
+void main()
+{
+  ivec2 o = ivec2(gl_FragCoord.xy);
+  int row = src_row(o.y);
+  vec4 r;
+  for (int k = 0; k < 4; ++k) {
+    int b = o.x * 4 + k;
+    int px = b / 3;
+    vec3 m = texelFetch(overlay, ivec2(px, o.y), 0).rgb;
+    r[k] = any(notEqual(m, vec3(0.0))) ? m[b - px * 3] :
+      texelFetch(src, ivec2(px, row), 0)[b - px * 3];
+  }
+  color = r;
+}
+)";
+
 // The depth camera packs the color as R << 24 | G << 16 | B << 8 | A.
 const char * kShaderRgbFromDepth = R"(
 uniform usampler2D src;
@@ -141,7 +162,8 @@ bool compile(GLuint shader, const std::vector<const char *> & sources, std::stri
 /// The GL state a draw changes, captured so it can be put back.
 struct SavedState
 {
-  GLint draw_fb, read_fb, program, vao, active_texture, texture_2d, sampler;
+  GLint draw_fb, read_fb, program, vao, active_texture, texture_2d, sampler, texture_2d_1,
+    sampler_1;
   GLint viewport[4];
   GLboolean color_mask[4];
   GLboolean srgb, blend, depth, cull, scissor, stencil;
@@ -153,6 +175,9 @@ struct SavedState
     glGetIntegerv(GL_CURRENT_PROGRAM, &program);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
     glGetIntegerv(GL_ACTIVE_TEXTURE, &active_texture);
+    glActiveTexture(GL_TEXTURE1);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture_2d_1);
+    glGetIntegerv(GL_SAMPLER_BINDING, &sampler_1);
     glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture_2d);
     glGetIntegerv(GL_SAMPLER_BINDING, &sampler);
@@ -181,6 +206,9 @@ struct SavedState
     glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fb);
     glUseProgram(program);
     glBindVertexArray(vao);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, texture_2d_1);
+    glBindSampler(1, sampler_1);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, texture_2d);
     glBindSampler(0, sampler);
@@ -214,6 +242,7 @@ int GlPacker::element_bytes(Kind kind)
   switch (kind) {
     case kRgbFromCamera:
     case kRgbFromDepth:
+    case kRgbBoxesFromCamera:
       return 3;
     case kDepthFromDepth:
       return 4;
@@ -227,7 +256,7 @@ int GlPacker::element_bytes(Kind kind)
 bool GlPacker::init(std::string & error)
 {
   const char * bodies[kKinds] = {kShaderRgbFromCamera, kShaderRgbFromDepth, kShaderDepthFromDepth,
-    kShaderCloudFromRays};
+    kShaderCloudFromRays, kShaderRgbBoxesFromCamera};
   for (int k = 0; k < kKinds; ++k) {
     GLuint vs = glCreateShader(GL_VERTEX_SHADER);
     GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);
@@ -251,7 +280,7 @@ bool GlPacker::init(std::string & error)
     }
     programs_[k] = {program, glGetUniformLocation(program, "src"),
       glGetUniformLocation(program, "size"), glGetUniformLocation(program, "flip"),
-      glGetUniformLocation(program, "rays")};
+      glGetUniformLocation(program, "rays"), glGetUniformLocation(program, "overlay")};
   }
   GLint vao_saved = 0;
   glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao_saved);
@@ -351,12 +380,12 @@ unsigned int GlPacker::framebuffer_for(unsigned int texture)
 
 bool GlPacker::convert(
   Kind kind, unsigned int src, int elements, int rows, bool flip, unsigned int dst,
-  std::string & error, const Rays & rays)
+  std::string & error, const Rays & rays, unsigned int overlay)
 {
   // Errors left by other GL users of this context are not ours.
   while (glGetError() != GL_NO_ERROR) {}
   GLuint fetch = src;
-  if (kind == kRgbFromCamera) {
+  if (kind == kRgbFromCamera || kind == kRgbBoxesFromCamera) {
     // Read the bytes as stored: an RGBA8 (not sRGB) view of the same storage.
     auto view = views_.find(src);
     if (view == views_.end()) {
@@ -406,6 +435,13 @@ bool GlPacker::convert(
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, fetch);
     glBindSampler(0, g_sampler);
+    if (p.overlay >= 0) {
+      glActiveTexture(GL_TEXTURE1);
+      glBindTexture(GL_TEXTURE_2D, overlay);
+      glBindSampler(1, g_sampler);
+      glUniform1i(p.overlay, 1);
+      glActiveTexture(GL_TEXTURE0);
+    }
     first_error("bind source", where);
     glUniform1i(p.src, 0);
     glUniform2i(p.size, elements, rows);
@@ -424,6 +460,42 @@ bool GlPacker::convert(
     return false;
   }
   return true;
+}
+
+unsigned int GlPacker::make_overlay(int width, int height)
+{
+  GLuint tex = 0;
+  glCreateTextures(GL_TEXTURE_2D, 1, &tex);
+  glTextureStorage2D(tex, 1, GL_RGB8, width, height);
+  const uint8_t zero[3] = {0, 0, 0};
+  glClearTexImage(tex, 0, GL_RGB, GL_UNSIGNED_BYTE, zero);
+  return tex;
+}
+
+void GlPacker::upload_overlay(
+  unsigned int tex, int width, const uint8_t * rgb, int first, int count)
+{
+  if (count <= 0) {
+    return;
+  }
+  // Unpack with no padding, row length or skips, whatever the context had set.
+  const GLenum params[] = {GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS,
+    GL_UNPACK_SKIP_PIXELS, GL_UNPACK_IMAGE_HEIGHT, GL_UNPACK_SKIP_IMAGES, GL_UNPACK_SWAP_BYTES,
+    GL_UNPACK_LSB_FIRST};
+  GLint saved[8];
+  for (int i = 0; i < 8; ++i) {
+    glGetIntegerv(params[i], &saved[i]);
+    glPixelStorei(params[i], i == 0 ? 1 : 0);
+  }
+  GLint unpack_buffer = 0;
+  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack_buffer);
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+  glTextureSubImage2D(tex, 0, 0, first, width, count, GL_RGB, GL_UNSIGNED_BYTE,
+    rgb + static_cast<size_t>(first) * width * 3);
+  for (int i = 0; i < 8; ++i) {
+    glPixelStorei(params[i], saved[i]);
+  }
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack_buffer);
 }
 
 void GlPacker::finish()
