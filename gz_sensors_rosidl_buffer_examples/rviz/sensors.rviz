@@ -66,19 +66,23 @@ Visualization Manager:
       Normalize Range: false
       Min Value: 0
       Max Value: 8
+    - Class: rviz_default_plugins/Image
       Name: Wide angle camera
       Enabled: true
       Topic:
         Value: /fisheye/image
+    - Class: rviz_default_plugins/Image
       Name: Thermal
       Enabled: true
       Topic:
         Value: /thermal/image
       Normalize Range: true
+    - Class: rviz_default_plugins/Image
       Name: Segmentation
       Enabled: true
       Topic:
         Value: /segmentation/colored_map
+    - Class: rviz_default_plugins/Image
       Name: Bounding boxes
       Enabled: true
       Topic:

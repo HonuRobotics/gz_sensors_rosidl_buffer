@@ -12,62 +12,73 @@ through the CPU.
 | Package | What it is |
 |---|---|
 | `gz_sensors_rosidl_buffer` | The Gazebo system `gz_sensors_rosidl_buffer::RosidlBufferSensors` |
-| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D and a depth camera and a lidar, and its launch file |
-| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a 3D lidar and a 2D lidar, and its launch file |
-| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a wide angle camera and a lidar, and its launch file |
-| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a lidar and a thermal camera, and its launch file |
-| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a segmentation camera and a lidar, and its launch file |
-| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a bounding box camera and a lidar, and its launch file |
+| `gz_sensors_rosidl_buffer_examples` | A world with every kind of sensor on a rig, its launch file and an RViz config |
 | `gz_sensors_rosidl_buffer_tools` | A probe for measuring sensor plugins: the simulation clock against the wall clock, and the cost of a render event subscriber |
 
 Contents: [Sensors and messages](#sensors-and-messages) · [Modes](#modes) · [Build](#build) ·
 [Run the example](#run-the-example) · [Use it in a world](#use-it-in-a-world) ·
-[Measure](#measure) · [Troubleshooting](#troubleshooting)
+[Measure](#measure) · [Real time factor](#real-time-factor) ·
+[Troubleshooting](#troubleshooting)
 
 ## Sensors and messages
 
 The data and layouts are those of Gazebo's own sensors and `ros_gz_bridge`, so a node that
-uses them works unchanged:
+uses them works unchanged. Each sensor is an element inside the plugin's `<plugin>`
+(not an SDF `<sensor>`); its name is the `frame_id` of its messages.
 
-| SDF element | Topics | Message |
-|---|---|---|
-| `<camera>` | `/<name>/image` | `sensor_msgs/Image`, `rgb8` |
-| `<rgbd_camera>` | `/<name>/image`, `/<name>/depth` | `sensor_msgs/Image`, `rgb8` and `32FC1` |
-| `<depth_camera>` | `/<name>/depth` | `sensor_msgs/Image`, `32FC1` |
-| `<wide_angle_camera>` | `/<name>/image` | `sensor_msgs/Image`, `rgb8` |
-| | `/<name>/points` | `sensor_msgs/PointCloud2`: x, y, z, rgb, organized (width x height) |
-| `<segmentation_camera>` | `/<name>/colored_map`, `/<name>/labels_map` | `sensor_msgs/Image`, `rgb8` |
-| `<bounding_box_camera>` | `/<name>/image`, `/<name>/boxes` | `sensor_msgs/Image`, `rgb8`, with the boxes drawn in green; `vision_msgs/Detection2DArray` (`<box_type>` `2d`, `full_2d`) or `Detection3DArray` (`3d`) |
-| `<lidar>` | `/<name>/points` | `sensor_msgs/PointCloud2`: x, y, z, intensity, ring |
-| `<lidar>` with `<laser_scan>true</laser_scan>` | also `/<name>/scan` (`<scan_topic>`) | `sensor_msgs/LaserScan` |
+| SDF element | Gazebo sensor | Topics | Message | In the `gpu` mode |
+|---|---|---|---|---|
+| `<camera>` | `camera` | `/<name>/image` | `sensor_msgs/Image` `rgb8` | stays on the GPU |
+| `<rgbd_camera>` | `rgbd_camera` | `/<name>/image`, `/<name>/depth`, `/<name>/points` (while subscribed; `<points>`) | `sensor_msgs/Image` `rgb8` and `32FC1`; `sensor_msgs/PointCloud2` x, y, z, rgb | stays on the GPU |
+| `<depth_camera>` | `depth_camera` | `/<name>/depth` | `sensor_msgs/Image` `32FC1` | stays on the GPU |
+| `<wide_angle_camera>` | `wide_angle_camera` | `/<name>/image` | `sensor_msgs/Image` `rgb8` | stays on the GPU |
+| `<thermal_camera>` | `thermal_camera` | `/<name>/image` | `sensor_msgs/Image` `mono16` (`<format>L8</format>`: `mono8`) | stays on the GPU |
+| `<segmentation_camera>` | `segmentation_camera` | `/<name>/colored_map`, `/<name>/labels_map` | `sensor_msgs/Image` `rgb8` | stays on the GPU (renders twice) |
+| `<bounding_box_camera>` | `boundingbox_camera` | `/<name>/image`, `/<name>/boxes` | `sensor_msgs/Image` `rgb8`, boxes drawn; `vision_msgs/Detection2DArray` or `Detection3DArray` | the image stays on the GPU; the boxes come from the CPU |
+| `<lidar>` | `gpu_lidar` | `/<name>/points` | `sensor_msgs/PointCloud2` x, y, z, intensity, ring | stays on the GPU |
+| `<lidar>` with `<laser_scan>true</laser_scan>` | `gpu_lidar` (2D or its middle ring) | also `/<name>/scan` | `sensor_msgs/LaserScan` | one ring read back (no `rosidl::Buffer` in the message) |
 
-The LaserScan is the one `ros_gz_bridge` makes of a Gazebo `gpu_lidar`: the middle ring
-(`vertical_samples / 2`, the only one of a 2D lidar), `range_min`/`range_max` from
-`<near>`/`<far>`, ranges clamped as Gazebo does (into `[near, far]`; no return within
-`<far>` stays `+inf`; NaN becomes `range_max`), `time_increment` and `scan_time` 0. Its
-`ranges` and `intensities` are `float32[]`, not `rosidl::Buffer`s, so they are always in
-CPU memory: in the `gpu` mode that ring alone is read back from the GPU (8 bytes a ray:
-5.8 kB a frame for 720 rays), while the lidar's point cloud stays on the GPU.
+Only `uint8[]` fields are `rosidl::Buffer`s: those of `Image` and `PointCloud2` can stay in
+GPU memory; `LaserScan` (`float32[]`) and the `vision_msgs` boxes are always in CPU memory.
 
-A depth camera renders depth alone, skipping the color passes an RGB-D camera renders. It
-publishes no point cloud: Gazebo's depth camera also has `<topic>/points`, but its color is the
-depth as gray, scaled by each frame's farthest point, and making it turns the color passes on.
+A sensor with a `<parent>` link moves with it, and its pose is published in `/tf_static`
+(from the link to the sensor, the `frame_id` of its messages).
 
-An RGB-D camera's point cloud is the one of Gazebo's RGB-D camera: 16-byte points, `x`, `y`,
-`z` and `rgb` (`FLOAT32`; the color in bytes B, G, R, 0, as PCL and RViz read it), one
-per pixel in image order; points beyond `<far>` (the sky) are `+inf`, nearer than `<near>`
-`-inf`. It is 16 bytes a pixel (14.7 MB a frame at 1280 x 720), so, as in Gazebo, it is
-converted and published only while it has subscribers; `<points>false</points>` in the
-`<rgbd_camera>` removes the topic. `is_dense` is computed in the `cpu` mode, as Gazebo
-does, and always `false` in the `gpu` mode (the points are never looked at on the CPU).
-| `<thermal_camera>` | `/<name>/image` | `sensor_msgs/Image`, `mono16` (`<format>L8</format>`: `mono8`) |
+### RGB-D camera
 
-A thermal camera's pixels are temperatures in Kelvin divided by `<resolution>`: with the
-default `mono16` and 0.01, Kelvin x 100 (288.15 K is 28815); with `L8` the resolution is
-at least 1 K (3 by default: 0 to 765 K). As in Gazebo, an object has a temperature when its
-visual has gz-sim's Thermal system, and everything else is at the ambient temperature of
-the world's `<atmosphere>` (288.15 K by default), varying with distance by the
-atmosphere's gradient:
+Its point cloud is the one of Gazebo's RGB-D camera: 16-byte points, `x`, `y`, `z` and
+`rgb` (`FLOAT32`; the color in bytes B, G, R, 0, as PCL and RViz read it), one per pixel in
+image order; points beyond `<far>` (the sky) are `+inf`, nearer than `<near>` `-inf`. It is
+16 bytes a pixel (14.7 MB a frame at 1280 x 720), so, as in Gazebo, it is converted and
+published only while it has subscribers; `<points>false</points>` removes the topic.
+`is_dense` is computed in the `cpu` mode, as Gazebo does, and always `false` in the `gpu`
+mode (the points are never looked at on the CPU).
+
+### Depth camera
+
+It renders depth alone, skipping the color passes an RGB-D camera renders. It publishes
+no point cloud: Gazebo's depth camera also has `<topic>/points`, but its color is the
+depth as gray, scaled by each frame's farthest point, and making it turns the color passes
+on.
+
+### Wide angle camera
+
+Gazebo's `wide_angle_camera`: it renders the six faces of a cube map
+(`<env_texture_size>` pixels each) and projects them through its `<lens>` (`type`
+`gnomonical`, `stereographic` (the default), `equidistant`, `equisolid_angle`,
+`orthographic`, or `custom` with `c1`, `c2`, `c3`, `f`, `fun`; `scale_to_hfov`,
+`cutoff_angle`), so `<horizontal_fov>` can be over 180 degrees; beyond `cutoff_angle` from
+the axis the image is black. It costs about six cameras' renders per frame. Unlike
+gz-sensors, the plugin also applies `scale_to_hfov`, `cutoff_angle` and
+`env_texture_size` (gz-sensors leaves gz-rendering's defaults: `true`, pi/2 and 512).
+
+### Thermal camera
+
+Its pixels are temperatures in Kelvin divided by `<resolution>`: with the default `mono16`
+and 0.01, Kelvin x 100 (288.15 K is 28815); with `L8` the resolution is at least 1 K (3 by
+default: 0 to 765 K). As in Gazebo, an object has a temperature when its visual has
+gz-sim's Thermal system, and everything else is at the ambient temperature of the world's
+`<atmosphere>` (288.15 K by default), varying with distance by the atmosphere's gradient:
 
 ```xml
 <visual name="v">
@@ -82,57 +93,54 @@ Gazebo renders an object's temperature through an 8-bit color first, so it is qu
 to steps of 1/255 of the camera's range (about 2.6 K with `mono16` and 0.01: 310 K reads
 as 310.97 K); the plugin publishes exactly what Gazebo's thermal sensor does.
 
+### Segmentation and bounding box cameras
+
+Both take the labels of gz-sim's Label system (`<label>` 0 to 255, in a model or a visual):
+
+```xml
+<plugin filename="gz-sim-label-system" name="gz::sim::systems::Label">
+  <label>10</label>
+</plugin>
+```
+
 A segmentation camera (`<segmentation_type>` `semantic` or `panoptic`) colors each item by
-its label, from Gazebo's Label system (`gz-sim-label-system`, `<label>` 0 to 255, in a
-model or a visual). In the labels map a semantic pixel is the label in R, G and B; a
-panoptic pixel is the instance (R low byte, G high byte; the models of a label are its
-instances) and the label (B). Unlabeled items and the background are 0.
+its label. In the labels map a semantic pixel is the label in R, G and B; a panoptic pixel
+is the instance (R low byte, G high byte; the models of a label are its instances) and the
+label (B). Unlabeled items and the background are 0. gz-rendering makes the labels map
+from the colored map on the CPU, so in the `gpu` mode a second camera renders the labels
+map for the GPU to convert: a segmentation camera renders twice (both in flat colors,
+without lights).
 
-A sensor with a `<parent>` link moves with it, and its pose is published in `/tf_static`
-(from the link to the sensor, the `frame_id` of its messages).
+A bounding box camera (`<box_type>` `2d`, `full_2d` or `3d`) publishes the image of a camera
+with the boxes drawn in green, as Gazebo's does, and a detection per labelled object, with
+the label as `class_id` and score 1, as `ros_gz_bridge` gives them: 2D boxes in pixels; 3D
+boxes in the camera's view frame (x right, y up, z backwards), as gz-rendering computes
+them. gz-rendering computes the boxes on the CPU, from a read back of a labels image, so
+in both modes they are published from CPU memory and the `gpu` mode gains little for this
+sensor. It needs `vision_msgs` when the plugin is built (rosdep installs it); a plugin
+built without it logs an error for a `<bounding_box_camera>` and leaves it out.
 
-A wide angle camera is Gazebo's `wide_angle_camera`: it renders the six faces of a cube map
-(`<env_texture_size>` pixels each) and projects them through its `<lens>` (`type`
-`gnomonical`, `stereographic` (the default), `equidistant`, `equisolid_angle`,
-`orthographic`, or `custom` with `c1`, `c2`, `c3`, `f`, `fun`; `scale_to_hfov`,
-`cutoff_angle`), so `<horizontal_fov>` can be over 180 degrees; beyond `cutoff_angle` from
-the axis the image is black. It costs about six cameras' renders per frame. Unlike
-gz-sensors, the plugin also applies `scale_to_hfov`, `cutoff_angle` and
-`env_texture_size` (gz-sensors leaves gz-rendering's defaults: `true`, pi/2 and 512).
-The bounding box camera is Gazebo's `boundingbox_camera` sensor: the boxes of the objects
-that have a label, given by gz-sim's Label system
-(`<plugin filename="gz-sim-label-system" name="gz::sim::systems::Label"><label>1</label></plugin>`
-in the model). A detection has the label as `class_id`, with score 1, as `ros_gz_bridge`
-gives them: 2D boxes in pixels; 3D boxes in the camera's view frame (x right, y up, z
-backwards), as gz-rendering computes them. gz-rendering computes the boxes on the CPU, from a
-read back of a labels image, so in both modes they are published from CPU memory; in the
-`gpu` mode the image stays on the GPU, its boxes drawn by the conversion. It needs
-`vision_msgs` when the plugin is built (rosdep installs it); a plugin built without it
-logs an error for a `<bounding_box_camera>` and leaves it out.
+### LaserScan
+
+The one `ros_gz_bridge` makes of a Gazebo `gpu_lidar`: the middle ring
+(`vertical_samples / 2`, the only one of a 2D lidar), `range_min`/`range_max` from
+`<near>`/`<far>`, ranges clamped as Gazebo does (into `[near, far]`; no return within
+`<far>` stays `+inf`; NaN becomes `range_max`), `time_increment` and `scan_time` 0. Its
+`ranges` and `intensities` are `float32[]`, not `rosidl::Buffer`s, so they are always in
+CPU memory: in the `gpu` mode that ring alone is read back from the GPU (8 bytes a ray:
+5.8 kB a frame for 720 rays), while the lidar's point cloud stays on the GPU.
+`<scan_topic>` changes its topic.
 
 ## Modes
 
 - `cpu`: each frame is read back to the CPU, as Gazebo's sensors do, and published in CPU
   `rosidl::Buffer`s.
 - `gpu`: each frame is converted on the GPU into `cuda_buffer` or `qc_buffer` storage
-  (`<storage>`). The first frame of each sensor is checked against a CPU read back. With
-  `qc_buffer` each row of a message must be a multiple of 64 bytes (the storage is imported
-  into GL as a dma-buf): camera widths that are multiples of 64 pixels (16 for a depth
-  camera), lidars with a multiple of 8 samples.
-  (`<storage>`); a LaserScan, which has no `rosidl::Buffer`, is read back (one ring). The
-  first frame of each sensor is checked against a CPU read back. With `qc_buffer` each row
-  of a message must be a multiple of 64 bytes (the storage is imported into GL as a
-  dma-buf): camera widths that are multiples of 64 pixels, lidars with a multiple of 8
-  samples.
-  into GL as a dma-buf): camera widths that are multiples of 64 pixels (the point
-  clouds of RGB-D cameras then fit too), lidars with a
-  multiple of 8 samples.
-  into GL as a dma-buf): camera widths that are multiples of 64 pixels (32 for a `mono16`
-  thermal camera), lidars with a multiple of 8 samples.
-
-  A segmentation camera renders twice in the `gpu` mode: gz-rendering makes the labels map
-  from the colored map on the CPU, so a second camera renders the labels map for the GPU
-  to convert. Both are drawn in flat colors, without lights.
+  (`<storage>`); what has no `rosidl::Buffer` (a LaserScan, the boxes) comes from the CPU.
+  The first frame of each sensor is checked against a CPU read back. With `qc_buffer` each
+  row of a message must be a multiple of 64 bytes (the storage is imported into GL as a
+  dma-buf): camera widths that are multiples of 64 pixels (16 for a depth camera, 32 for a
+  `mono16` thermal camera), lidars with a multiple of 8 samples.
 
 What the `gpu` mode does with each frame, in Gazebo's render thread:
 
@@ -217,22 +225,12 @@ Gazebo looks for systems.
 source ~/ws/install/setup.bash
 ```
 
-The example world has a camera (1280 x 720), an RGB-D camera and a depth camera (640 x 480)
-and a lidar (1800 x 16) on a rig, looking at a few shapes, all at 30 Hz.
-The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a lidar
-(1800 x 16) and a 2D lidar with a LaserScan (720 rays over 270 degrees) on a rig, looking
-The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a wide angle
-camera (640 x 640, equidistant lens, 195 degrees) and a lidar (1800 x 16) on a rig, looking
-at a few shapes, all at 30 Hz.
-The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a lidar
-(1800 x 16) and a thermal camera (320 x 240) on a rig, looking at a few warm shapes, all at
-30 Hz.
-The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a semantic
-segmentation camera (640 x 480) and a lidar (1800 x 16) on a rig, looking at a few shapes
-with labels 10, 20 and 30, all at 30 Hz.
-The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a bounding box
-camera (640 x 480, 2D boxes) and a lidar (1800 x 16) on a rig, looking at a few shapes with
-labels, all at 30 Hz.
+The example world has every kind of sensor on a rig, looking at a box, a cylinder and a
+sphere with labels (10, 20, 30) and temperatures (310, 373.15 and 500 K), all at 30 Hz: a
+camera (1280 x 720), an RGB-D camera with its point cloud, a depth camera, a semantic
+segmentation camera, a bounding box camera (2D boxes; all 640 x 480), a wide angle camera
+(640 x 640, equidistant lens, 195 degrees), a thermal camera (320 x 240), a lidar
+(1800 x 16) and a 2D lidar with a LaserScan (720 rays over 270 degrees).
 
 ```bash
 # cpu mode, with Gazebo's window
@@ -253,22 +251,15 @@ ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=gpu storag
 | `mode` | `cpu`, `gpu` | `cpu` |
 | `storage` | `cuda`, `qc` (gpu mode) | `cuda` |
 | `headless` | `true`: only the server, rendering without a display | `false` |
-| `rviz` | `true`: RViz with the four images and the point cloud (`rviz/sensors.rviz`) | `false` |
-| `rviz` | `true`: RViz with the three images, the point cloud and the laser scan (`rviz/sensors.rviz`) | `false` |
-| `rviz` | `true`: RViz with the three images and the two point clouds (`rviz/sensors.rviz`) | `false` |
-| `rviz` | `true`: RViz with the images, the colored map and the point cloud (`rviz/sensors.rviz`) | `false` |
+| `rviz` | `true`: RViz with the images, the point clouds and the laser scan (`rviz/sensors.rviz`) | `false` |
 
 In another terminal (sourced the same way):
 
 ```bash
-ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /depth/depth /lidar/points
-ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /lidar/points
-                                      # /laser/points /laser/scan
-ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /fisheye/image /lidar/points
-ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /rgbd/points /lidar/points
-ros2 topic list    # /camera/image /rgbd/image /rgbd/depth /lidar/points /thermal/image
-                                      # /segmentation/colored_map /segmentation/labels_map
-ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /boxes/image /boxes/boxes /lidar/points
+ros2 topic list    # /camera/image /rgbd/image /rgbd/depth /rgbd/points /depth/depth
+                   # /fisheye/image /thermal/image /segmentation/colored_map
+                   # /segmentation/labels_map /boxes/image /boxes/boxes
+                   # /lidar/points /laser/points /laser/scan
 ros2 topic hz /camera/image           # about 30 Hz
 ros2 topic echo --once /lidar/points --field fields
 ros2 topic echo --once /boxes/boxes   # a detection per labelled shape in view
@@ -432,17 +423,17 @@ CPU cores used by Gazebo (and the bridge, for bridge), at 16 sensors:
   `colcon build --packages-select gz_sensors_rosidl_buffer --cmake-force-configure`. Or use
   the `cpu` mode.
 - **`qc` storage, a sensor refused with "a row must be a multiple of 64 bytes"**: use a
-  camera width that is a multiple of 64 pixels (16 for a depth camera), or a lidar with a
-  multiple of 8 samples.
-  camera width that is a multiple of 64 pixels (32 for a `mono16` thermal camera), or a
-  lidar with a multiple of 8 samples.
+  camera width that is a multiple of 64 pixels (16 for a depth camera, 32 for a `mono16`
+  thermal camera), or a lidar with a multiple of 8 samples.
 - **A thermal image all at the ambient temperature**: the objects have no temperature: add
-  gz-sim's Thermal system to their visuals (see [Sensors and messages](#sensors-and-messages)).
+  gz-sim's Thermal system to their visuals (see [Thermal camera](#thermal-camera)).
 
 ## Status
 
 Experimental, as `rosidl::Buffer` and its storage backends are. The `gpu` mode is tested
-with `cuda_buffer` and with `qc_buffer`, with Gazebo built from the Rolling vendor packages.
+with `cuda_buffer` for every sensor, and with `qc_buffer` for the camera, the RGB-D camera
+(image and depth) and the lidar's point cloud, with Gazebo built from the Rolling vendor
+packages.
 
 ## License
 

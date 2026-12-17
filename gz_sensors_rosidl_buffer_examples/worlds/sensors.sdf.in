@@ -1,18 +1,13 @@
 <?xml version="1.0"?>
 <!-- Copyright 2026 Honu Robotics. Licensed under the Apache License, Version 2.0.
 
-     A camera, an RGB-D camera, a 3D lidar and a 2D lidar on a rig, published in ROS 2 by
-     A camera, an RGB-D camera, a wide angle camera and a lidar on a rig, published in ROS 2 by
-     gz_sensors_rosidl_buffer. launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
-     A camera, an RGB-D camera, a lidar and a thermal camera on a rig, published in ROS 2
-     by gz_sensors_rosidl_buffer. The shapes are warm (gz-sim's Thermal system in their
-     visuals): the box at 310 K, the cylinder at 373.15 K, the sphere at 500 K.
+     Every kind of sensor of gz_sensors_rosidl_buffer on a rig, published in ROS 2: a camera,
+     an RGB-D camera (with its point cloud), a depth camera, a wide angle camera, a
+     segmentation camera, a bounding box camera, a thermal camera, a 3D lidar and a 2D lidar
+     with a LaserScan. The shapes have labels (gz-sim's Label system: box 10, cylinder 20,
+     sphere 30) for the segmentation and bounding box cameras, and temperatures (gz-sim's
+     Thermal system: 310 K, 373.15 K, 500 K) for the thermal camera.
      launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
-     A camera, an RGB-D camera, a segmentation camera and a lidar on a rig, published in
-     ROS 2 by gz_sensors_rosidl_buffer. launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
-     A camera, an RGB-D camera, a bounding box camera and a lidar on a rig, published in
-     ROS 2 by gz_sensors_rosidl_buffer. The shapes have labels (the Label system), for the
-     bounding box camera. launch/sensors.launch.py fills in @MODE@ and @STORAGE@. -->
 <sdf version="1.9">
   <world name="sensors">
     <physics name="1ms" type="ignored">
@@ -146,7 +141,6 @@
       </link>
       <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label">
         <label>10</label>
-        <label>1</label>
       </plugin>
     </model>
     <model name="green_cylinder">
@@ -163,7 +157,6 @@
       </link>
       <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label">
         <label>20</label>
-        <label>2</label>
       </plugin>
     </model>
     <model name="blue_sphere">
@@ -180,7 +173,6 @@
       </link>
       <plugin filename="gz-sim-label-system" name="gz::sim::systems::Label">
         <label>30</label>
-        <label>3</label>
       </plugin>
     </model>
   </world>
