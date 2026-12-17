@@ -20,7 +20,8 @@ Topics:
   sensor_msgs/Image: /camera/image, /rgbd/image, /rgbd/depth, /depth/depth,
     /fisheye/image, /segmentation/colored_map, /segmentation/labels_map, /boxes/image,
     /thermal/image
-  sensor_msgs/PointCloud2: /rgbd/points (while subscribed), /lidar/points, /laser/points
+  sensor_msgs/PointCloud2: /rgbd/points, /depth/points (while subscribed), /lidar/points,
+    /laser/points
   sensor_msgs/LaserScan: /laser/scan
   sensor_msgs/CameraInfo: /camera/camera_info, /rgbd/camera_info, /depth/camera_info,
     /fisheye/camera_info, /segmentation/camera_info, /boxes/camera_info,

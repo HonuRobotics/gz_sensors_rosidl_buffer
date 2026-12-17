@@ -30,7 +30,7 @@ uses them works unchanged. Each sensor is an element inside the plugin's `<plugi
 |---|---|---|---|---|
 | `<camera>` | `camera` | `/<name>/image` | `sensor_msgs/Image` `rgb8` | stays on the GPU |
 | `<rgbd_camera>` | `rgbd_camera` | `/<name>/image`, `/<name>/depth`, `/<name>/points` (while subscribed; `<points>`) | `sensor_msgs/Image` `rgb8` and `32FC1`; `sensor_msgs/PointCloud2` x, y, z, rgb | stays on the GPU |
-| `<depth_camera>` | `depth_camera` | `/<name>/depth` | `sensor_msgs/Image` `32FC1` | stays on the GPU |
+| `<depth_camera>` | `depth_camera` | `/<name>/depth`, `/<name>/points` (while subscribed; `<points>`) | `sensor_msgs/Image` `32FC1`; `sensor_msgs/PointCloud2` x, y, z, rgb (the depth as gray) | stays on the GPU |
 | `<wide_angle_camera>` | `wide_angle_camera` | `/<name>/image` | `sensor_msgs/Image` `rgb8` | stays on the GPU |
 | `<thermal_camera>` | `thermal_camera` | `/<name>/image` | `sensor_msgs/Image` `mono16` (`<format>L8</format>`: `mono8`) | stays on the GPU |
 | `<segmentation_camera>` | `segmentation_camera` | `/<name>/colored_map`, `/<name>/labels_map` | `sensor_msgs/Image` `rgb8` | stays on the GPU (renders twice) |
@@ -58,10 +58,25 @@ mode (the points are never looked at on the CPU).
 
 ### Depth camera
 
-It renders depth alone, skipping the color passes an RGB-D camera renders. It publishes
-no point cloud: Gazebo's depth camera also has `<topic>/points`, but its color is the
-depth as gray, scaled by each frame's farthest point, and making it turns the color passes
-on.
+It renders depth alone, skipping the color passes an RGB-D camera renders. Its point
+cloud, `/<name>/points`, is the one of Gazebo's depth camera (`<topic>/points` there,
+through `ros_gz_bridge`): the RGB-D camera's layout (16-byte points, `x`, `y`, `z`, `rgb` in bytes
+B, G, R, 0), with the depth as a gray for color: `255 - depth * 255 / farthest`, where
+`farthest` is the largest finite depth of that frame, so 255 at the camera, 0 at the
+farthest point and for the sky (`+inf`). The points need no color pass (they are in the
+depth texture). As in Gazebo it is converted and published only while it has subscribers;
+`<points>false</points>` removes the topic.
+
+In the `gpu` mode a compute pass (GL 4.3) finds `farthest` on the GPU (an atomic max over
+the frame), then the conversion computes the gray in double precision, as Gazebo does on
+the CPU (`GL_ARB_gpu_shader_fp64`; a GL without it uses single precision, and a gray can
+then be one level off where `255 - depth * 255 / farthest` is within rounding of an
+integer). Out of range (the `inf` depths), Gazebo's conversion to `unsigned char` is
+undefined in C++: the gray is 0, as gcc's code gives on x86-64. `is_dense` is as for the
+RGB-D camera: computed in the `cpu` mode, `false` in the `gpu` mode. On an RTX 3080, at
+640 x 480, the reduction and the conversion take about 0.2 ms of GPU time a frame (the
+depth image's 0.08 ms); in the `cpu` mode the points cost about 5 ms a frame of the render
+thread (filling and publishing 4.9 MB).
 
 ### Camera info
 
@@ -285,7 +300,7 @@ source ~/ws/install/setup.bash
 
 The example world has every kind of sensor on a rig, looking at a box, a cylinder and a
 sphere with labels (10, 20, 30) and temperatures (310, 373.15 and 500 K), all at 30 Hz: a
-camera (1280 x 720), an RGB-D camera with its point cloud, a depth camera, a semantic
+camera (1280 x 720), an RGB-D camera and a depth camera with their point clouds, a semantic
 segmentation camera, a bounding box camera (2D boxes; all 640 x 480), a wide angle camera
 (640 x 640, equidistant lens, 195 degrees), a thermal camera (320 x 240), a lidar
 (1800 x 16) and a 2D lidar with a LaserScan (720 rays over 270 degrees).
@@ -315,6 +330,7 @@ In another terminal (sourced the same way):
 
 ```bash
 ros2 topic list    # /camera/image /rgbd/image /rgbd/depth /rgbd/points /depth/depth
+                   # /depth/points
                    # /fisheye/image /thermal/image /segmentation/colored_map
                    # /segmentation/labels_map /boxes/image /boxes/boxes
                    # /lidar/points /laser/points /laser/scan

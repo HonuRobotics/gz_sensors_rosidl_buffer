@@ -43,9 +43,18 @@ void main()
 }
 )";
 
+const char * kVersion = "#version 330 core\n";
+
+// kCloudFromDepthGray computes in double precision, as gz-sensors does on the CPU, where
+// the GL has it; `precise` keeps a * b + c from becoming one fma (rounded once).
+const char * kVersionFp64 = R"(#version 330 core
+#extension GL_ARB_gpu_shader_fp64 : enable
+#extension GL_ARB_gpu_shader5 : enable
+)";
+
 // Shared by every conversion: output texel (x, y) holds bytes 4x .. 4x+3 of
 // message row y; row y comes from source row y, or the mirrored one with flip.
-const char * kCommon = R"(#version 330 core
+const char * kCommon = R"(
 uniform ivec2 size;
 uniform int flip;
 layout(location = 0) out vec4 color;
@@ -167,6 +176,80 @@ void main()
 }
 )";
 
+// Points as gz-sensors' DepthCameraSensor writes them: x, y, z as kCloudFromDepth, then
+// the depth as a gray (ConvertDepthToImage) in bytes B, G, R, 0. The gray is
+// 255 - depth * (255 / farthest), in double, where farthest is the frame's largest finite
+// positive depth (`depth_max`, the bits of that float, from the reduction; 0 if there is
+// none), converted to unsigned char as gcc does on x86-64: through a 32-bit int and its low
+// byte, so 0 when out of the int's range or not a number (the sky: +-inf).
+const char * kShaderCloudFromDepthGray = R"(
+#ifndef GL_ARB_gpu_shader5
+#define precise
+#endif
+uniform usampler2D src;
+uniform usampler2D depth_max;
+uint gray(uint bits)
+{
+  uint m = texelFetch(depth_max, ivec2(0, 0), 0).x;
+  if (m == 0u || (bits & 0x7f800000u) == 0x7f800000u) {
+    return 0u;  // all as gcc on x86-64: 255 / 0 is inf, any depth times inf is not finite
+  }
+#ifdef GL_ARB_gpu_shader_fp64
+  precise double v = 255.0lf - double(uintBitsToFloat(bits)) *
+    (255.0lf / double(uintBitsToFloat(m)));
+  if (!(abs(v) < 2147483648.0lf)) {
+    return 0u;
+  }
+  return uint(int(v)) & 255u;
+#else
+  precise float v = 255.0 - uintBitsToFloat(bits) * (255.0 / uintBitsToFloat(m));
+  if (!(abs(v) < 2147483648.0)) {
+    return 0u;
+  }
+  return uint(int(v)) & 255u;
+#endif
+}
+void main()
+{
+  ivec2 o = ivec2(gl_FragCoord.xy);
+  int p = o.x / 4;
+  int word = o.x - p * 4;
+  uvec4 t = texelFetch(src, ivec2(p, src_row(o.y)), 0);
+  uint u;
+  if (word == 0) u = t.x;
+  else if (word == 1) u = t.y;
+  else if (word == 2) u = t.z;
+  else u = gray(t.x) * 0x10101u;
+  color = bytes_of(u);
+}
+)";
+
+// The farthest depth of a depth camera texture, as ConvertDepthToImage finds it: the
+// largest finite depth over 0. Positive floats order as their bits, so the bits of each
+// workgroup's largest go into a 1x1 R32UI image with an atomic max.
+const char * kReduceDepthMax = R"(#version 430 core
+layout(local_size_x = 16, local_size_y = 16) in;
+uniform usampler2D src;
+uniform ivec2 size;
+layout(r32ui) uniform uimage2D result;
+shared uint group_max;
+void main()
+{
+  if (gl_LocalInvocationIndex == 0u) group_max = 0u;
+  barrier();
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  if (p.x < size.x && p.y < size.y) {
+    uint bits = texelFetch(src, p, 0).x;
+    // Positive (sign bit clear), not 0, not inf or NaN (exponent all ones).
+    if (bits != 0u && bits < 0x7f800000u) atomicMax(group_max, bits);
+  }
+  barrier();
+  if (gl_LocalInvocationIndex == 0u && group_max != 0u) {
+    imageAtomicMax(result, ivec2(0, 0), group_max);
+  }
+}
+)";
+
 // The thermal camera's texture holds temperature / resolution, normalized to the
 // texture's unsigned range: sampled as a float, scaled back to the integer stored.
 const char * kShaderMono16FromThermal = R"(
@@ -239,6 +322,9 @@ struct SavedState
     sampler_1;
   GLint viewport[4];
   GLboolean color_mask[4];
+  // Image unit 0 (the depth reduction's): name, level, layer, access, format; layered.
+  GLint image[5];
+  GLboolean image_layered;
   GLboolean srgb, blend, depth, cull, scissor, stencil;
 
   SavedState()
@@ -262,6 +348,12 @@ struct SavedState
     cull = glIsEnabled(GL_CULL_FACE);
     scissor = glIsEnabled(GL_SCISSOR_TEST);
     stencil = glIsEnabled(GL_STENCIL_TEST);
+    glGetIntegeri_v(GL_IMAGE_BINDING_NAME, 0, &image[0]);
+    glGetIntegeri_v(GL_IMAGE_BINDING_LEVEL, 0, &image[1]);
+    glGetIntegeri_v(GL_IMAGE_BINDING_LAYER, 0, &image[2]);
+    glGetIntegeri_v(GL_IMAGE_BINDING_ACCESS, 0, &image[3]);
+    glGetIntegeri_v(GL_IMAGE_BINDING_FORMAT, 0, &image[4]);
+    glGetBooleani_v(GL_IMAGE_BINDING_LAYERED, 0, &image_layered);
   }
 
   static void set(GLenum cap, GLboolean on)
@@ -294,6 +386,7 @@ struct SavedState
     set(GL_CULL_FACE, cull);
     set(GL_SCISSOR_TEST, scissor);
     set(GL_STENCIL_TEST, stencil);
+    glBindImageTexture(0, image[0], image[1], image_layered, image[2], image[3], image[4]);
   }
 };
 
@@ -327,6 +420,7 @@ int GlPacker::element_bytes(Kind kind)
     case kCloudFromRays:
       return 24;
     case kCloudFromDepth:
+    case kCloudFromDepthGray:
       return 16;
     default:
       return 0;
@@ -337,13 +431,15 @@ bool GlPacker::init(std::string & error)
 {
   const char * bodies[kKinds] = {kShaderRgbFromCamera, kShaderRgbFromDepth, kShaderDepthFromDepth,
     kShaderCloudFromRays, kShaderCloudFromDepth, kShaderMono16FromThermal,
-    kShaderMono8FromThermal, kShaderLabelsFromSegmentation, kShaderRgbBoxesFromCamera};
+    kShaderMono8FromThermal, kShaderLabelsFromSegmentation, kShaderRgbBoxesFromCamera,
+    kShaderCloudFromDepthGray};
   for (int k = 0; k < kKinds; ++k) {
     GLuint vs = glCreateShader(GL_VERTEX_SHADER);
     GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);
-    std::vector<const char *> sources = {kCommon, bodies[k]};
+    const char * version = k == kCloudFromDepthGray ? kVersionFp64 : kVersion;
+    std::vector<const char *> sources = {version, kCommon, bodies[k]};
     if (k == kCloudFromRays) {
-      sources.insert(sources.begin() + 1, kRangeNoiseGlsl);
+      sources.insert(sources.begin() + 2, kRangeNoiseGlsl);
     }
     if (!compile(vs, {kVertex}, error) || !compile(fs, sources, error)) {
       error = "conversion " + std::to_string(k) + ": " + error;
@@ -367,7 +463,7 @@ bool GlPacker::init(std::string & error)
       glGetUniformLocation(program, "size"), glGetUniformLocation(program, "flip"),
       glGetUniformLocation(program, "rays"), glGetUniformLocation(program, "overlay"),
       glGetUniformLocation(program, "noise"), glGetUniformLocation(program, "limits"),
-      glGetUniformLocation(program, "seed")};
+      glGetUniformLocation(program, "seed"), glGetUniformLocation(program, "depth_max")};
   }
   GLint vao_saved = 0;
   glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao_saved);
@@ -502,6 +598,9 @@ bool GlPacker::convert(
   std::string where;
   {
     SavedState saved;
+    if (kind == kCloudFromDepthGray && !reduce_depth_max(fetch, elements, rows, error)) {
+      return false;
+    }
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer_for(dst));
     const GLenum status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
     if (status != GL_FRAMEBUFFER_COMPLETE) {
@@ -522,11 +621,12 @@ bool GlPacker::convert(
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, fetch);
     glBindSampler(0, g_sampler);
-    if (p.overlay >= 0) {
+    // A second texture: the overlay, or the farthest depth.
+    if (p.overlay >= 0 || p.depth_max >= 0) {
       glActiveTexture(GL_TEXTURE1);
-      glBindTexture(GL_TEXTURE_2D, overlay);
+      glBindTexture(GL_TEXTURE_2D, p.overlay >= 0 ? overlay : depth_max_);
       glBindSampler(1, g_sampler);
-      glUniform1i(p.overlay, 1);
+      glUniform1i(p.overlay >= 0 ? p.overlay : p.depth_max, 1);
       glActiveTexture(GL_TEXTURE0);
     }
     first_error("bind source", where);
@@ -550,6 +650,55 @@ bool GlPacker::convert(
   first_error("restoring state", where);
   if (!where.empty()) {
     error = "GL error in " + where + "; source " + src_info_[kind];
+    return false;
+  }
+  return true;
+}
+
+bool GlPacker::reduce_depth_max(unsigned int src, int width, int height, std::string & error)
+{
+  if (!reduce_) {
+    GLuint cs = glCreateShader(GL_COMPUTE_SHADER);
+    if (!compile(cs, {kReduceDepthMax}, error)) {
+      glDeleteShader(cs);
+      error = "depth reduction: " + error;
+      return false;
+    }
+    reduce_ = glCreateProgram();
+    glAttachShader(reduce_, cs);
+    glLinkProgram(reduce_);
+    glDeleteShader(cs);
+    GLint ok = 0;
+    glGetProgramiv(reduce_, GL_LINK_STATUS, &ok);
+    if (!ok) {
+      char log[2048] = {0};
+      glGetProgramInfoLog(reduce_, sizeof(log) - 1, nullptr, log);
+      error = std::string("depth reduction: link: ") + log;
+      glDeleteProgram(reduce_);
+      reduce_ = 0;
+      return false;
+    }
+    glCreateTextures(GL_TEXTURE_2D, 1, &depth_max_);
+    glTextureStorage2D(depth_max_, 1, GL_R32UI, 1, 1);
+  }
+  const GLuint zero = 0;
+  glClearTexImage(depth_max_, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, &zero);
+  // After the previous frame's draw read it, and the clear.
+  glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+  glUseProgram(reduce_);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, src);
+  glBindSampler(0, g_sampler);
+  glUniform1i(glGetUniformLocation(reduce_, "src"), 0);
+  glUniform2i(glGetUniformLocation(reduce_, "size"), width, height);
+  glBindImageTexture(0, depth_max_, 0, GL_FALSE, 0, GL_READ_WRITE, GL_R32UI);
+  glUniform1i(glGetUniformLocation(reduce_, "result"), 0);
+  glDispatchCompute((width + 15) / 16, (height + 15) / 16, 1);
+  // The draw that follows samples the result.
+  glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
+  const GLenum e = glGetError();
+  if (e != GL_NO_ERROR) {
+    error = "GL error 0x" + std::to_string(e) + " in the depth reduction";
     return false;
   }
   return true;

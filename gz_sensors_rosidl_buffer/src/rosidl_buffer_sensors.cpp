@@ -48,6 +48,7 @@
 //     <depth_camera name="cam2">               <!-- 32FC1 /<name>/depth -->
 //       (same elements as camera; anti_aliasing defaults to 2, as the depth sensor;
 //        <noise> in meters)
+//       <points>true</points>                  <!-- optional: PointCloud2 /<name>/points -->
 //     </depth_camera>
 //     <wide_angle_camera name="cam3">       <!-- sensor_msgs/Image rgb8 /<name>/image -->
 //       (same elements as camera; horizontal_fov can be over pi, anti_aliasing defaults to 2)
@@ -107,9 +108,12 @@
 //                        it has subscribers (16 bytes a pixel), the colored point cloud
 //                        (x, y, z, rgb; 16-byte points, organized as the image);
 //                        <points>false</points> removes it.
-//   depth_camera         the depth image alone: its render skips the color passes. No
-//                        point cloud: Gazebo's colors it with the depth as gray, scaled by
-//                        each frame's farthest point, and needs the color passes rendered.
+//   depth_camera         the depth image: its render skips the color passes. While it has
+//                        subscribers, the point cloud (x, y, z, rgb; 16-byte points,
+//                        organized as the image) with the depth as a gray for color, 255 at
+//                        the camera to 0 at the frame's farthest finite depth (and the sky),
+//                        as Gazebo's; <points>false</points> removes it. In the gpu mode a
+//                        compute pass finds that farthest depth on the GPU.
 //   wide_angle_camera    the image of a wide angle camera: a cube map projected through
 //                        the lens.
 //   thermal_camera       each pixel the temperature in Kelvin divided by <resolution> (L16
@@ -1031,8 +1035,19 @@ private:
           }
         } else {
           // Never connected to the RGB point cloud, so its color passes are skipped:
-          // the same texture, with depth (x) and no color.
+          // the same texture, with the points and no color.
           s->outputs.push_back(image_output(Kind::kDepthFromDepth, c, c.topic, "32FC1"));
+          if (c.points) {
+            // As DepthCameraSensor: the points, colored with the depth (no color pass).
+            Output o;
+            o.kind = Kind::kCloudFromDepthGray;
+            o.elements = c.width;
+            o.rows = c.height;
+            o.on_demand = true;
+            o.pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(
+              "/" + c.name + "/points", 3);
+            s->outputs.push_back(o);
+          }
         }
       } else if (c.type == "wide_angle_camera") {
         // As gz-sensors' WideAngleCameraSensor: six faces of a cube map, then one pass
@@ -1505,7 +1520,9 @@ private:
     } else {
       fill_gpu(s, o, data);
     }
-    if (o.kind == Kind::kCloudFromRays || o.kind == Kind::kCloudFromDepth) {
+    if (o.kind == Kind::kCloudFromRays || o.kind == Kind::kCloudFromDepth ||
+      o.kind == Kind::kCloudFromDepthGray)
+    {
       auto msg = header<sensor_msgs::msg::PointCloud2>(s, sim_ns);
       msg->height = o.rows;
       msg->width = o.elements;
@@ -1741,6 +1758,33 @@ private:
           put_u32(p + 12, c >> 8);
         }
         break;
+      case Kind::kCloudFromDepthGray: {
+          // As DepthCameraSensor: x, y, z of the depth camera's points (all four channels
+          // are read back, with or without color), and the color of ConvertDepthToImage,
+          // in FillMsg's bytes B, G, R (the 4th byte is never written).
+          const float * points = s.depth->DepthData();
+          if (!points || s.depth_frame.size() < n) {
+            throw std::runtime_error(s.cfg.name + ": no depth frame read back");
+          }
+          float max_depth = 0;
+          for (size_t i = 0; i < n; ++i) {
+            if (s.depth_frame[i] > max_depth && !std::isinf(s.depth_frame[i])) {
+              max_depth = s.depth_frame[i];
+            }
+          }
+          const double factor = 255 / max_depth;
+          for (size_t i = 0; i < n; ++i) {
+            uint8_t * p = out + i * 16;
+            std::memcpy(p, points + i * 4, 12);
+            // Gazebo's expression as it is, so that it compiles the same: out of range
+            // (+-inf depths) the conversion is undefined; gcc on x86-64 gives 0, and so
+            // does the GPU conversion.
+            const auto d = static_cast<unsigned char>(255 - (s.depth_frame[i] * factor));
+            p[12] = p[13] = p[14] = d;
+            p[15] = 0;
+          }
+          break;
+        }
       case Kind::kMono16FromThermal:
         std::memcpy(out, s.thermal_frame.data(), std::min(n, s.thermal_frame.size()) * 2);
         break;
