@@ -75,6 +75,10 @@ Visualization Manager:
       Topic:
         Value: /thermal/image
       Normalize Range: true
+      Name: Segmentation
+      Enabled: true
+      Topic:
+        Value: /segmentation/colored_map
   Global Options:
     Fixed Frame: link
     Background Color: 48; 48; 48

@@ -51,6 +51,9 @@ struct LidarGeometry
 ///   kMono16FromThermal  thermal camera texture (R16_UNORM: temperature / resolution)
 ///                    -> mono16, 2 bytes/pixel (little endian).
 ///   kMono8FromThermal   thermal camera texture (R8_UNORM) -> mono8, 1 byte/pixel.
+///   kLabelsFromSegmentation  segmentation camera texture rendered as a labels map
+///                    (RGBA8) -> rgb8 labels map, as gz-rendering computes it from the
+///                    colored map (background label 0 in every channel), 3 bytes/pixel.
 ///
 /// Every call needs the render thread's GL context to be current. The GL state a
 /// draw changes is restored afterwards, so Ogre's own state tracking stays valid.
@@ -60,7 +63,7 @@ public:
   enum Kind
   {
     kRgbFromCamera = 0, kRgbFromDepth, kDepthFromDepth, kCloudFromRays, kCloudFromDepth,
-    kMono16FromThermal, kMono8FromThermal, kKinds
+    kMono16FromThermal, kMono8FromThermal, kLabelsFromSegmentation, kKinds
   };
 
   /// Bytes per element (pixel or point) of the output of a conversion.

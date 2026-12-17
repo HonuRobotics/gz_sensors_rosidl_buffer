@@ -16,6 +16,7 @@ through the CPU.
 | `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a 3D lidar and a 2D lidar, and its launch file |
 | `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a wide angle camera and a lidar, and its launch file |
 | `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a lidar and a thermal camera, and its launch file |
+| `gz_sensors_rosidl_buffer_examples` | A world with a camera, an RGB-D camera, a segmentation camera and a lidar, and its launch file |
 | `gz_sensors_rosidl_buffer_tools` | A probe for measuring sensor plugins: the simulation clock against the wall clock, and the cost of a render event subscriber |
 
 Contents: [Sensors and messages](#sensors-and-messages) · [Modes](#modes) · [Build](#build) ·
@@ -34,6 +35,7 @@ uses them works unchanged:
 | `<depth_camera>` | `/<name>/depth` | `sensor_msgs/Image`, `32FC1` |
 | `<wide_angle_camera>` | `/<name>/image` | `sensor_msgs/Image`, `rgb8` |
 | | `/<name>/points` | `sensor_msgs/PointCloud2`: x, y, z, rgb, organized (width x height) |
+| `<segmentation_camera>` | `/<name>/colored_map`, `/<name>/labels_map` | `sensor_msgs/Image`, `rgb8` |
 | `<lidar>` | `/<name>/points` | `sensor_msgs/PointCloud2`: x, y, z, intensity, ring |
 | `<lidar>` with `<laser_scan>true</laser_scan>` | also `/<name>/scan` (`<scan_topic>`) | `sensor_msgs/LaserScan` |
 
@@ -78,6 +80,12 @@ Gazebo renders an object's temperature through an 8-bit color first, so it is qu
 to steps of 1/255 of the camera's range (about 2.6 K with `mono16` and 0.01: 310 K reads
 as 310.97 K); the plugin publishes exactly what Gazebo's thermal sensor does.
 
+A segmentation camera (`<segmentation_type>` `semantic` or `panoptic`) colors each item by
+its label, from Gazebo's Label system (`gz-sim-label-system`, `<label>` 0 to 255, in a
+model or a visual). In the labels map a semantic pixel is the label in R, G and B; a
+panoptic pixel is the instance (R low byte, G high byte; the models of a label are its
+instances) and the label (B). Unlabeled items and the background are 0.
+
 A sensor with a `<parent>` link moves with it, and its pose is published in `/tf_static`
 (from the link to the sensor, the `frame_id` of its messages).
 
@@ -109,6 +117,10 @@ gz-sensors, the plugin also applies `scale_to_hfov`, `cutoff_angle` and
   multiple of 8 samples.
   into GL as a dma-buf): camera widths that are multiples of 64 pixels (32 for a `mono16`
   thermal camera), lidars with a multiple of 8 samples.
+
+  A segmentation camera renders twice in the `gpu` mode: gz-rendering makes the labels map
+  from the colored map on the CPU, so a second camera renders the labels map for the GPU
+  to convert. Both are drawn in flat colors, without lights.
 
 What the `gpu` mode does with each frame, in Gazebo's render thread:
 
@@ -202,6 +214,9 @@ at a few shapes, all at 30 Hz.
 The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a lidar
 (1800 x 16) and a thermal camera (320 x 240) on a rig, looking at a few warm shapes, all at
 30 Hz.
+The example world has a camera (1280 x 720), an RGB-D camera (640 x 480), a semantic
+segmentation camera (640 x 480) and a lidar (1800 x 16) on a rig, looking at a few shapes
+with labels 10, 20 and 30, all at 30 Hz.
 
 ```bash
 # cpu mode, with Gazebo's window
@@ -225,6 +240,7 @@ ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=gpu storag
 | `rviz` | `true`: RViz with the four images and the point cloud (`rviz/sensors.rviz`) | `false` |
 | `rviz` | `true`: RViz with the three images, the point cloud and the laser scan (`rviz/sensors.rviz`) | `false` |
 | `rviz` | `true`: RViz with the three images and the two point clouds (`rviz/sensors.rviz`) | `false` |
+| `rviz` | `true`: RViz with the images, the colored map and the point cloud (`rviz/sensors.rviz`) | `false` |
 
 In another terminal (sourced the same way):
 
@@ -235,6 +251,7 @@ ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /l
 ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /fisheye/image /lidar/points
 ros2 topic list                       # /camera/image /rgbd/image /rgbd/depth /rgbd/points /lidar/points
 ros2 topic list    # /camera/image /rgbd/image /rgbd/depth /lidar/points /thermal/image
+                                      # /segmentation/colored_map /segmentation/labels_map
 ros2 topic hz /camera/image           # about 30 Hz
 ros2 topic echo --once /lidar/points --field fields
 ros2 run tf2_ros tf2_echo link lidar  # the sensors' poses on /tf_static

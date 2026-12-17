@@ -173,6 +173,29 @@ void main()
 }
 )";
 
+// Segmentation camera texture rendered as a labels map (RGBA8: semantic, the label in
+// R, G, B; panoptic, instance low and high bytes, label) -> rgb8, as the labels map
+// gz-rendering computes from the colored map: there, every item of the background label
+// is the background, that label in all three channels. (Rendered directly, a panoptic
+// map numbers those items as instances, as any other label.)
+const char * kShaderLabelsFromSegmentation = R"(
+uniform sampler2D src;
+const float background = 0.0;  // the background label, which gz-sensors never changes
+void main()
+{
+  ivec2 o = ivec2(gl_FragCoord.xy);
+  int row = src_row(o.y);
+  vec4 r;
+  for (int k = 0; k < 4; ++k) {
+    int b = o.x * 4 + k;
+    int px = b / 3;
+    vec4 t = texelFetch(src, ivec2(px, row), 0);
+    r[k] = round(t.z * 255.0) == background ? background / 255.0 : t[b - px * 3];
+  }
+  color = r;
+}
+)";
+
 bool compile(GLuint shader, const std::vector<const char *> & sources, std::string & error)
 {
   glShaderSource(shader, static_cast<GLsizei>(sources.size()), sources.data(), nullptr);
@@ -267,6 +290,7 @@ int GlPacker::element_bytes(Kind kind)
       return 2;
     case kRgbFromCamera:
     case kRgbFromDepth:
+    case kLabelsFromSegmentation:
       return 3;
     case kDepthFromDepth:
       return 4;
@@ -283,7 +307,7 @@ bool GlPacker::init(std::string & error)
 {
   const char * bodies[kKinds] = {kShaderRgbFromCamera, kShaderRgbFromDepth, kShaderDepthFromDepth,
     kShaderCloudFromRays, kShaderCloudFromDepth, kShaderMono16FromThermal,
-    kShaderMono8FromThermal};
+    kShaderMono8FromThermal, kShaderLabelsFromSegmentation};
   for (int k = 0; k < kKinds; ++k) {
     GLuint vs = glCreateShader(GL_VERTEX_SHADER);
     GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);
