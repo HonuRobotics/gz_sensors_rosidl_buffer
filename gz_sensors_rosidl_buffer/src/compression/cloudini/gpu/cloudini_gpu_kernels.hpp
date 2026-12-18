@@ -15,8 +15,8 @@
 // The CUDA kernels of the GPU cloudini encoder (cloudini_gpu.hpp), behind a plain C++
 // interface so that only cloudini_gpu_kernels.cu is compiled by nvcc.
 
-#ifndef CLOUDINI_GPU_KERNELS_HPP_
-#define CLOUDINI_GPU_KERNELS_HPP_
+#ifndef COMPRESSION__CLOUDINI__GPU__CLOUDINI_GPU_KERNELS_HPP_
+#define COMPRESSION__CLOUDINI__GPU__CLOUDINI_GPU_KERNELS_HPP_
 
 #include <cuda_runtime.h>
 
@@ -114,4 +114,4 @@ void launch_stage1(
 }  // namespace cloudini_gpu
 }  // namespace gz_sensors_rosidl_buffer
 
-#endif  // CLOUDINI_GPU_KERNELS_HPP_
+#endif  // COMPRESSION__CLOUDINI__GPU__CLOUDINI_GPU_KERNELS_HPP_

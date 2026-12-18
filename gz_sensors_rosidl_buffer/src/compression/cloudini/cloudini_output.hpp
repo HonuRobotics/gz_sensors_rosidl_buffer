@@ -18,17 +18,17 @@
 // point_cloud_interfaces/CompressedPointCloud2 as point_cloud_transport's cloudini plugin.
 // Both encoders write the same format and decode to the same values.
 
-#ifndef CLOUDINI_OUTPUT_HPP_
-#define CLOUDINI_OUTPUT_HPP_
+#ifndef COMPRESSION__CLOUDINI__CLOUDINI_OUTPUT_HPP_
+#define COMPRESSION__CLOUDINI__CLOUDINI_OUTPUT_HPP_
 
 #include <string>
 #include <vector>
 
-#include "cloudini_encoder.hpp"
+#include "compression/cloudini/cloudini_encoder.hpp"
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CLOUDINI_GPU
-#include "cloudini_gpu.hpp"
+#include "compression/cloudini/gpu/cloudini_gpu.hpp"
 #endif
-#include "compression.hpp"
+#include "compression/compression.hpp"
 #include "point_cloud_interfaces/msg/compressed_point_cloud2.hpp"
 #include "rclcpp/rclcpp.hpp"
 
@@ -99,4 +99,4 @@ private:
 }  // namespace compression
 }  // namespace gz_sensors_rosidl_buffer
 
-#endif  // CLOUDINI_OUTPUT_HPP_
+#endif  // COMPRESSION__CLOUDINI__CLOUDINI_OUTPUT_HPP_

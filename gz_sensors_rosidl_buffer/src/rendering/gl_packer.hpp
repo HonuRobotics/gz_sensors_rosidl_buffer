@@ -12,15 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef GL_PACKER_HPP_
-#define GL_PACKER_HPP_
+#ifndef RENDERING__GL_PACKER_HPP_
+#define RENDERING__GL_PACKER_HPP_
 
 #include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
 
-#include "range_noise.hpp"
+#include "rendering/range_noise.hpp"
 
 namespace gz_sensors_rosidl_buffer
 {
@@ -155,4 +155,4 @@ private:
 
 }  // namespace gz_sensors_rosidl_buffer
 
-#endif  // GL_PACKER_HPP_
+#endif  // RENDERING__GL_PACKER_HPP_

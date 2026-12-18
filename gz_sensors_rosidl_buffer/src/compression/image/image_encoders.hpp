@@ -29,7 +29,7 @@
 // The JPEG encoder takes the RGB rows directly with libturbojpeg when the build has it
 // (TJPF_RGB: no RGB -> BGR pass), otherwise cv::imencode after cvtColor, the transport's way.
 //
-// The GPU encoder (nvjpeg_encoder.cpp, builds with cuda_buffer and CUDA::nvjpeg) writes the
+// The GPU encoder (nvjpeg_encoder.hpp, builds with cuda_buffer and CUDA::nvjpeg) writes the
 // same JPEGs with the same format strings from the frame in GPU memory: rgb8 and mono8 JPEG
 // only (PNG and mono16 are always the CPU's). Which encoder an output gets (<encoder>):
 //
@@ -41,13 +41,13 @@
 //   gpu        qc                          CPU, with a warning          CPU
 //   cpu        any                         CPU                          CPU
 
-#ifndef IMAGE_ENCODERS_HPP_
-#define IMAGE_ENCODERS_HPP_
+#ifndef COMPRESSION__IMAGE__IMAGE_ENCODERS_HPP_
+#define COMPRESSION__IMAGE__IMAGE_ENCODERS_HPP_
 
 #include <memory>
 #include <string>
 
-#include "compression.hpp"
+#include "compression/compression.hpp"
 
 namespace gz_sensors_rosidl_buffer
 {
@@ -71,16 +71,7 @@ std::unique_ptr<Encoder> make_png_encoder(int level);
 /// Whether this build has libturbojpeg.
 bool have_turbojpeg();
 
-/// The nvJPEG encoder of rgb8 or mono8 frames (any backend: a frame in CPU memory is
-/// uploaded first); null, with the reason in `why_not`, if this build has no nvJPEG, there
-/// is no CUDA device or the encoding is not one of those.
-std::unique_ptr<Encoder> make_nvjpeg_encoder(
-  int quality, const std::string & encoding,
-  std::string & why_not);
-/// Whether this build has nvJPEG (cuda_buffer and CUDA::nvjpeg).
-bool have_nvjpeg();
-
 }  // namespace compression
 }  // namespace gz_sensors_rosidl_buffer
 
-#endif  // IMAGE_ENCODERS_HPP_
+#endif  // COMPRESSION__IMAGE__IMAGE_ENCODERS_HPP_

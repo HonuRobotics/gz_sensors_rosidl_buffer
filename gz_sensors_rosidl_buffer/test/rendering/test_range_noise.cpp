@@ -21,7 +21,7 @@
 #include <cstdint>
 #include <limits>
 
-#include "range_noise.hpp"
+#include "rendering/range_noise.hpp"
 
 using gz_sensors_rosidl_buffer::RangeNoise;
 using gz_sensors_rosidl_buffer::noisy_range;

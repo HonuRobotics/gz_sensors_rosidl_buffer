@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "image_encoders.hpp"
+#include "compression/image/image_encoders.hpp"
 
 #include <cstring>
 #include <memory>
@@ -27,6 +27,8 @@
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_TURBOJPEG
 #include <turbojpeg.h>
 #endif
+
+#include "compression/image/nvjpeg_encoder.hpp"
 
 namespace gz_sensors_rosidl_buffer
 {

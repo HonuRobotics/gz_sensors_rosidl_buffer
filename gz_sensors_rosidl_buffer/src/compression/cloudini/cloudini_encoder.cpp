@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "cloudini_encoder.hpp"
+#include "compression/cloudini/cloudini_encoder.hpp"
 
 #include <cmath>
 #include <cstring>

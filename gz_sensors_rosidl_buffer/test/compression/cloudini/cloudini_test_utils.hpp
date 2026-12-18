@@ -14,8 +14,8 @@
 
 // The clouds, decoders and comparisons of the cloudini tests (CPU and GPU encoders).
 
-#ifndef CLOUDINI_TEST_UTILS_HPP_
-#define CLOUDINI_TEST_UTILS_HPP_
+#ifndef COMPRESSION__CLOUDINI__CLOUDINI_TEST_UTILS_HPP_
+#define COMPRESSION__CLOUDINI__CLOUDINI_TEST_UTILS_HPP_
 
 #include <gtest/gtest.h>
 
@@ -30,7 +30,7 @@
 #include <string>
 #include <vector>
 
-#include "cloudini_encoder.hpp"
+#include "compression/cloudini/cloudini_encoder.hpp"
 #include "point_cloud_transport/point_cloud_codec.hpp"
 #include "rclcpp/serialization.hpp"
 
@@ -309,4 +309,4 @@ inline bool load(const std::string & base, Cloud & c)
 
 }  // namespace cloudini_test
 
-#endif  // CLOUDINI_TEST_UTILS_HPP_
+#endif  // COMPRESSION__CLOUDINI__CLOUDINI_TEST_UTILS_HPP_

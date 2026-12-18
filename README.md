@@ -816,7 +816,7 @@ system's render event):
 ```
 
 All the elements are described at the top of
-[`rosidl_buffer_sensors.cpp`](gz_sensors_rosidl_buffer/src/rosidl_buffer_sensors.cpp), and
+[`rosidl_buffer_sensors.cpp`](gz_sensors_rosidl_buffer/src/plugin/rosidl_buffer_sensors.cpp), and
 [`sensors.sdf.in`](gz_sensors_rosidl_buffer_examples/worlds/sensors.sdf.in) uses each kind
 of sensor. `<log_timing>true</log_timing>` logs the mean render and publish times every
 300 frames.
@@ -1039,6 +1039,26 @@ CPU cores used by Gazebo (and the bridge, for bridge), at 16 sensors:
 | Cameras | 1.76 | 1.20 | 0.79 | 0.62 | 1.13 | 0.89 |
 | RGB-D cameras | 1.54 | | 0.83 | 0.69 | 1.10 | 0.81 |
 | Lidars | 0.55 | | 0.43 | 0.35 | 0.49 | 0.29 |
+
+## Source layout
+
+```
+gz_sensors_rosidl_buffer/
+├── src/
+│   ├── plugin/rosidl_buffer_sensors.cpp   the Gazebo system
+│   ├── rendering/                         GPU conversion of the render textures
+│   │   ├── gl_packer.{hpp,cpp}             (texture -> message bytes) and the lidar noise
+│   │   └── range_noise.hpp
+│   └── compression/                       the compressed outputs (own CMakeLists.txt)
+│       ├── compression.{hpp,cpp}           settings, encoder interface, worker pool
+│       ├── image/                          JPEG/PNG on the CPU, nvJPEG on the GPU
+│       └── cloudini/                       cloudini on the CPU; gpu/: its first stage in CUDA
+└── test/                                  the same folders as src/
+```
+
+Sources include each other relative to `src/` (`#include "compression/compression.hpp"`).
+`src/compression/` uses Gazebo only for its log messages: its libraries (`-compression`,
+`-cloudini`, `-cloudini-gpu`) take a ROS message and give the compressed one.
 
 ## Troubleshooting
 

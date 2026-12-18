@@ -45,7 +45,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "cloudini_gpu_kernels.hpp"
+#include "compression/cloudini/gpu/cloudini_gpu_kernels.hpp"
 
 namespace gz_sensors_rosidl_buffer
 {

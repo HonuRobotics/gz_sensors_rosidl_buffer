@@ -84,28 +84,15 @@ if(NOT cuda_buffer_FOUND AND NOT _qc_usable)
     "GZ_SENSORS_ROSIDL_BUFFER_WITH_QC=1 so that colcon builds them first, and rebuild")
 endif()
 
-# The cloudini encoder, apart so that its test links it without Gazebo.
-add_library(${PROJECT_NAME}-cloudini STATIC src/cloudini_encoder.cpp)
-set_target_properties(${PROJECT_NAME}-cloudini PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_link_libraries(${PROJECT_NAME}-cloudini PUBLIC
-  cloudini_lib::cloudini_lib ${point_cloud_interfaces_TARGETS} ${sensor_msgs_TARGETS})
-
-# The compressed outputs: the worker pool and the encoders (also linked by their test).
-add_library(${PROJECT_NAME}-compression STATIC src/compression.cpp src/image_encoders.cpp
-  src/cloudini_output.cpp)
-set_target_properties(${PROJECT_NAME}-compression PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_link_libraries(${PROJECT_NAME}-compression PUBLIC
-  rclcpp::rclcpp rosidl_buffer::rosidl_buffer ${sensor_msgs_TARGETS} gz-sim::gz-sim
-  opencv_core opencv_imgcodecs opencv_imgproc ${PROJECT_NAME}-cloudini)
-if(TURBOJPEG_FOUND)
-  target_compile_definitions(${PROJECT_NAME}-compression PUBLIC
-    GZ_SENSORS_ROSIDL_BUFFER_HAVE_TURBOJPEG)
-  target_link_libraries(${PROJECT_NAME}-compression PUBLIC PkgConfig::TURBOJPEG)
-else()
-  message(STATUS "libturbojpeg not found: JPEG through OpenCV (an RGB -> BGR pass more)")
+if(cuda_buffer_FOUND)
+  find_package(CUDAToolkit REQUIRED)
 endif()
+set(_cloudini_gpu FALSE)
+add_subdirectory(src/compression)
 
-add_library(${PROJECT_NAME}-system SHARED src/rosidl_buffer_sensors.cpp src/gl_packer.cpp)
+add_library(${PROJECT_NAME}-system SHARED src/plugin/rosidl_buffer_sensors.cpp
+  src/rendering/gl_packer.cpp)
+target_include_directories(${PROJECT_NAME}-system PRIVATE src)
 target_link_libraries(${PROJECT_NAME}-system
   gz-sim::gz-sim gz-rendering::gz-rendering PkgConfig::OGRE_NEXT gz-plugin::register
   OpenGL::OpenGL OpenGL::EGL
@@ -113,59 +100,8 @@ target_link_libraries(${PROJECT_NAME}-system
   ${geometry_msgs_TARGETS} tf2_ros::tf2_ros ${vision_msgs_TARGETS} ${CMAKE_DL_LIBS}
   ${PROJECT_NAME}-compression)
 if(cuda_buffer_FOUND)
-  find_package(CUDAToolkit REQUIRED)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
   target_link_libraries(${PROJECT_NAME}-system cuda_buffer::cuda_buffer CUDA::cudart)
-  # The CPU encoders copy cuda buffers to pinned memory in the worker threads.
-  target_compile_definitions(${PROJECT_NAME}-compression PRIVATE
-    GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
-  target_link_libraries(${PROJECT_NAME}-compression PUBLIC cuda_buffer::cuda_buffer CUDA::cudart)
-  # The GPU JPEG encoder (nvJPEG, in the CUDA toolkit), optional.
-  option(GZ_SENSORS_ROSIDL_BUFFER_WITH_NVJPEG "nvJPEG for the compressed images" ON)
-  if(GZ_SENSORS_ROSIDL_BUFFER_WITH_NVJPEG AND TARGET CUDA::nvjpeg)
-    target_sources(${PROJECT_NAME}-compression PRIVATE src/nvjpeg_encoder.cpp)
-    target_compile_definitions(${PROJECT_NAME}-compression PUBLIC
-      GZ_SENSORS_ROSIDL_BUFFER_HAVE_NVJPEG)
-    target_link_libraries(${PROJECT_NAME}-compression PUBLIC CUDA::nvjpeg)
-  else()
-    message(STATUS "no nvJPEG (CUDA::nvjpeg): the compressed images are encoded on the CPU")
-  endif()
-endif()
-# The GPU cloudini encoder (CUDA kernels, stage 2 with libzstd / liblz4 on the CPU): with
-# cuda_buffer and a CUDA compiler. CMAKE_CUDA_ARCHITECTURES defaults to every major
-# architecture of the toolkit (including 110); pass e.g. 86 to build faster.
-set(_cloudini_gpu FALSE)
-if(cuda_buffer_FOUND)
-  # The nvcc of the toolkit found above (also when it is not in PATH), unless CUDACXX or
-  # CMAKE_CUDA_COMPILER say otherwise.
-  if(NOT CMAKE_CUDA_COMPILER AND NOT DEFINED ENV{CUDACXX} AND
-      EXISTS "${CUDAToolkit_NVCC_EXECUTABLE}")
-    set(CMAKE_CUDA_COMPILER "${CUDAToolkit_NVCC_EXECUTABLE}" CACHE FILEPATH "CUDA compiler" FORCE)
-  endif()
-  include(CheckLanguage)
-  check_language(CUDA)
-  if(CMAKE_CUDA_COMPILER)
-    if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
-      set(CMAKE_CUDA_ARCHITECTURES all-major)
-    endif()
-    enable_language(CUDA)
-    pkg_check_modules(ZSTD REQUIRED IMPORTED_TARGET libzstd)
-    pkg_check_modules(LZ4 REQUIRED IMPORTED_TARGET liblz4)
-    add_library(${PROJECT_NAME}-cloudini-gpu STATIC
-      src/cloudini_gpu.cpp src/cloudini_gpu_kernels.cu)
-    set_target_properties(${PROJECT_NAME}-cloudini-gpu PROPERTIES
-      POSITION_INDEPENDENT_CODE ON CUDA_STANDARD 17)
-    target_link_libraries(${PROJECT_NAME}-cloudini-gpu PUBLIC
-      ${PROJECT_NAME}-cloudini CUDA::cudart PkgConfig::ZSTD PkgConfig::LZ4)
-    # The cloud encoders' outputs (cloudini_output.cpp) are in the compression library; the
-    # system selects the GPU one.
-    target_compile_definitions(${PROJECT_NAME}-compression PUBLIC
-      GZ_SENSORS_ROSIDL_BUFFER_HAVE_CLOUDINI_GPU)
-    target_link_libraries(${PROJECT_NAME}-compression PUBLIC ${PROJECT_NAME}-cloudini-gpu)
-    set(_cloudini_gpu TRUE)
-  else()
-    message(STATUS "no CUDA compiler: the GPU cloudini encoder is not built")
-  endif()
 endif()
 if(_qc_usable)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER)
@@ -201,8 +137,8 @@ if(BUILD_TESTING)
   add_dependencies(test_plugin ${PROJECT_NAME}-system)
   # The image encoders' messages, decoded by compressed_image_transport's subscriber if
   # image_transport is there (and the plugin installed: else that test is skipped).
-  ament_add_gtest(test_compression test/test_compression.cpp)
-  target_include_directories(test_compression PRIVATE src)
+  ament_add_gtest(test_compression test/compression/test_compression.cpp)
+  target_include_directories(test_compression PRIVATE src test)
   target_link_libraries(test_compression ${PROJECT_NAME}-compression)
   if(cuda_buffer_FOUND)
     target_compile_definitions(test_compression PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
@@ -212,18 +148,18 @@ if(BUILD_TESTING)
     target_compile_definitions(test_compression PRIVATE HAVE_IMAGE_TRANSPORT)
     target_link_libraries(test_compression image_transport::image_transport)
   endif()
-  ament_add_gtest(test_range_noise test/test_range_noise.cpp)
+  ament_add_gtest(test_range_noise test/rendering/test_range_noise.cpp)
   target_include_directories(test_range_noise PRIVATE src)
   # Decoded with cloudini_lib and with point_cloud_transport's cloudini plugin (cloudini_ros).
   find_package(point_cloud_transport REQUIRED)
-  ament_add_gtest(test_cloudini_encoder test/test_cloudini_encoder.cpp)
-  target_include_directories(test_cloudini_encoder PRIVATE src)
+  ament_add_gtest(test_cloudini_encoder test/compression/cloudini/test_cloudini_encoder.cpp)
+  target_include_directories(test_cloudini_encoder PRIVATE src test)
   target_link_libraries(test_cloudini_encoder ${PROJECT_NAME}-cloudini
     point_cloud_transport::point_cloud_transport)
   if(_cloudini_gpu)
     # Skipped at run time without a CUDA device.
-    ament_add_gtest(test_cloudini_gpu test/test_cloudini_gpu.cpp)
-    target_include_directories(test_cloudini_gpu PRIVATE src)
+    ament_add_gtest(test_cloudini_gpu test/compression/cloudini/test_cloudini_gpu.cpp)
+    target_include_directories(test_cloudini_gpu PRIVATE src test)
     target_link_libraries(test_cloudini_gpu ${PROJECT_NAME}-cloudini-gpu
       point_cloud_transport::point_cloud_transport)
   endif()

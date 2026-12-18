@@ -49,8 +49,8 @@
 // geometry); other fields FLOAT32, INT8 to UINT64, at most kMaxFields. Anything else
 // (FLOAT64, a cloud without x, y, z first) is left to the CPU encoder: see supports().
 
-#ifndef CLOUDINI_GPU_HPP_
-#define CLOUDINI_GPU_HPP_
+#ifndef COMPRESSION__CLOUDINI__GPU__CLOUDINI_GPU_HPP_
+#define COMPRESSION__CLOUDINI__GPU__CLOUDINI_GPU_HPP_
 
 #include <cuda_runtime.h>
 
@@ -59,8 +59,8 @@
 #include <string>
 #include <vector>
 
-#include "cloudini_encoder.hpp"
-#include "cloudini_gpu_kernels.hpp"
+#include "compression/cloudini/cloudini_encoder.hpp"
+#include "compression/cloudini/gpu/cloudini_gpu_kernels.hpp"
 
 namespace gz_sensors_rosidl_buffer
 {
@@ -143,4 +143,4 @@ private:
 
 }  // namespace gz_sensors_rosidl_buffer
 
-#endif  // CLOUDINI_GPU_HPP_
+#endif  // COMPRESSION__CLOUDINI__GPU__CLOUDINI_GPU_HPP_

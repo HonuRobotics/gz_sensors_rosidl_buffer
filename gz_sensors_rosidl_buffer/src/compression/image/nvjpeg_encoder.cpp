@@ -57,7 +57,8 @@
 #include <gz/common/Console.hh>
 
 #include "cuda_buffer/cuda_buffer_api.hpp"
-#include "image_encoders.hpp"
+#include "compression/image/image_encoders.hpp"
+#include "compression/image/nvjpeg_encoder.hpp"
 
 namespace gz_sensors_rosidl_buffer
 {

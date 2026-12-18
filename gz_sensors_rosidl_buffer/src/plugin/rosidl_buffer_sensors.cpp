@@ -349,10 +349,10 @@
 #include <sdf/Lidar.hh>
 #include <sdf/Sensor.hh>
 
-#include "cloudini_output.hpp"
-#include "compression.hpp"
-#include "gl_packer.hpp"
-#include "image_encoders.hpp"
+#include "compression/cloudini/cloudini_output.hpp"
+#include "compression/compression.hpp"
+#include "rendering/gl_packer.hpp"
+#include "compression/image/image_encoders.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/camera_info.hpp"
 #include "sensor_msgs/msg/image.hpp"

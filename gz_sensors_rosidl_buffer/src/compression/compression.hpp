@@ -64,8 +64,8 @@
 //   Settings  The <compression> element of a sensor (or the plugin's defaults), see
 //             read_settings().
 
-#ifndef COMPRESSION_HPP_
-#define COMPRESSION_HPP_
+#ifndef COMPRESSION__COMPRESSION_HPP_
+#define COMPRESSION__COMPRESSION_HPP_
 
 #include <atomic>
 #include <chrono>
@@ -277,4 +277,4 @@ private:
 }  // namespace compression
 }  // namespace gz_sensors_rosidl_buffer
 
-#endif  // COMPRESSION_HPP_
+#endif  // COMPRESSION__COMPRESSION_HPP_

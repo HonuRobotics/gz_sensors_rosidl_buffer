@@ -13,7 +13,7 @@
 // limitations under the License.
 
 #define GL_GLEXT_PROTOTYPES 1
-#include "gl_packer.hpp"
+#include "rendering/gl_packer.hpp"
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>

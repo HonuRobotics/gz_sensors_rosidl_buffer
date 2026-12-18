@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef RANGE_NOISE_HPP_
-#define RANGE_NOISE_HPP_
+#ifndef RENDERING__RANGE_NOISE_HPP_
+#define RENDERING__RANGE_NOISE_HPP_
 
 #include <algorithm>
 #include <cmath>
@@ -109,4 +109,4 @@ float noisy_range(float r, uint ray)
 
 }  // namespace gz_sensors_rosidl_buffer
 
-#endif  // RANGE_NOISE_HPP_
+#endif  // RENDERING__RANGE_NOISE_HPP_

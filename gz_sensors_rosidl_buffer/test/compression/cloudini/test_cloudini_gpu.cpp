@@ -38,9 +38,9 @@
 #include <string>
 #include <vector>
 
-#include "cloudini_encoder.hpp"
-#include "cloudini_gpu.hpp"
-#include "cloudini_test_utils.hpp"
+#include "compression/cloudini/cloudini_encoder.hpp"
+#include "compression/cloudini/gpu/cloudini_gpu.hpp"
+#include "compression/cloudini/cloudini_test_utils.hpp"
 
 using gz_sensors_rosidl_buffer::CloudiniEncoder;
 using gz_sensors_rosidl_buffer::CloudiniGpuEncoder;

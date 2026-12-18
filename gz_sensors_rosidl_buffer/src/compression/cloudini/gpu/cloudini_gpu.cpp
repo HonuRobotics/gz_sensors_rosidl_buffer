@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "cloudini_gpu.hpp"
+#include "compression/cloudini/gpu/cloudini_gpu.hpp"
 
 #include <lz4.h>
 #include <zstd.h>

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "cloudini_output.hpp"
+#include "compression/cloudini/cloudini_output.hpp"
 
 #include <memory>
 #include <stdexcept>

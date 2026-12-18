@@ -45,8 +45,9 @@
 #include "cuda_buffer/cuda_buffer_api.hpp"
 #endif
 
-#include "compression.hpp"
-#include "image_encoders.hpp"
+#include "compression/compression.hpp"
+#include "compression/image/image_encoders.hpp"
+#include "compression/image/nvjpeg_encoder.hpp"
 
 namespace c = gz_sensors_rosidl_buffer::compression;
 using Image = sensor_msgs::msg::Image;

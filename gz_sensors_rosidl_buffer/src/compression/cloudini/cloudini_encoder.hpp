@@ -26,8 +26,8 @@
 //   - stage 2 in the calling thread (use_threads false): it already is a worker thread;
 //   - format = "cloudini" (cloudini_ros's ReadEncodingInfo and topic converter require it).
 
-#ifndef CLOUDINI_ENCODER_HPP_
-#define CLOUDINI_ENCODER_HPP_
+#ifndef COMPRESSION__CLOUDINI__CLOUDINI_ENCODER_HPP_
+#define COMPRESSION__CLOUDINI__CLOUDINI_ENCODER_HPP_
 
 #include <cstdint>
 #include <string>
@@ -94,4 +94,4 @@ private:
 
 }  // namespace gz_sensors_rosidl_buffer
 
-#endif  // CLOUDINI_ENCODER_HPP_
+#endif  // COMPRESSION__CLOUDINI__CLOUDINI_ENCODER_HPP_
