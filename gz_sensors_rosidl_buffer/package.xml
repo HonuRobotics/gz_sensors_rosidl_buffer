@@ -4,10 +4,10 @@
   <name>gz_sensors_rosidl_buffer</name>
   <version>0.1.0</version>
   <description>
-    Gazebo system that renders cameras, RGB-D cameras, bounding box cameras and GPU
-    lidars and publishes their data in ROS 2 straight from the render thread, in
-    rosidl::Buffer messages:
-    in CPU memory, or left in accelerator memory (cuda_buffer, qc_buffer).
+    Gazebo system that renders cameras (color, RGB-D, depth, wide angle, thermal,
+    segmentation, bounding box) and GPU lidars and publishes their data in ROS 2 straight
+    from the render thread, in rosidl::Buffer messages: in CPU memory, or left in
+    accelerator memory (cuda_buffer, qc_buffer).
   </description>
   <maintainer email="acordero@honurobotics.com">Alejandro Hernandez Cordero</maintainer>
   <license>Apache-2.0</license>
