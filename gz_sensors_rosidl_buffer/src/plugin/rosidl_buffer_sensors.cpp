@@ -361,6 +361,7 @@
 
 #include "plugin/render_schedule.hpp"
 #include "plugin/stereo_baselines.hpp"
+#include "compression/cuda_utils.hpp"
 #include "compression/cloudini/cloudini_output.hpp"
 #include "compression/compression.hpp"
 #include "rendering/first_frame_check.hpp"
@@ -413,15 +414,6 @@ bool storage_built(const std::string & storage)
   return (" " + built_storages() + " ").find(" " + storage + " ") != std::string::npos;
 }
 using Bytes = std::vector<uint8_t>;
-
-#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
-void cuda_check(cudaError_t err, const char * what)
-{
-  if (err != cudaSuccess) {
-    throw std::runtime_error(std::string(what) + ": " + cudaGetErrorString(err));
-  }
-}
-#endif
 
 void put_u32(uint8_t * dst, uint32_t v) {std::memcpy(dst, &v, 4);}
 void put_f32(uint8_t * dst, float v) {std::memcpy(dst, &v, 4);}

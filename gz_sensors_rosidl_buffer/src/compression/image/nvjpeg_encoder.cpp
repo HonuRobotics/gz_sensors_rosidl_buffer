@@ -52,11 +52,13 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <gz/common/Console.hh>
 
 #include "cuda_buffer/cuda_buffer_api.hpp"
+#include "compression/cuda_utils.hpp"
 #include "compression/image/image_encoders.hpp"
 #include "compression/image/nvjpeg_encoder.hpp"
 
@@ -67,13 +69,6 @@ namespace compression
 
 namespace
 {
-
-void cuda_check(cudaError_t err, const char * what)
-{
-  if (err != cudaSuccess) {
-    throw std::runtime_error(std::string(what) + ": " + cudaGetErrorString(err));
-  }
-}
 
 void nvjpeg_check(nvjpegStatus_t st, const char * what)
 {
@@ -88,52 +83,65 @@ const char * backend_name(nvjpegEncBackend_t b)
   return b == NVJPEG_ENC_BACKEND_HARDWARE ? "hardware" : "gpu";
 }
 
+/// What gives nvJPEG's objects back to it (see cuda::Release).
+struct NvJpegRelease
+{
+  void operator()(nvjpegHandle_t handle) const {nvjpegDestroy(handle);}
+  void operator()(nvjpegEncoderParams_t params) const {nvjpegEncoderParamsDestroy(params);}
+  void operator()(nvjpegEncoderState_t state) const {nvjpegEncoderStateDestroy(state);}
+};
+using NvJpegHandle = std::unique_ptr<std::remove_pointer_t<nvjpegHandle_t>, NvJpegRelease>;
+using NvJpegParams =
+  std::unique_ptr<std::remove_pointer_t<nvjpegEncoderParams_t>, NvJpegRelease>;
+using NvJpegState = std::unique_ptr<std::remove_pointer_t<nvjpegEncoderState_t>, NvJpegRelease>;
+
 class NvJpegEncoder : public Encoder
 {
 public:
+  /// Throws if there is no CUDA device or nvJPEG cannot be set up; what was made until
+  /// then goes with the members.
   NvJpegEncoder(int quality, const std::string & encoding)
   : quality_(quality), encoding_(encoding)
   {
-    try {
-      int devices = 0;
-      if (cudaGetDeviceCount(&devices) != cudaSuccess || devices == 0) {
-        throw std::runtime_error("no CUDA device");
-      }
-      nvjpeg_check(nvjpegCreateSimple(&handle_), "nvjpegCreateSimple");
-      cuda_check(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking), "stream");
-      cuda_check(cudaEventCreateWithFlags(&done_, cudaEventBlockingSync |
-        cudaEventDisableTiming), "event");
-      nvjpeg_check(nvjpegEncoderParamsCreate(handle_, &params_, stream_), "params");
-      nvjpeg_check(nvjpegEncoderParamsSetQuality(params_, quality_, stream_), "quality");
-      // As OpenCV / libjpeg-turbo write it (the transport's encoder): baseline, standard
-      // Huffman tables, 4:2:0 colour.
-      nvjpeg_check(nvjpegEncoderParamsSetEncoding(params_, NVJPEG_ENCODING_BASELINE_DCT,
-        stream_), "encoding");
-      nvjpeg_check(nvjpegEncoderParamsSetOptimizedHuffman(params_, 0, stream_), "huffman");
-      nvjpeg_check(nvjpegEncoderParamsSetSamplingFactors(params_,
-        gray() ? NVJPEG_CSS_GRAY : NVJPEG_CSS_420, stream_), "sampling");
-      // The hardware engine first (colour only: it has no grayscale), then CUDA.
-      const char * env = std::getenv("GZ_SENSORS_ROSIDL_BUFFER_NVJPEG_BACKEND");
-      const std::string want = env ? env : "";
-      if (!gray() && want != "gpu" && make_state(NVJPEG_ENC_BACKEND_HARDWARE)) {
-        return;
-      }
-      if (want == "hardware" && !gray()) {
-        gzwarn << "[gz_sensors_rosidl_buffer] GZ_SENSORS_ROSIDL_BUFFER_NVJPEG_BACKEND=hardware"
-               << ": nvJPEG has no hardware encoder here, using the CUDA backend\n";
-      }
-      if (!make_state(NVJPEG_ENC_BACKEND_GPU)) {
-        throw std::runtime_error("nvjpegEncoderStateCreateWithBackend failed");
-      }
-    } catch (...) {
-      release();
-      throw;
+    int devices = 0;
+    if (cudaGetDeviceCount(&devices) != cudaSuccess || devices == 0) {
+      throw std::runtime_error("no CUDA device");
+    }
+    nvjpegHandle_t handle = nullptr;
+    nvjpeg_check(nvjpegCreateSimple(&handle), "nvjpegCreateSimple");
+    handle_.reset(handle);
+    stream_ = cuda::make_stream("stream");
+    done_ = cuda::make_event("event");
+    nvjpegEncoderParams_t params = nullptr;
+    nvjpeg_check(nvjpegEncoderParamsCreate(handle_.get(), &params, stream()), "params");
+    params_.reset(params);
+    nvjpeg_check(nvjpegEncoderParamsSetQuality(params, quality_, stream()), "quality");
+    // As OpenCV / libjpeg-turbo write it (the transport's encoder): baseline, standard
+    // Huffman tables, 4:2:0 colour.
+    nvjpeg_check(nvjpegEncoderParamsSetEncoding(params, NVJPEG_ENCODING_BASELINE_DCT,
+      stream()), "encoding");
+    nvjpeg_check(nvjpegEncoderParamsSetOptimizedHuffman(params, 0, stream()), "huffman");
+    nvjpeg_check(nvjpegEncoderParamsSetSamplingFactors(params,
+      gray() ? NVJPEG_CSS_GRAY : NVJPEG_CSS_420, stream()), "sampling");
+    // The hardware engine first (colour only: it has no grayscale), then CUDA.
+    const char * env = std::getenv("GZ_SENSORS_ROSIDL_BUFFER_NVJPEG_BACKEND");
+    const std::string want = env ? env : "";
+    if (!gray() && want != "gpu" && make_state(NVJPEG_ENC_BACKEND_HARDWARE)) {
+      return;
+    }
+    if (want == "hardware" && !gray()) {
+      gzwarn << "[gz_sensors_rosidl_buffer] GZ_SENSORS_ROSIDL_BUFFER_NVJPEG_BACKEND=hardware"
+             << ": nvJPEG has no hardware encoder here, using the CUDA backend\n";
+    }
+    if (!make_state(NVJPEG_ENC_BACKEND_GPU)) {
+      throw std::runtime_error("nvjpegEncoderStateCreateWithBackend failed");
     }
   }
 
   ~NvJpegEncoder() override
   {
-    release();
+    // An encode whose wait failed may still be queued: the members go after it.
+    cudaStreamSynchronize(stream());
   }
 
   std::string describe() const override
@@ -165,9 +173,8 @@ public:
       gzwarn << "[gz_sensors_rosidl_buffer] nvJPEG hardware encoder failed on a " << img.width
              << "x" << img.height << " image (status " << static_cast<int>(st)
              << "): using the CUDA backend for this output\n";
-      cuda_check(cudaStreamSynchronize(stream_), "sync");
-      nvjpegEncoderStateDestroy(state_);
-      state_ = nullptr;
+      cuda_check(cudaStreamSynchronize(stream()), "sync");
+      state_.reset();
       if (!make_state(NVJPEG_ENC_BACKEND_GPU)) {
         throw std::runtime_error("nvjpegEncoderStateCreateWithBackend(GPU) failed");
       }
@@ -176,29 +183,21 @@ public:
     nvjpeg_check(st, gray() ? "nvjpegEncodeYUV" : "nvjpegEncodeImage");
     // Wait without spinning (a blocking-sync event), then the length: the hardware backend
     // only knows it once the encode is done, and does not set it when asked with a buffer.
-    cuda_check(cudaEventRecord(done_, stream_), "record");
-    cuda_check(cudaEventSynchronize(done_), "wait");
+    wait("wait");
     size_t length = 0;
-    nvjpeg_check(nvjpegEncodeRetrieveBitstream(handle_, state_, nullptr, &length, stream_),
-      "bitstream length");
-    if (length > capacity_) {
-      if (host_) {
-        cudaFreeHost(host_);
-        host_ = nullptr;
-        capacity_ = 0;
-      }
+    nvjpeg_check(nvjpegEncodeRetrieveBitstream(handle_.get(), state_.get(), nullptr, &length,
+      stream()), "bitstream length");
+    if (length > host_.capacity()) {
       size_t worst = 0;
-      nvjpeg_check(nvjpegEncodeGetBufferSize(handle_, params_, static_cast<int>(img.width),
-        static_cast<int>(img.height), &worst), "nvjpegEncodeGetBufferSize");
-      const size_t want = std::max(worst, length);
-      cuda_check(cudaMallocHost(&host_, want), "cudaMallocHost");
-      capacity_ = want;
+      nvjpeg_check(nvjpegEncodeGetBufferSize(handle_.get(), params_.get(),
+        static_cast<int>(img.width), static_cast<int>(img.height), &worst),
+        "nvjpegEncodeGetBufferSize");
+      host_.reallocate(std::max(worst, length));
     }
-    nvjpeg_check(nvjpegEncodeRetrieveBitstream(handle_, state_, host_, &length, stream_),
-      "bitstream");
-    cuda_check(cudaEventRecord(done_, stream_), "record");
-    cuda_check(cudaEventSynchronize(done_), "wait");
-    out.assign(host_, host_ + length);
+    nvjpeg_check(nvjpegEncodeRetrieveBitstream(handle_.get(), state_.get(), host_.get(), &length,
+      stream()), "bitstream");
+    wait("wait");
+    out.assign(host_.get(), host_.get() + length);
     copied_ = length;
     format = gray() ? "mono8; jpeg compressed mono8" : "rgb8; jpeg compressed bgr8";
   }
@@ -208,12 +207,13 @@ private:
 
   bool make_state(nvjpegEncBackend_t backend)
   {
-    if (nvjpegEncoderStateCreateWithBackend(handle_, &state_, backend, stream_) !=
+    nvjpegEncoderState_t state = nullptr;
+    if (nvjpegEncoderStateCreateWithBackend(handle_.get(), &state, backend, stream()) !=
       NVJPEG_STATUS_SUCCESS)
     {
-      state_ = nullptr;
       return false;
     }
+    state_.reset(state);
     backend_ = backend;
     return true;
   }
@@ -224,65 +224,43 @@ private:
   nvjpegStatus_t enqueue(const Input & in)
   {
     const auto & img = *in.image;
-    auto rh = cuda_buffer_backend::from_input_buffer(in.data(), stream_);
+    auto rh = cuda_buffer_backend::from_input_buffer(in.data(), stream());
     // Wait for the frame here, sleeping: nvJPEG synchronizes inside the encode call, and with
     // the default schedule that wait spins a core for as long as the GPU takes to get to the
     // frame (behind the render's work: 0.4 ms a 720p frame on an RTX 3080). Then only the
     // encode's own work is left to wait for.
-    cuda_check(cudaEventRecord(done_, stream_), "record");
-    cuda_check(cudaEventSynchronize(done_), "wait for the frame");
+    wait("wait for the frame");
     nvjpegImage_t src{};
     src.channel[0] = const_cast<unsigned char *>(rh.get_ptr());
     src.pitch[0] = img.step;
     if (gray()) {
-      return nvjpegEncodeYUV(handle_, state_, params_, &src, NVJPEG_CSS_GRAY,
-               static_cast<int>(img.width), static_cast<int>(img.height), stream_);
+      return nvjpegEncodeYUV(handle_.get(), state_.get(), params_.get(), &src, NVJPEG_CSS_GRAY,
+               static_cast<int>(img.width), static_cast<int>(img.height), stream());
     }
-    return nvjpegEncodeImage(handle_, state_, params_, &src, NVJPEG_INPUT_RGBI,
-             static_cast<int>(img.width), static_cast<int>(img.height), stream_);
+    return nvjpegEncodeImage(handle_.get(), state_.get(), params_.get(), &src, NVJPEG_INPUT_RGBI,
+             static_cast<int>(img.width), static_cast<int>(img.height), stream());
   }
 
-  void release()
+  cudaStream_t stream() const {return stream_.get();}
+
+  /// Waits for what is queued on the stream, sleeping (a blocking event).
+  void wait(const char * what)
   {
-    if (stream_) {
-      cudaStreamSynchronize(stream_);
-    }
-    if (host_) {
-      cudaFreeHost(host_);
-      host_ = nullptr;
-    }
-    if (state_) {
-      nvjpegEncoderStateDestroy(state_);
-      state_ = nullptr;
-    }
-    if (params_) {
-      nvjpegEncoderParamsDestroy(params_);
-      params_ = nullptr;
-    }
-    if (handle_) {
-      nvjpegDestroy(handle_);
-      handle_ = nullptr;
-    }
-    if (done_) {
-      cudaEventDestroy(done_);
-      done_ = nullptr;
-    }
-    if (stream_) {
-      cudaStreamDestroy(stream_);
-      stream_ = nullptr;
-    }
+    cuda_check(cudaEventRecord(done_.get(), stream()), "record");
+    cuda_check(cudaEventSynchronize(done_.get()), what);
   }
 
   int quality_;
   std::string encoding_;
-  nvjpegHandle_t handle_ = nullptr;
-  nvjpegEncoderState_t state_ = nullptr;
-  nvjpegEncoderParams_t params_ = nullptr;
   nvjpegEncBackend_t backend_ = NVJPEG_ENC_BACKEND_GPU;
-  cudaStream_t stream_ = nullptr;
-  cudaEvent_t done_ = nullptr;
-  unsigned char * host_ = nullptr;
-  size_t capacity_ = 0;
+  // In the order they are made in, so that each goes before what it was made with: the
+  // pinned buffer and the encoder's state first, the stream and the handle last.
+  NvJpegHandle handle_;
+  cuda::Stream stream_;
+  cuda::Event done_;
+  NvJpegParams params_;
+  NvJpegState state_;
+  cuda::HostBuffer host_;  // the bitstream
   size_t copied_ = 0;  // the last bitstream's bytes
 };
 

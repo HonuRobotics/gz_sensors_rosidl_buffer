@@ -71,6 +71,9 @@ if(cuda_buffer_FOUND)
     target_include_directories(${PROJECT_NAME}-cloudini-gpu PUBLIC "${_src}")
     target_link_libraries(${PROJECT_NAME}-cloudini-gpu PUBLIC
       ${PROJECT_NAME}-cloudini CUDA::cudart PkgConfig::ZSTD PkgConfig::LZ4)
+    # Its header includes compression/cuda_utils.hpp, which is empty without this.
+    target_compile_definitions(${PROJECT_NAME}-cloudini-gpu PUBLIC
+      GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
     # The cloud encoders' outputs (cloudini_output.cpp) are in the compression library; the
     # system selects the GPU one.
     target_compile_definitions(${PROJECT_NAME}-compression PUBLIC

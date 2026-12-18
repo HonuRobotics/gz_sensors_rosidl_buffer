@@ -35,7 +35,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "compression/cloudini/cloudini_encoder.hpp"
@@ -522,6 +524,179 @@ TEST(CloudiniGpuEncoder, AStreamOfClouds)
   for (int frame = 0; frame < 6; ++frame) {
     const Cloud c = frame % 3 == 0 ? lidar(900, 16) : frame % 3 == 1 ? rgbd(320, 240) : lidar();
     check_cloud(c, gpu.settings(), &gpu);
+  }
+}
+
+// The room of the chunks follows the clouds: larger, smaller, larger again.
+TEST(CloudiniGpuEncoder, GrowsAndShrinks)
+{
+  SKIP_WITHOUT_GPU();
+  for (auto output : {CloudiniGpuEncoder::Output::kMapped, CloudiniGpuEncoder::Output::kCopied}) {
+    CloudiniGpuEncoder gpu(CloudiniSettings(), output);
+    for (const Cloud & c : {rgbd(640, 480), lidar(100, 4), rgbd(1280, 720), lidar(100, 4),
+        lidar(1800, 64), rgbd(64, 2), rgbd(1280, 720)})
+    {
+      check_cloud(c, gpu.settings(), &gpu, output);
+    }
+  }
+}
+
+// A cloud there is no memory for is refused, each time it comes, and the encoder goes on
+// with the clouds that fit: no size is left behind without its memory.
+TEST(CloudiniGpuEncoder, ACloudWithoutRoomIsRefusedAndTheNextEncoded)
+{
+  SKIP_WITHOUT_GPU();
+  size_t free_bytes = 0, total_bytes = 0;
+  ASSERT_EQ(cudaMemGetInfo(&free_bytes, &total_bytes), cudaSuccess);
+  // 4e9 points need more than 48 GB twice (the scratch and the chunks). The encoder asks
+  // for them before it reads a point, so the cloud itself need not be there.
+  if (total_bytes > (size_t(40) << 30)) {
+    GTEST_SKIP() << "a device with room for 4e9 points";
+  }
+  const Cloud small = lidar(100, 4);
+  Cloud huge = small;
+  huge.meta.width = 4000000000u;
+  huge.meta.height = 1;
+  DeviceCloud dev(small.data);
+  CloudiniGpuEncoder gpu(CloudiniSettings(), CloudiniGpuEncoder::Output::kCopied);
+  check_cloud(small, gpu.settings(), &gpu, CloudiniGpuEncoder::Output::kCopied);
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    std::vector<uint8_t> out;
+    try {
+      gpu.encode(huge.meta, dev.get(), out);
+      ADD_FAILURE() << "encoded a cloud of 4e9 points";
+      return;  // what the device is left with is not known
+    } catch (const std::runtime_error & e) {
+      // The allocation, not a kernel that ran without its memory.
+      EXPECT_NE(std::string(e.what()).find("cudaMalloc"), std::string::npos) << e.what();
+    }
+  }
+  check_cloud(small, gpu.settings(), &gpu, CloudiniGpuEncoder::Output::kCopied);
+  check_cloud(rgbd(), gpu.settings(), &gpu, CloudiniGpuEncoder::Output::kCopied);
+}
+
+// ---- The owners of CUDA's objects (compression/cuda_utils.hpp) -------------------------
+
+namespace cuda = gz_sensors_rosidl_buffer::cuda;
+
+namespace
+{
+
+size_t device_free()
+{
+  size_t free_bytes = 0, total_bytes = 0;
+  EXPECT_EQ(cudaMemGetInfo(&free_bytes, &total_bytes), cudaSuccess);
+  return free_bytes;
+}
+
+}  // namespace
+
+TEST(CudaOwners, CheckThrowsWithTheErrorAndWhat)
+{
+  EXPECT_NO_THROW(gz_sensors_rosidl_buffer::cuda_check(cudaSuccess, "nothing"));
+  try {
+    gz_sensors_rosidl_buffer::cuda_check(cudaErrorInvalidValue, "the step");
+    FAIL() << "no exception";
+  } catch (const std::runtime_error & e) {
+    EXPECT_EQ(std::string("the step: ") + cudaGetErrorString(cudaErrorInvalidValue), e.what());
+  }
+}
+
+TEST(CudaOwners, DeviceMemoryGoesBackWithItsOwner)
+{
+  SKIP_WITHOUT_GPU();
+  // Large against what other processes on the device may take or give back meanwhile.
+  const size_t bytes = size_t(512) << 20;
+  const size_t before = device_free();
+  if (before < 2 * bytes) {
+    GTEST_SKIP() << "less than 1 GiB of device memory free";
+  }
+  {
+    cuda::DeviceMemory<> memory = cuda::device_memory<>(bytes);
+    ASSERT_NE(nullptr, memory.get());
+    EXPECT_EQ(cudaMemset(memory.get(), 7, bytes), cudaSuccess);
+    EXPECT_LE(device_free(), before - bytes / 2);
+    // Moved: one owner, the same memory, nothing freed.
+    uint8_t * const address = memory.get();
+    cuda::DeviceMemory<> other = std::move(memory);
+    EXPECT_EQ(nullptr, memory.get());
+    EXPECT_EQ(address, other.get());
+    EXPECT_LE(device_free(), before - bytes / 2);
+    // Replaced by another: the first is freed.
+    other = cuda::device_memory<>(1024);
+    EXPECT_GE(device_free(), before - bytes / 2);
+    other = cuda::device_memory<>(bytes);
+    EXPECT_LE(device_free(), before - bytes / 2);
+  }
+  EXPECT_GE(device_free(), before - bytes / 2);
+  // What cannot be had is an exception, with nothing to free.
+  EXPECT_THROW(cuda::device_memory<>(size_t(1) << 46, "too much"), std::runtime_error);
+  EXPECT_GE(device_free(), before - bytes / 2);
+}
+
+TEST(CudaOwners, AHostBufferHasTheCapacityOfItsMemory)
+{
+  SKIP_WITHOUT_GPU();
+  cuda::HostBuffer buffer;
+  EXPECT_EQ(nullptr, buffer.get());
+  EXPECT_EQ(0u, buffer.capacity());
+  buffer.reallocate(1 << 20);
+  ASSERT_NE(nullptr, buffer.get());
+  EXPECT_EQ(size_t(1) << 20, buffer.capacity());
+  std::memset(buffer.get(), 1, buffer.capacity());
+  // An allocation that fails leaves no capacity without memory (and not the old memory).
+  EXPECT_THROW(buffer.reallocate(size_t(1) << 46), std::runtime_error);
+  EXPECT_EQ(nullptr, buffer.get());
+  EXPECT_EQ(0u, buffer.capacity());
+  buffer.reallocate(4096);
+  ASSERT_NE(nullptr, buffer.get());
+  EXPECT_EQ(4096u, buffer.capacity());
+  std::memset(buffer.get(), 2, buffer.capacity());
+  // Moved: the source has nothing.
+  cuda::HostBuffer other = std::move(buffer);
+  EXPECT_EQ(4096u, other.capacity());
+  EXPECT_EQ(2, other.get()[4095]);
+}
+
+TEST(CudaOwners, StreamsAndEvents)
+{
+  SKIP_WITHOUT_GPU();
+  cuda::Stream stream = cuda::make_stream();
+  cuda::Event event = cuda::make_event();
+  ASSERT_NE(nullptr, stream.get());
+  ASSERT_NE(nullptr, event.get());
+  // They work: a copy on the stream, waited for with the event.
+  cuda::DeviceMemory<> device = cuda::device_memory<>(256);
+  cuda::HostMemory<> host = cuda::host_memory<>(256);
+  std::vector<uint8_t> values(256);
+  for (size_t i = 0; i < values.size(); ++i) {
+    values[i] = static_cast<uint8_t>(i);
+  }
+  ASSERT_EQ(cudaMemcpyAsync(device.get(), values.data(), 256, cudaMemcpyHostToDevice,
+    stream.get()), cudaSuccess);
+  ASSERT_EQ(cudaMemcpyAsync(host.get(), device.get(), 256, cudaMemcpyDeviceToHost,
+    stream.get()), cudaSuccess);
+  ASSERT_EQ(cudaEventRecord(event.get(), stream.get()), cudaSuccess);
+  ASSERT_EQ(cudaEventSynchronize(event.get()), cudaSuccess);
+  EXPECT_EQ(0, std::memcmp(host.get(), values.data(), 256));
+  // Moved: one owner (a second destroy of a stream is an error CUDA does not forgive).
+  cudaStream_t raw = stream.get();
+  cuda::Stream other = std::move(stream);
+  EXPECT_EQ(nullptr, stream.get());
+  EXPECT_EQ(raw, other.get());
+  EXPECT_EQ(cudaStreamQuery(other.get()), cudaSuccess);
+  other.reset();
+  EXPECT_EQ(nullptr, other.get());
+  // Mapped host memory has an address on the device.
+  cuda::HostMemory<> mapped = cuda::host_memory<>(4096, "mapped", cudaHostAllocMapped);
+  cudaDeviceProp prop{};
+  int device_id = 0;
+  ASSERT_EQ(cudaGetDevice(&device_id), cudaSuccess);
+  ASSERT_EQ(cudaGetDeviceProperties(&prop, device_id), cudaSuccess);
+  if (prop.canMapHostMemory) {
+    void * on_device = nullptr;
+    EXPECT_EQ(cudaHostGetDevicePointer(&on_device, mapped.get(), 0), cudaSuccess);
+    EXPECT_NE(nullptr, on_device);
   }
 }
 
