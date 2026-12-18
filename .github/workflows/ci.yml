@@ -17,7 +17,11 @@ jobs:
           path: src/gz_sensors_rosidl_buffer
       - name: Dependencies
         run: |
+          # The image comes from an older sync of ros2-testing, where Rolling is released:
+          # bring all of it to the current sync before rosdep adds packages from it, or new
+          # packages (point_cloud_transport) do not link with old ones (class_loader).
           apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y
           rosdep update --rosdistro rolling
           rosdep install -y --rosdistro rolling --from-paths src --ignore-src
       - name: Build and test
