@@ -157,6 +157,9 @@ if(BUILD_TESTING)
   add_sensors_test(test_sensor_setup)
   # The image encoders' messages, decoded by compressed_image_transport's subscriber if
   # image_transport is there (and the plugin installed: else that test is skipped).
+  # The worker pool alone, with encoders and sinks of the test: threads and lifetimes.
+  ament_add_gtest(test_compression_pool test/compression/test_compression_pool.cpp)
+  target_link_libraries(test_compression_pool ${PROJECT_NAME}-compression)
   ament_add_gtest(test_compression test/compression/test_compression.cpp)
   target_include_directories(test_compression PRIVATE src test)
   target_link_libraries(test_compression ${PROJECT_NAME}-compression)

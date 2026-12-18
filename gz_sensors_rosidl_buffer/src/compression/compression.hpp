@@ -61,6 +61,17 @@
 //             replaces a pending one (the older is dropped and counted), so a slow encoder
 //             falls behind by whole frames instead of queueing them. post() never blocks
 //             on an encode (a mutex and a notify).
+//
+// Threads and lifetimes
+//   The pool's mutex guards the mailboxes and the queue of channels with a frame, nothing
+//   else: no encoder, sink, message or destructor of theirs runs under it (a message's
+//   buffer may be accelerator memory, a sink owns a publisher).
+//   A channel is shared by its owner (the sensor's output) and, while it has a frame
+//   pending or in flight, by the pool. Its owner ends it with Pool::close(), which drops the
+//   pending frame and waits for the one in flight: after it the pool has nothing of the
+//   channel, so the channel, its encoder and its sink die where the owner drops them (the
+//   render thread, as they were made). A channel dropped without close() dies, if a frame
+//   of it is in flight, in that worker's thread when the frame is done.
 //   Settings  The <compression> element of a sensor (or the plugin's defaults), see
 //             read_settings().
 
@@ -123,8 +134,19 @@ Settings read_settings(
   const sdf::ElementConstPtr & parent, const Settings & defaults,
   const std::string & who);
 
+/// The size of the worker pool for `requested` threads on a machine with `hardware`
+/// threads (std::thread::hardware_concurrency(), 0 if unknown): at least 1 and at most
+/// max(4, hardware). More threads than cores encode nothing sooner, and a number that the
+/// system cannot give ends the creation of the pool; the 4 are for encoders that wait for
+/// a GPU, which need no core each.
+unsigned int clamp_threads(int requested, unsigned int hardware);
+
+/// The size of the worker pool when <compression_threads> is not given:
+/// min(4, max(1, hardware / 2)).
+unsigned int default_threads(unsigned int hardware);
+
 /// <compression_threads> of the plugin: the size of the worker pool; by default
-/// min(4, max(1, hardware threads / 2)).
+/// default_threads(). A value out of clamp_threads()'s range is logged and clamped.
 unsigned int read_threads(const sdf::ElementConstPtr & plugin);
 
 /// What a job encodes: the raw message as published. See the contract above.
@@ -170,8 +192,9 @@ public:
   /// A GPU encoder: the bytes its last encode() copied from the device (a CPU encoder's
   /// copy is Input::host_bytes(), counted by the channel).
   virtual size_t copied_to_host() const {return 0;}
-  /// Writes the payload into `out` (cleared by the caller, capacity kept between frames
-  /// is the encoder's business) and the message's `format`. Worker thread.
+  /// Writes the payload into `out` and the message's `format`. `out` is empty, with room
+  /// for the previous frame's payload: its memory is new each frame, because the message
+  /// published takes it. Worker thread.
   virtual void encode(const Input & in, std::vector<uint8_t> & out, std::string & format) = 0;
 };
 
@@ -228,18 +251,18 @@ public:
   /// One line of statistics since the last call (or the start), for <log_timing>; empty
   /// if it had no frames.
   std::string report();
-  /// No more jobs: a pending one is dropped; one in flight still finishes.
-  void close();
 
 private:
   friend class Pool;
-  void run(Input && in);
+  /// Encodes and publishes a frame (worker thread); false if it failed: counted, logged
+  /// the first time, and nothing is thrown.
+  bool run(const Input & in);
 
   std::string name_;
   std::unique_ptr<Encoder> encoder_;
   std::unique_ptr<Sink> sink_;
   Stats stats_;
-  std::vector<uint8_t> payload_;  // reused while the message takes it
+  size_t payload_bytes_ = 0;  // of the last frame: the room the next one starts with
   // Mailbox, under the pool's mutex.
   bool has_pending_ = false, busy_ = false, closed_ = false;
   Input pending_;
@@ -251,25 +274,35 @@ private:
   uint64_t reported_posted_ = 0;
 };
 
-/// The worker threads.
+/// The worker threads. See "Threads and lifetimes" above.
 class Pool
 {
 public:
+  /// Starts max(1, threads) threads; throws std::system_error if the system cannot.
   explicit Pool(unsigned int threads);
-  ~Pool();  // stops: pending jobs are dropped, those in flight finish
-  /// Queues a frame for a channel (render thread). Replaces a pending one.
+  /// Stops (see stop()).
+  ~Pool();
+  /// Queues a frame for a channel (render thread). Replaces a pending one, which is
+  /// dropped and counted. Nothing happens after stop(), or for a closed channel.
   void post(const std::shared_ptr<Channel> & channel, Input in);
-  /// Closes a channel (see Channel::close) under the pool's lock.
+  /// Ends a channel: it takes no more frames, its pending one is dropped (and counted),
+  /// and this waits for the one in flight to end (an encode at most). On return the pool
+  /// has no reference to the channel and runs nothing of it. Not to be called from a
+  /// worker thread (an encoder or a sink).
   void close(Channel & channel);
+  /// Stops the threads: pending frames are dropped (and counted), those in flight finish.
   void stop();
   unsigned int threads() const {return static_cast<unsigned int>(threads_.size());}
 
 private:
-  void work();
+  void work(size_t worker);
 
   std::mutex mutex_;
-  std::condition_variable cv_;
+  std::condition_variable cv_;    // a channel is ready, or stop
+  std::condition_variable idle_;  // a worker let go of its channel
   std::deque<std::shared_ptr<Channel>> ready_;
+  // The channel each worker has a reference to (its job in flight), for close() to wait.
+  std::vector<const Channel *> held_;
   std::vector<std::thread> threads_;
   bool stop_ = false;
 };

@@ -20,6 +20,8 @@
 #include <chrono>
 #include <cstring>
 #include <exception>
+#include <limits>
+#include <memory>
 #include <stdexcept>
 #include <sstream>
 #include <string>
@@ -73,9 +75,6 @@ class CudaStaging
 public:
   ~CudaStaging()
   {
-    if (host_) {
-      cudaFreeHost(host_);
-    }
     if (done_) {
       cudaEventDestroy(done_);
     }
@@ -92,29 +91,36 @@ public:
         cudaEventDisableTiming), "event");
     }
     if (data.size() > capacity_) {
-      if (host_) {
-        cudaFreeHost(host_);
-        host_ = nullptr;
-      }
-      cuda_check(cudaMallocHost(&host_, data.size()), "cudaMallocHost");
+      // Nothing of the old buffer is kept: it goes first, and with it its capacity, so a
+      // failed allocation leaves no size without memory behind for the next frame.
+      host_.reset();
+      capacity_ = 0;
+      void * host = nullptr;
+      cuda_check(cudaMallocHost(&host, data.size()), "cudaMallocHost");
+      host_.reset(host);
       capacity_ = data.size();
     }
     {
       // Waits (on the GPU) for the producer's writes; the read ends with the copy.
       auto rh = cuda_buffer_backend::from_input_buffer(data, stream_);
-      cuda_check(cudaMemcpyAsync(host_, rh.get_ptr(), data.size(), cudaMemcpyDeviceToHost,
+      cuda_check(cudaMemcpyAsync(host_.get(), rh.get_ptr(), data.size(), cudaMemcpyDeviceToHost,
         stream_), "copy to the CPU");
     }
     cuda_check(cudaEventRecord(done_, stream_), "record");
     cuda_check(cudaEventSynchronize(done_), "wait");
-    return static_cast<const uint8_t *>(host_);
+    return static_cast<const uint8_t *>(host_.get());
   }
 
 private:
+  struct FreeHost
+  {
+    void operator()(void * host) const {cudaFreeHost(host);}
+  };
+
   cudaStream_t stream_ = nullptr;
   cudaEvent_t done_ = nullptr;
-  void * host_ = nullptr;
-  size_t capacity_ = 0;
+  std::unique_ptr<void, FreeHost> host_;  // pinned
+  size_t capacity_ = 0;  // of host_
 };
 #endif
 
@@ -176,12 +182,29 @@ Settings read_settings(
   return s;
 }
 
+unsigned int clamp_threads(int requested, unsigned int hardware)
+{
+  const unsigned int most = std::max(4u, hardware);
+  return requested < 1 ? 1u : std::min(static_cast<unsigned int>(requested), most);
+}
+
+unsigned int default_threads(unsigned int hardware)
+{
+  return std::min(4u, std::max(1u, hardware / 2));
+}
+
 unsigned int read_threads(const sdf::ElementConstPtr & plugin)
 {
-  const unsigned int hw = std::max(1u, std::thread::hardware_concurrency());
-  const int def = static_cast<int>(std::min(4u, std::max(1u, hw / 2)));
-  const int n = plugin ? plugin->Get<int>("compression_threads", def).first : def;
-  return static_cast<unsigned int>(std::max(1, n));
+  const unsigned int hw = std::thread::hardware_concurrency();
+  const int def = static_cast<int>(default_threads(hw));
+  const int asked = plugin ? plugin->Get<int>("compression_threads", def).first : def;
+  const unsigned int threads = clamp_threads(asked, hw);
+  if (static_cast<int64_t>(threads) != asked) {
+    gzwarn << "[gz_sensors_rosidl_buffer] <compression_threads> " << asked << " out of [1, "
+           << clamp_threads(std::numeric_limits<int>::max(), hw) << "] (" << hw
+           << " hardware threads), using " << threads << "\n";
+  }
+  return threads;
 }
 
 // --- Input ------------------------------------------------------------------
@@ -260,18 +283,22 @@ Channel::Channel(std::string name, std::unique_ptr<Encoder> encoder, std::unique
 {
 }
 
-void Channel::run(Input && in)
+bool Channel::run(const Input & in)
 {
   const auto t0 = Clock::now();
   const uint64_t cpu0 = thread_cpu_us();
+  std::string error;
   try {
-    payload_.clear();
+    // The message takes the payload's memory, so each frame's is new: with the room of
+    // the last one, for an encoder that appends not to grow it again and again.
+    std::vector<uint8_t> payload;
+    payload.reserve(payload_bytes_);
     std::string format;
-    encoder_->encode(in, payload_, format);
+    encoder_->encode(in, payload, format);
     const auto t1 = Clock::now();
-    const size_t out_bytes = payload_.size();
-    sink_->publish(in, std::move(payload_), format);
-    payload_ = std::vector<uint8_t>();
+    const size_t out_bytes = payload.size();
+    payload_bytes_ = out_bytes;
+    sink_->publish(in, std::move(payload), format);
     const double copy_ms = in.copy_ms();
     stats_.published++;
     stats_.bytes_in += in.size();
@@ -296,12 +323,18 @@ void Channel::run(Input && in)
       m << ")\n";
       gzmsg << m.str();
     }
+    return true;
   } catch (const std::exception & e) {
-    if (stats_.failed++ == 0) {
-      gzerr << "[gz_sensors_rosidl_buffer] " << name_ << ": compression failed: " << e.what()
-            << " (logged once)\n";
-    }
+    error = e.what();
+  } catch (...) {
+    // Nothing may leave a worker thread: it would end the simulation (std::terminate).
+    error = "an exception that is not a std::exception";
   }
+  if (stats_.failed++ == 0) {
+    gzerr << "[gz_sensors_rosidl_buffer] " << name_ << ": compression failed: " << error
+          << " (logged once)\n";
+  }
+  return false;
 }
 
 std::string Channel::report()
@@ -341,19 +374,21 @@ std::string Channel::report()
   return m.str();
 }
 
-void Channel::close()
-{
-  closed_ = true;
-  has_pending_ = false;
-  pending_ = Input();
-}
-
 // --- Pool -------------------------------------------------------------------
 
 Pool::Pool(unsigned int threads)
+: held_(std::max(1u, threads), nullptr)
 {
-  for (unsigned int i = 0; i < std::max(1u, threads); ++i) {
-    threads_.emplace_back([this]() {work();});
+  threads_.reserve(held_.size());
+  try {
+    for (size_t i = 0; i < held_.size(); ++i) {
+      threads_.emplace_back([this, i]() {work(i);});
+    }
+  } catch (...) {
+    // The system gave no more threads: those made are joined (a joinable std::thread
+    // that is destroyed ends the program) and the caller is told.
+    stop();
+    throw;
   }
 }
 
@@ -364,6 +399,10 @@ Pool::~Pool()
 
 void Pool::stop()
 {
+  // The frames dropped and the queue's references go outside the lock, and now: not when
+  // the frames in flight are done.
+  std::vector<Input> dropped;
+  std::deque<std::shared_ptr<Channel>> ready;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (stop_) {
@@ -371,11 +410,17 @@ void Pool::stop()
     }
     stop_ = true;
     for (auto & c : ready_) {
+      // A channel in the queue has a frame pending. That of a channel with a frame in
+      // flight is dropped by its worker (work()).
       c->has_pending_ = false;
+      c->stats_.dropped++;
+      dropped.push_back(std::move(c->pending_));
       c->pending_ = Input();
     }
-    ready_.clear();
+    ready.swap(ready_);
   }
+  dropped.clear();
+  ready.clear();
   cv_.notify_all();
   for (auto & t : threads_) {
     t.join();
@@ -398,7 +443,8 @@ void Pool::post(const std::shared_ptr<Channel> & channel, Input in)
       ready_.push_back(channel);
     }
     // A busy channel is queued again by its worker when the job ends.
-    channel->pending_ = std::move(in);
+    // The frame replaced, if any, is now in `in`: it goes at the end, outside the lock.
+    std::swap(channel->pending_, in);
     channel->pending_at_ = Clock::now();
     channel->has_pending_ = true;
   }
@@ -409,11 +455,35 @@ void Pool::post(const std::shared_ptr<Channel> & channel, Input in)
 
 void Pool::close(Channel & channel)
 {
-  std::lock_guard<std::mutex> lock(mutex_);
-  channel.close();
+  {
+    // The frame dropped and the queue's reference go outside the lock, and now: not when
+    // the frame in flight is done. (The caller has a reference of its own: the channel
+    // does not die here.)
+    Input dropped;
+    std::shared_ptr<Channel> queued;
+    std::lock_guard<std::mutex> lock(mutex_);
+    channel.closed_ = true;
+    if (channel.has_pending_) {
+      channel.has_pending_ = false;
+      channel.stats_.dropped++;
+      dropped = std::move(channel.pending_);
+      channel.pending_ = Input();
+    }
+    const auto in_queue = std::find_if(ready_.begin(), ready_.end(),
+        [&channel](const std::shared_ptr<Channel> & c) {return c.get() == &channel;});
+    if (in_queue != ready_.end()) {
+      queued = std::move(*in_queue);
+      ready_.erase(in_queue);
+    }
+  }
+  // Closed, it is not queued again: what is left of it is the frame in flight, if any.
+  std::unique_lock<std::mutex> lock(mutex_);
+  idle_.wait(lock, [this, &channel]() {
+      return std::find(held_.begin(), held_.end(), &channel) == held_.end();
+    });
 }
 
-void Pool::work()
+void Pool::work(size_t worker)
 {
   std::unique_lock<std::mutex> lock(mutex_);
   for (;; ) {
@@ -421,11 +491,10 @@ void Pool::work()
     if (stop_) {
       return;
     }
+    // A channel in the queue has a frame pending, and none in flight.
     std::shared_ptr<Channel> c = std::move(ready_.front());
     ready_.pop_front();
-    if (!c->has_pending_) {
-      continue;  // closed meanwhile
-    }
+    held_[worker] = c.get();
     {
       Input in = std::move(c->pending_);
       c->pending_ = Input();
@@ -433,16 +502,32 @@ void Pool::work()
       c->busy_ = true;
       const auto posted_at = c->pending_at_;
       lock.unlock();
-      c->run(std::move(in));
-      c->stats_.latency_us += micros(Clock::now() - posted_at);
+      if (c->run(in)) {
+        c->stats_.latency_us += micros(Clock::now() - posted_at);
+      }
       // The message (and its buffer) goes at the end of this block, outside the lock.
     }
+    Input dropped;
     lock.lock();
     c->busy_ = false;
-    if (c->has_pending_ && !stop_) {
+    if (c->has_pending_ && stop_) {
+      c->has_pending_ = false;
+      c->stats_.dropped++;
+      dropped = std::move(c->pending_);
+      c->pending_ = Input();
+    } else if (c->has_pending_) {
       ready_.push_back(c);
       cv_.notify_one();
     }
+    // This thread's reference goes outside the lock, as the frame dropped: if the owner
+    // dropped the channel without closing it, the channel dies here. Only then is the
+    // worker done with it for close(), whose caller's reference is so the last one.
+    lock.unlock();
+    c.reset();
+    dropped = Input();
+    lock.lock();
+    held_[worker] = nullptr;
+    idle_.notify_all();
   }
 }
 
