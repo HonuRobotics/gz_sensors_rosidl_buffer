@@ -90,6 +90,13 @@ endif()
 set(_cloudini_gpu FALSE)
 add_subdirectory(src/compression)
 
+# What a sensor is asked to be, apart so that its test links it without rendering.
+add_library(${PROJECT_NAME}-config STATIC src/plugin/sensor_config.cpp)
+set_target_properties(${PROJECT_NAME}-config PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(${PROJECT_NAME}-config PUBLIC src)
+target_link_libraries(${PROJECT_NAME}-config PUBLIC
+  gz-rendering::gz-rendering ${PROJECT_NAME}-compression)
+
 add_library(${PROJECT_NAME}-system SHARED src/plugin/rosidl_buffer_sensors.cpp
   src/rendering/gl_packer.cpp)
 target_include_directories(${PROJECT_NAME}-system PRIVATE src)
@@ -98,7 +105,7 @@ target_link_libraries(${PROJECT_NAME}-system
   OpenGL::OpenGL OpenGL::EGL
   rclcpp::rclcpp rosidl_buffer::rosidl_buffer ${sensor_msgs_TARGETS}
   ${geometry_msgs_TARGETS} tf2_ros::tf2_ros ${vision_msgs_TARGETS} ${CMAKE_DL_LIBS}
-  ${PROJECT_NAME}-compression)
+  ${PROJECT_NAME}-compression ${PROJECT_NAME}-config)
 if(cuda_buffer_FOUND)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
   target_link_libraries(${PROJECT_NAME}-system cuda_buffer::cuda_buffer CUDA::cudart)
@@ -163,6 +170,8 @@ int main() {return image_transport::getLoadableTransports().size() > 1000;}"
   endif()
   ament_add_gtest(test_range_noise test/rendering/test_range_noise.cpp)
   target_include_directories(test_range_noise PRIVATE src)
+  ament_add_gtest(test_sensor_config test/plugin/test_sensor_config.cpp)
+  target_link_libraries(test_sensor_config ${PROJECT_NAME}-config)
   # Decoded with cloudini_lib and with point_cloud_transport's cloudini plugin (cloudini_ros).
   # (Without a usable point_cloud_transport, cloudini_lib's decoder alone.)
   find_package(point_cloud_transport QUIET)

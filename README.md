@@ -607,7 +607,10 @@ What the numbers say:
   `rosidl::Buffer`s.
 - `gpu`: each frame is converted on the GPU into `cuda_buffer` or `qc_buffer` storage
   (`<storage>`); what has no `rosidl::Buffer` (a LaserScan, the boxes) comes from the CPU.
-  The first frame of each sensor is checked against a CPU read back. With `qc_buffer` each
+  The first frame of each sensor is checked against a CPU read back. The conversion writes 4
+  bytes of a row at a time, so a row of an image must be a multiple of 4 bytes: `rgb8` and
+  `mono8` widths that are multiples of 4 pixels, even `mono16` widths (the `cpu` mode takes
+  any width). With `qc_buffer` each
   row of a message must be a multiple of 64 bytes (the storage is imported into GL as a
   dma-buf): camera widths that are multiples of 64 pixels (16 for a depth camera, 32 for a
   `mono16` thermal camera), lidars with a multiple of 8 samples.
@@ -1066,6 +1069,11 @@ Sources include each other relative to `src/` (`#include "compression/compressio
   not sourced in that terminal (`source ~/ws/install/setup.bash`).
 - **No topics**: the Sensors system is missing from the world, or comes after this
   system.
+- **A sensor refused with `[...] is not a ROS topic name`, or for its size or range**: a
+  sensor that cannot be made is left out with an error, and the others go on. The topics of
+  a plugin element come from its name (`/<name>/image`, ...): use a name that is a ROS name
+  (letters, digits and `_`, not starting with a digit), or give its `<topic>`. Sizes and
+  sample counts must be at least 1, and `0 < near < far` (a lidar's `near` can be 0).
 - **`storage '...' is not available for the gpu mode`** (nothing is published, RViz shows
   no images): this build has no such storage (the message lists the ones it has). Most
   often the plugin was built before the storage: set `GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA=1`
