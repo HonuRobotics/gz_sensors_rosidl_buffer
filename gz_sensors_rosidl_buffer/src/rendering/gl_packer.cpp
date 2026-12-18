@@ -20,6 +20,7 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -409,13 +410,23 @@ void first_error(const char * step, std::string & where)
 {
   const GLenum e = glGetError();
   if (e != GL_NO_ERROR && where.empty()) {
-    where = std::string(step) + " (0x" + std::to_string(e) + ")";
+    where = std::string(step) + " (" + gl_code(e) + ")";
   }
 }
 
-GLuint g_sampler = 0;
-
 }  // namespace
+
+std::string gl_code(unsigned int code)
+{
+  char text[16];
+  std::snprintf(text, sizeof(text), "0x%04X", code);
+  return text;
+}
+
+bool GlPacker::version_supported(int major, int minor)
+{
+  return major > kMinMajor || (major == kMinMajor && minor >= kMinMinor);
+}
 
 int GlPacker::element_bytes(Kind kind)
 {
@@ -443,6 +454,20 @@ int GlPacker::element_bytes(Kind kind)
 
 bool GlPacker::init(std::string & error)
 {
+  // Before anything else: on an older context the calls below fail one by one, with
+  // errors that say nothing of the cause.
+  GLint major = 0, minor = 0;
+  glGetIntegerv(GL_MAJOR_VERSION, &major);
+  glGetIntegerv(GL_MINOR_VERSION, &minor);
+  if (!version_supported(major, minor)) {
+    const GLubyte * renderer = glGetString(GL_RENDERER);
+    error = "the gpu mode needs OpenGL " + std::to_string(kMinMajor) + "." +
+      std::to_string(kMinMinor) + " or later; the render context has " + std::to_string(major) +
+      "." + std::to_string(minor) + " (" +
+      (renderer ? reinterpret_cast<const char *>(renderer) : "unknown renderer") + ")";
+    return false;
+  }
+  while (glGetError() != GL_NO_ERROR) {}
   const char * bodies[kKinds] = {kShaderRgbFromCamera, kShaderRgbFromDepth, kShaderDepthFromDepth,
     kShaderCloudFromRays, kShaderCloudFromDepth, kShaderMono16FromThermal,
     kShaderMono8FromThermal, kShaderLabelsFromSegmentation, kShaderRgbBoxesFromCamera,
@@ -455,22 +480,27 @@ bool GlPacker::init(std::string & error)
     if (k == kCloudFromRays) {
       sources.insert(sources.begin() + 2, kRangeNoiseGlsl);
     }
-    if (!compile(vs, {kVertex}, error) || !compile(fs, sources, error)) {
-      error = "conversion " + std::to_string(k) + ": " + error;
-      return false;
+    const bool compiled = compile(vs, {kVertex}, error) && compile(fs, sources, error);
+    GLuint program = 0;
+    GLint linked = 0;
+    if (compiled) {
+      program = glCreateProgram();
+      glAttachShader(program, vs);
+      glAttachShader(program, fs);
+      glLinkProgram(program);
+      glGetProgramiv(program, GL_LINK_STATUS, &linked);
+      if (!linked) {
+        char log[2048] = {0};
+        glGetProgramInfoLog(program, sizeof(log) - 1, nullptr, log);
+        error = std::string("link: ") + log;
+        glDeleteProgram(program);
+      }
     }
-    GLuint program = glCreateProgram();
-    glAttachShader(program, vs);
-    glAttachShader(program, fs);
-    glLinkProgram(program);
+    // The program keeps what it needs of them.
     glDeleteShader(vs);
     glDeleteShader(fs);
-    GLint ok = 0;
-    glGetProgramiv(program, GL_LINK_STATUS, &ok);
-    if (!ok) {
-      char log[2048] = {0};
-      glGetProgramInfoLog(program, sizeof(log) - 1, nullptr, log);
-      error = "conversion " + std::to_string(k) + ": link: " + log;
+    if (!linked) {
+      error = "conversion " + std::to_string(k) + ": " + error;
       return false;
     }
     programs_[k] = {program, glGetUniformLocation(program, "src"),
@@ -484,14 +514,12 @@ bool GlPacker::init(std::string & error)
   glGenVertexArrays(1, &vao_);
   glBindVertexArray(vao_saved);
   // Nearest sampling: integer textures are incomplete with linear filtering.
-  if (!g_sampler) {
-    glGenSamplers(1, &g_sampler);
-    glSamplerParameteri(g_sampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glSamplerParameteri(g_sampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  }
+  glGenSamplers(1, &sampler_);
+  glSamplerParameteri(sampler_, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glSamplerParameteri(sampler_, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   const GLenum err = glGetError();
   if (err != GL_NO_ERROR) {
-    error = "GL error " + std::to_string(err) + " while setting up";
+    error = "GL error " + gl_code(err) + " while setting up";
     return false;
   }
   return true;
@@ -535,7 +563,7 @@ unsigned int GlPacker::texture_from_dmabuf(
   EGLImageKHR image = create_image(
     eglGetCurrentDisplay(), EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, attrs);
   if (image == EGL_NO_IMAGE_KHR) {
-    error = "eglCreateImageKHR failed: 0x" + std::to_string(eglGetError());
+    error = "eglCreateImageKHR failed: " + gl_code(static_cast<unsigned int>(eglGetError()));
     return 0;
   }
   GLint saved = 0;
@@ -552,7 +580,7 @@ unsigned int GlPacker::texture_from_dmabuf(
   }
   const GLenum err = glGetError();
   if (err != GL_NO_ERROR) {
-    error = "GL error " + std::to_string(err) + " binding the dma-buf";
+    error = "GL error " + gl_code(err) + " binding the dma-buf";
     glDeleteTextures(1, &tex);
     return 0;
   }
@@ -620,8 +648,10 @@ bool GlPacker::convert(
     glGetTextureLevelParameteriv(src, 0, GL_TEXTURE_WIDTH, &w);
     glGetTextureLevelParameteriv(src, 0, GL_TEXTURE_HEIGHT, &h);
     glGetTextureLevelParameteriv(src, 0, GL_TEXTURE_INTERNAL_FORMAT, &fmt);
-    src_info_[kind] = "texture " + std::to_string(src) + ": target " + std::to_string(target) +
-      ", " + std::to_string(w) + "x" + std::to_string(h) + ", format " + std::to_string(fmt);
+    src_info_[kind] = "texture " + std::to_string(src) + ": target " +
+      gl_code(static_cast<unsigned int>(target)) +
+      ", " + std::to_string(w) + "x" + std::to_string(h) + ", format " +
+      gl_code(static_cast<unsigned int>(fmt));
     while (glGetError() != GL_NO_ERROR) {}
   }
   const Program & p = programs_[kind];
@@ -634,7 +664,7 @@ bool GlPacker::convert(
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer_for(dst));
     const GLenum status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
     if (status != GL_FRAMEBUFFER_COMPLETE) {
-      error = "output framebuffer incomplete: 0x" + std::to_string(status);
+      error = "output framebuffer incomplete: " + gl_code(status);
       return false;
     }
     first_error("bind framebuffer", where);
@@ -650,12 +680,12 @@ bool GlPacker::convert(
     glBindVertexArray(vao_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, fetch);
-    glBindSampler(0, g_sampler);
+    glBindSampler(0, sampler_);
     // A second texture: the overlay, or the farthest depth.
     if (p.overlay >= 0 || p.depth_max >= 0) {
       glActiveTexture(GL_TEXTURE1);
       glBindTexture(GL_TEXTURE_2D, p.overlay >= 0 ? overlay : depth_max_);
-      glBindSampler(1, g_sampler);
+      glBindSampler(1, sampler_);
       glUniform1i(p.overlay >= 0 ? p.overlay : p.depth_max, 1);
       glActiveTexture(GL_TEXTURE0);
     }
@@ -718,7 +748,7 @@ bool GlPacker::reduce_depth_max(unsigned int src, int width, int height, std::st
   glUseProgram(reduce_);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, src);
-  glBindSampler(0, g_sampler);
+  glBindSampler(0, sampler_);
   glUniform1i(glGetUniformLocation(reduce_, "src"), 0);
   glUniform2i(glGetUniformLocation(reduce_, "size"), width, height);
   glBindImageTexture(0, depth_max_, 0, GL_FALSE, 0, GL_READ_WRITE, GL_R32UI);
@@ -728,7 +758,7 @@ bool GlPacker::reduce_depth_max(unsigned int src, int width, int height, std::st
   glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
   const GLenum e = glGetError();
   if (e != GL_NO_ERROR) {
-    error = "GL error 0x" + std::to_string(e) + " in the depth reduction";
+    error = "GL error " + gl_code(e) + " in the depth reduction";
     return false;
   }
   return true;
@@ -770,11 +800,24 @@ void GlPacker::upload_overlay(
   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack_buffer);
 }
 
-void GlPacker::finish()
+bool GlPacker::finish(std::string & error, uint64_t timeout_ns)
 {
   GLsync sync = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-  glClientWaitSync(sync, GL_SYNC_FLUSH_COMMANDS_BIT, 2000000000ull);
+  if (!sync) {
+    error = "glFenceSync failed (" + gl_code(glGetError()) + ")";
+    return false;
+  }
+  const GLenum result = glClientWaitSync(sync, GL_SYNC_FLUSH_COMMANDS_BIT, timeout_ns);
   glDeleteSync(sync);
+  if (result == GL_ALREADY_SIGNALED || result == GL_CONDITION_SATISFIED) {
+    return true;
+  }
+  if (result == GL_TIMEOUT_EXPIRED) {
+    error = "the GPU did not finish within " + std::to_string(timeout_ns / 1000000) + " ms";
+  } else {
+    error = "waiting for the GPU failed (" + gl_code(glGetError()) + ")";
+  }
+  return false;
 }
 
 namespace

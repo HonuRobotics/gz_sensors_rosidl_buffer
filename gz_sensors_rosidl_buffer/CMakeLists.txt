@@ -196,6 +196,13 @@ int main() {point_cloud_transport::PointCloudCodec codec; return &codec == nullp
     message(STATUS "point_cloud_transport not usable: the cloudini plugin's decoding is not "
       "tested (cloudini_lib's is)")
   endif()
+  # The GPU conversions in a headless EGL context (a software GL is enough; skipped
+  # without any).
+  foreach(_gl_test test_gl_packer test_gl_packer_old_context)
+    ament_add_gtest(${_gl_test} test/rendering/${_gl_test}.cpp src/rendering/gl_packer.cpp)
+    target_include_directories(${_gl_test} PRIVATE src test)
+    target_link_libraries(${_gl_test} OpenGL::OpenGL OpenGL::EGL)
+  endforeach()
   set(_cloudini_tests test_cloudini_encoder)
   ament_add_gtest(test_cloudini_encoder test/compression/cloudini/test_cloudini_encoder.cpp)
   target_link_libraries(test_cloudini_encoder ${PROJECT_NAME}-cloudini)

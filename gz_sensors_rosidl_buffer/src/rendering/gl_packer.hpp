@@ -34,6 +34,10 @@ struct LidarGeometry
   uint32_t seed = 0;
 };
 
+/// A GL or EGL code (an error, a framebuffer status, a format) as the headers and the
+/// documentation write it: "0x0502" (GL_INVALID_OPERATION).
+std::string gl_code(unsigned int code);
+
 /// Turns what Gazebo renders into the bytes of a ROS message, on the GPU.
 ///
 /// Each conversion is one draw into an RGBA8 image whose texels hold four
@@ -71,9 +75,20 @@ struct LidarGeometry
 ///
 /// Every call needs the render thread's GL context to be current. The GL state a
 /// draw changes is restored afterwards, so Ogre's own state tracking stays valid.
+///
+/// The context must be OpenGL 4.5 or later (kMinMajor.kMinMinor): texture views (4.3), the
+/// depth reduction's compute shader (4.3), glClearTexImage (4.4) and direct state access
+/// (4.5: glCreateTextures, glTextureStorage2D, glTextureSubImage2D, glGetTextureImage,
+/// glGetTextureSubImage, glGetTexture*Parameteriv). init() checks it.
 class GlPacker
 {
 public:
+  /// The OpenGL version the conversions need.
+  static constexpr int kMinMajor = 4, kMinMinor = 5;
+
+  /// Whether a context of OpenGL `major`.`minor` can run the conversions.
+  static bool version_supported(int major, int minor);
+
   enum Kind
   {
     kRgbFromCamera = 0, kRgbFromDepth, kDepthFromDepth, kCloudFromRays, kCloudFromDepth,
@@ -87,7 +102,8 @@ public:
   /// Lidar geometry, for kCloudFromRays.
   using Rays = LidarGeometry;
 
-  /// Compile the programs. Returns false and sets `error` on failure.
+  /// Compile the programs. Returns false and sets `error` on failure: a context older
+  /// than OpenGL kMinMajor.kMinMinor, or a shader that does not compile or link.
   bool init(std::string & error);
 
   /// A texture to convert into, for elements x rows of `kind`.
@@ -115,8 +131,11 @@ public:
   static void upload_overlay(
     unsigned int tex, int width, const uint8_t * rgb, int first, int count);
 
-  /// Wait until the GPU has finished every command issued so far.
-  void finish();
+  /// Wait until the GPU has finished every command issued so far, `timeout_ns` at most.
+  /// Returns false and sets `error` if it has not by then, or the wait failed: what the
+  /// commands write (a dma-buf, for a reader that does not wait for GPU fences) may then
+  /// be incomplete.
+  bool finish(std::string & error, uint64_t timeout_ns = 2000000000ull);
 
   /// Bytes of a converted image, read back through GL (for checking).
   static std::vector<uint8_t> read(unsigned int tex, Kind kind, int elements, int rows);
@@ -147,6 +166,7 @@ private:
 
   Program programs_[kKinds];
   unsigned int vao_ = 0;
+  unsigned int sampler_ = 0;  // nearest: what the conversions sample their sources with
   unsigned int reduce_ = 0, depth_max_ = 0;  // kCloudFromDepthGray's reduction
   std::map<unsigned int, unsigned int> framebuffers_;
   std::map<unsigned int, unsigned int> views_;

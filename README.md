@@ -497,6 +497,8 @@ What the `gpu` mode does with each frame, in Gazebo's render thread:
   and `cloudini_lib` (the `/cloudini` point clouds). rosdep installs them.
 - Optional, with `cuda_buffer`: nvJPEG (part of the CUDA toolkit), the GPU
   JPEG encoder of the compressed images.
+- For the `gpu` mode, a render context of OpenGL 4.5 or later (the conversions use direct
+  state access; the plugin says so and stops if the context is older).
 - For the `gpu` mode, at least one accelerator storage from
   [rosidl_buffer_backends](https://github.com/ros2/rosidl_buffer_backends):
   - `cuda_buffer`, for NVIDIA GPUs: also the CUDA toolkit (`nvcc`, `cudart`), and

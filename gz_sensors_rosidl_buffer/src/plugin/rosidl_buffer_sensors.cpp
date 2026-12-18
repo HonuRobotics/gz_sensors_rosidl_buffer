@@ -2653,8 +2653,11 @@ private:
       }
       convert(s, o, src, it->second);
       // The HTP does not wait for GPU fences: the data must be complete before
-      // anyone can read the message.
-      packer_.finish();
+      // anyone can read the message, so an incomplete one is not published.
+      std::string wait_error;
+      if (!packer_.finish(wait_error)) {
+        throw std::runtime_error(s.cfg.name + ": the qc buffer is not complete: " + wait_error);
+      }
       if (reference_.count(&o)) {
         const uint8_t * p = qc_buffer_backend::get_data_ptr(data);
         check_message(s, o, Bytes(p, p + bytes));
