@@ -1,0 +1,232 @@
+// Copyright 2026 Honu Robotics
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "plugin/sensor_config.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <exception>
+#include <numeric>
+#include <string>
+#include <vector>
+
+#include "rclcpp/rclcpp.hpp"
+
+namespace gz_sensors_rosidl_buffer
+{
+
+int64_t to_ns(const std::chrono::steady_clock::duration & t)
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(t).count();
+}
+
+int64_t period_of(double rate)
+{
+  if (!(rate > 0.0)) {
+    return 0;
+  }
+  return std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::duration<double>(1.0 / rate)).count());
+}
+
+int64_t slot_of(int64_t t, int64_t origin, int64_t period)
+{
+  return period > 0 ? (t - origin) / period : t - origin;
+}
+
+int64_t next_due(int64_t t, int64_t origin, int64_t period)
+{
+  return period > 0 ? origin + (slot_of(t, origin, period) + 1) * period : t + 1;
+}
+
+bool box_type_of(const std::string & box, gz::rendering::BoundingBoxType & type)
+{
+  if (box == "full_2d" || box == "full_box_2d") {
+    type = gz::rendering::BoundingBoxType::BBT_FULLBOX2D;
+  } else if (box == "2d" || box == "visible_2d" || box == "visible_box_2d") {
+    type = gz::rendering::BoundingBoxType::BBT_VISIBLEBOX2D;
+  } else if (box == "3d") {
+    type = gz::rendering::BoundingBoxType::BBT_BOX3D;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+bool panoptic_of(std::string seg, bool & panoptic)
+{
+  std::transform(seg.begin(), seg.end(), seg.begin(), ::tolower);
+  panoptic = seg != "semantic";
+  return seg == "semantic" || seg == "panoptic" || seg == "instance";
+}
+
+double ambient_range_of(const Config & c, double gradient)
+{
+  const double vfov = 2.0 * std::atan(std::tan(c.hfov / 2.0) * c.height / c.width);
+  return std::fabs(gradient * std::tan(vfov / 2.0) * c.far * 2.0);
+}
+
+std::string ros_topic(const std::string & topic)
+{
+  std::string out;
+  for (size_t i = 0; i < topic.size(); ++i) {
+    const char ch = topic[i];
+    if (ch == '/' && (out.empty() || out.back() != '/')) {
+      out += ch;
+    } else if (ch != '/') {
+      if (std::isdigit(static_cast<unsigned char>(ch)) && (out.empty() || out.back() == '/')) {
+        out += '_';
+      }
+      out += std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' ? ch : '_';
+    }
+  }
+  while (out.size() > 1 && out.back() == '/') {
+    out.pop_back();
+  }
+  return out.empty() || out.front() != '/' ? "/" + out : out;
+}
+
+std::string default_info_topic(const Config & c)
+{
+  std::string base;
+  if (c.type == "segmentation_camera") {
+    base = c.topic;
+  } else if (c.type == "rgbd_camera" || c.type == "bounding_box_camera") {
+    base = "/" + c.name;  // their outputs are /<name>/...
+  } else {
+    base = c.topic.substr(0, c.topic.rfind('/'));
+  }
+  return base + "/camera_info";
+}
+
+gz::math::Matrix4d projection_matrix(
+  double width, double height, double fx, double fy, double cx, double cy, double s,
+  double near, double far)
+{
+  const double iw = 1.0 / width, ih = 1.0 / height, id = 1.0 / (far - near);
+  const gz::math::Matrix4d ndc(
+    2.0 * iw, 0.0, 0.0, -width * iw,
+    0.0, 2.0 * ih, 0.0, -height * ih,
+    0.0, 0.0, -2.0 * id, -(far + near) * id,
+    0.0, 0.0, 0.0, 1.0);
+  const gz::math::Matrix4d perspective(
+    fx, s, -cx, 0.0,
+    0.0, fy, -(height - cy), 0.0,
+    0.0, 0.0, near + far, near * far,
+    0.0, 0.0, -1.0, 0.0);
+  return ndc * perspective;
+}
+
+const std::string & frame_of(const Config & c)
+{
+  return c.frame_id.empty() ? c.name : c.frame_id;
+}
+
+std::string link_frame(const std::string & parent)
+{
+  const size_t scope = parent.rfind("::");
+  return scope == std::string::npos ? parent : parent.substr(scope + 2);
+}
+
+std::vector<std::string> topics_of(const Config & c)
+{
+  std::vector<std::string> topics;
+  if (c.type == "lidar") {
+    topics.push_back(c.topic);
+    if (c.laser_scan) {
+      topics.push_back(c.scan_topic);
+    }
+    return topics;
+  }
+  if (c.type == "rgbd_camera") {
+    topics = {c.image_topic, c.depth_topic};
+  } else if (c.type == "bounding_box_camera") {
+    topics = {c.image_topic, c.boxes_topic};
+  } else if (c.type == "segmentation_camera") {
+    topics = {c.topic + "/colored_map", c.topic + "/labels_map"};
+  } else {
+    topics = {c.topic};
+  }
+  if (c.points && (c.type == "rgbd_camera" || c.type == "depth_camera")) {
+    topics.push_back(c.points_topic);
+  }
+  topics.push_back(c.info_topic);
+  return topics;
+}
+
+std::string invalid_reason(const Config & c, bool gpu, const std::string & storage)
+{
+  if (c.name.empty()) {
+    return "a sensor needs a name";
+  }
+  const bool lidar = c.type == "lidar";
+  // The comparisons are false for NaN too.
+  if (lidar) {
+    if (c.samples < 1 || c.vertical_samples < 1) {
+      return "samples and vertical_samples must be at least 1 (" + std::to_string(c.samples) +
+             " x " + std::to_string(c.vertical_samples) + ")";
+    }
+    if (!(c.near >= 0.0) || !(c.far > c.near) || !std::isfinite(c.far)) {
+      return "the range must be 0 <= near < far (near " + std::to_string(c.near) + ", far " +
+             std::to_string(c.far) + ")";
+    }
+  } else {
+    if (c.width < 1 || c.height < 1) {
+      return "width and height must be at least 1 (" + std::to_string(c.width) + " x " +
+             std::to_string(c.height) + ")";
+    }
+    if (!(c.near > 0.0) || !(c.far > c.near) || !std::isfinite(c.far)) {
+      return "the clip planes must be 0 < near < far (near " + std::to_string(c.near) +
+             ", far " + std::to_string(c.far) + ")";
+    }
+    if (!(c.hfov > 0.0) || !std::isfinite(c.hfov)) {
+      return "horizontal_fov must be positive (" + std::to_string(c.hfov) + ")";
+    }
+    if (c.type == "thermal_camera" && !(c.resolution > 0.0)) {
+      return "resolution must be positive (" + std::to_string(c.resolution) + ")";
+    }
+    if (c.type == "wide_angle_camera" && c.env_texture_size < 1) {
+      return "env_texture_size must be at least 1 (" + std::to_string(c.env_texture_size) + ")";
+    }
+  }
+  for (const auto & topic : topics_of(c)) {
+    try {
+      // What the node does with the name of a publisher; "/" is the plugin node's namespace.
+      rclcpp::expand_topic_or_service_name(topic, "node", "/");
+    } catch (const std::exception & e) {
+      return "[" + topic + "] is not a ROS topic name (" + e.what() + ")";
+    }
+  }
+  if (!gpu) {
+    return "";
+  }
+  // Bytes per pixel of a camera's narrowest output: an rgbd_camera's rgb8 rows decide over
+  // its depth and points rows (4 and 16 bytes a pixel).
+  const int pixel_bytes = c.type == "thermal_camera" ? (c.eight_bit ? 1 : 2) :
+    c.type == "depth_camera" ? 4 : 3;
+  if (!lidar && (c.width * pixel_bytes) % 4 != 0) {
+    return "in the gpu mode width * " + std::to_string(pixel_bytes) +
+           " (bytes per pixel) must be a multiple of 4";
+  }
+  const int row_bytes = lidar ? c.samples * 24 : c.width * pixel_bytes;
+  if (storage == "qc" && row_bytes % 64 != 0) {
+    return "with qc storage a row must be a multiple of 64 bytes (" +
+           std::to_string(row_bytes) + "): use a width that is a multiple of " +
+           std::to_string(64 / std::gcd(64, pixel_bytes)) +
+           " pixels, or a multiple of 8 lidar samples";
+  }
+  return "";
+}
+
+}  // namespace gz_sensors_rosidl_buffer

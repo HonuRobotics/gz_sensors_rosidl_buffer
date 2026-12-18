@@ -353,6 +353,7 @@
 #include "compression/compression.hpp"
 #include "rendering/gl_packer.hpp"
 #include "compression/image/image_encoders.hpp"
+#include "plugin/sensor_config.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/camera_info.hpp"
 #include "sensor_msgs/msg/image.hpp"
@@ -546,191 +547,6 @@ void make_lens(const sdf::ElementConstPtr & el, gz::rendering::CameraLens & lens
     lens.SetScaleToHFOV(el->Get<bool>("scale_to_hfov", true).first);
     lens.SetCutOffAngle(el->Get<double>("cutoff_angle", M_PI / 2).first);
   }
-}
-
-/// Simulation time in nanoseconds.
-int64_t to_ns(const std::chrono::steady_clock::duration & t)
-{
-  return std::chrono::duration_cast<std::chrono::nanoseconds>(t).count();
-}
-
-/// The period of a rate as gz-sensors' Sensor computes it: 1 / rate truncated to the
-/// clock's ticks (nanoseconds), at least one. 0 for a rate of 0 or less: as in SDF, the
-/// sensor then updates at every simulation step.
-int64_t period_of(double rate)
-{
-  if (!(rate > 0.0)) {
-    return 0;
-  }
-  return std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::nanoseconds>(
-             std::chrono::duration<double>(1.0 / rate)).count());
-}
-
-/// The period a sim time `t` is in, counted from `origin`. A sensor renders at the first
-/// time of each period: the same times as gz-sensors' Sensor::Update, whose
-/// nextUpdateTime starts at the origin (0, or the time of a reset) and advances by whole
-/// periods, catching up to the current time. Rates that do not divide the step (7 Hz
-/// with 1 ms steps) still give `rate` frames per sim second, each at the first step of
-/// its period, never drifting.
-int64_t slot_of(int64_t t, int64_t origin, int64_t period)
-{
-  return period > 0 ? (t - origin) / period : t - origin;
-}
-
-#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
-/// The start of the period after the one `t` is in: when the sensor is due again.
-int64_t next_due(int64_t t, int64_t origin, int64_t period)
-{
-  return period > 0 ? origin + (slot_of(t, origin, period) + 1) * period : t + 1;
-}
-#endif
-
-struct Config
-{
-  std::string type;  // camera | rgbd_camera | depth_camera | wide_angle_camera | lidar |
-  // thermal_camera | segmentation_camera | bounding_box_camera
-  std::string name;
-  std::string parent;  // <model>::<link>, empty: the world
-  gz::math::Pose3d pose;
-  // The frame_id of the messages, the name if empty; publish_tf: the pose from the parent
-  // link's frame to it in /tf_static (an SDF sensor with its own <frame_id> has it in the
-  // robot's TF tree already).
-  std::string frame_id;
-  bool publish_tf = true;
-  double rate = 30.0;  // <update_rate>, Hz; the plugin's <rate> by default
-  int64_t period_ns = 0;  // of `rate`, see period_of
-  int width = 1280, height = 720;
-  double hfov = 1.5, near = 0.1, far = 30.0;
-  int anti_aliasing = 4;
-  bool points = true;  // rgbd_camera: also publish the point cloud
-  // camera, depth_camera, wide_angle_camera, thermal_camera: the image; lidar: the points;
-  // segmentation_camera: the base of its two topics.
-  std::string topic;
-  // rgbd_camera: image, depth and points; depth_camera: points; bounding_box_camera: image
-  // and boxes.
-  std::string image_topic, depth_topic, points_topic, boxes_topic;
-  std::string info_topic;  // cameras: sensor_msgs/CameraInfo
-  // An SDF camera's stereo baseline, as Gazebo's Sensors system sets it (P's tx).
-  bool has_baseline = false;
-  double baseline = 0;
-  bool panoptic = false;  // segmentation_camera
-  // bounding_box_camera
-  gz::rendering::BoundingBoxType box_type = gz::rendering::BoundingBoxType::BBT_VISIBLEBOX2D;
-  // lidar
-  int samples = 1800, vertical_samples = 1;
-  double min_angle = -M_PI, max_angle = M_PI, vertical_min = 0, vertical_max = 0;
-  bool laser_scan = false;
-  std::string scan_topic;
-  // Cameras: the <lens> element (wide_angle_camera: its mapping; the others: <intrinsics>
-  // and <projection>); a wide angle camera's cube map face size, gz-rendering's default
-  sdf::ElementConstPtr lens;
-  int env_texture_size = 512;
-  // thermal_camera
-  bool eight_bit = false;  // L8, else L16
-  double resolution = 0.01, ambient = 288.15, ambient_range = 0;
-  double min_temp = -std::numeric_limits<double>::infinity();
-  double max_temp = std::numeric_limits<double>::infinity();
-  // <noise>, Gaussian: camera, rgbd_camera, depth_camera (a render pass), lidar (ranges;
-  // with the bias, sampled once, and the precision)
-  bool noise = false;
-  double noise_mean = 0, noise_stddev = 0, noise_bias = 0, noise_precision = 0;
-  // <compression>: the compressed twins of its image and point cloud outputs.
-  compression::Settings compression;
-};
-
-/// A <box_type> as gz-sensors' BoundingBoxCameraSensor reads it; false if unknown.
-bool box_type_of(const std::string & box, gz::rendering::BoundingBoxType & type)
-{
-  if (box == "full_2d" || box == "full_box_2d") {
-    type = gz::rendering::BoundingBoxType::BBT_FULLBOX2D;
-  } else if (box == "2d" || box == "visible_2d" || box == "visible_box_2d") {
-    type = gz::rendering::BoundingBoxType::BBT_VISIBLEBOX2D;
-  } else if (box == "3d") {
-    type = gz::rendering::BoundingBoxType::BBT_BOX3D;
-  } else {
-    return false;
-  }
-  return true;
-}
-
-/// A <segmentation_type>: false if unknown, else whether it is panoptic (or instance).
-bool panoptic_of(std::string seg, bool & panoptic)
-{
-  std::transform(seg.begin(), seg.end(), seg.begin(), ::tolower);
-  panoptic = seg != "semantic";
-  return seg == "semantic" || seg == "panoptic" || seg == "instance";
-}
-
-/// The ambient temperature range of a thermal camera, as Gazebo's Sensors system computes
-/// it: the atmosphere's gradient over the height the camera sees at its far plane.
-double ambient_range_of(const Config & c, double gradient)
-{
-  const double vfov = 2.0 * std::atan(std::tan(c.hfov / 2.0) * c.height / c.width);
-  return std::fabs(gradient * std::tan(vfov / 2.0) * c.far * 2.0);
-}
-
-/// A gz-transport topic as a ROS 2 topic name: Gazebo allows characters (`-`, `.`, ...)
-/// and tokens starting with a digit that ROS does not; those become `_`, or get one.
-std::string ros_topic(const std::string & topic)
-{
-  std::string out;
-  for (size_t i = 0; i < topic.size(); ++i) {
-    const char ch = topic[i];
-    if (ch == '/' && (out.empty() || out.back() != '/')) {
-      out += ch;
-    } else if (ch != '/') {
-      if (std::isdigit(static_cast<unsigned char>(ch)) && (out.empty() || out.back() == '/')) {
-        out += '_';
-      }
-      out += std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' ? ch : '_';
-    }
-  }
-  while (out.size() > 1 && out.back() == '/') {
-    out.pop_back();
-  }
-  return out.empty() || out.front() != '/' ? "/" + out : out;
-}
-
-/// Where a camera's CameraInfo goes by default, as gz-sensors advertises it: next to the
-/// image (CameraSensor::AdvertiseInfo: the image topic's last part replaced), or, for the
-/// sensors whose topic is the base of theirs (RGB-D, segmentation), under it.
-std::string default_info_topic(const Config & c)
-{
-  std::string base;
-  if (c.type == "segmentation_camera") {
-    base = c.topic;
-  } else if (c.type == "rgbd_camera" || c.type == "bounding_box_camera") {
-    base = "/" + c.name;  // their outputs are /<name>/...
-  } else {
-    base = c.topic.substr(0, c.topic.rfind('/'));
-  }
-  return base + "/camera_info";
-}
-
-/// gz-sensors' buildProjectionMatrix (CameraSensorUtil): the OpenGL projection of a
-/// pinhole camera with these intrinsics. Computed as it does, to the last bit.
-gz::math::Matrix4d projection_matrix(
-  double width, double height, double fx, double fy, double cx, double cy, double s,
-  double near, double far)
-{
-  const double iw = 1.0 / width, ih = 1.0 / height, id = 1.0 / (far - near);
-  const gz::math::Matrix4d ndc(
-    2.0 * iw, 0.0, 0.0, -width * iw,
-    0.0, 2.0 * ih, 0.0, -height * ih,
-    0.0, 0.0, -2.0 * id, -(far + near) * id,
-    0.0, 0.0, 0.0, 1.0);
-  const gz::math::Matrix4d perspective(
-    fx, s, -cx, 0.0,
-    0.0, fy, -(height - cy), 0.0,
-    0.0, 0.0, near + far, near * far,
-    0.0, 0.0, -1.0, 0.0);
-  return ndc * perspective;
-}
-
-/// The frame_id of a sensor's messages.
-const std::string & frame_of(const Config & c)
-{
-  return c.frame_id.empty() ? c.name : c.frame_id;
 }
 
 }  // namespace
@@ -1060,30 +876,14 @@ public:
     }
   }
 
-  /// Whether the GPU conversion (and the qc storage) can take a sensor's rows.
+  /// Whether a sensor can be made as configured (see invalid_reason); logged if not.
   bool valid(const Config & c) const
   {
-    // Bytes per pixel of a camera's narrowest output: an rgbd_camera's rgb8 rows
-    // decide over its depth and points rows (4 and 16 bytes a pixel).
-    const int pixel_bytes = c.type == "thermal_camera" ? (c.eight_bit ? 1 : 2) :
-      c.type == "depth_camera" ? 4 : 3;
-    // The GPU conversion writes 4 bytes of a row at a time.
-    if (c.type != "lidar" && (c.width * pixel_bytes) % 4 != 0) {
-      gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": width * " << pixel_bytes
-            << " (bytes per pixel) must be a multiple of 4\n";
-      return false;
+    const std::string reason = invalid_reason(c, mode_ == "gpu", storage_);
+    if (!reason.empty()) {
+      gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": " << reason << "\n";
     }
-    // qc_buffer storage is imported into GL as a dma-buf, which takes rows of a
-    // multiple of 64 bytes.
-    const int row_bytes = c.type == "lidar" ? c.samples * 24 : c.width * pixel_bytes;
-    if (mode_ == "gpu" && storage_ == "qc" && row_bytes % 64 != 0) {
-      gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": with qc storage a row must be "
-            << "a multiple of 64 bytes (" << row_bytes << "): use a width that is a "
-            << "multiple of " << 64 / std::gcd(64, pixel_bytes)
-            << " pixels, or a multiple of 8 lidar samples\n";
-      return false;
-    }
-    return true;
+    return reason.empty();
   }
 
   // --- SDF sensors ----------------------------------------------------------
@@ -2062,7 +1862,7 @@ private:
   static geometry_msgs::msg::TransformStamped transform(const Config & c)
   {
     geometry_msgs::msg::TransformStamped t;
-    t.header.frame_id = c.parent.substr(c.parent.rfind("::") + 2);
+    t.header.frame_id = link_frame(c.parent);
     t.child_frame_id = frame_of(c);
     t.transform.translation.x = c.pose.Pos().X();
     t.transform.translation.y = c.pose.Pos().Y();
