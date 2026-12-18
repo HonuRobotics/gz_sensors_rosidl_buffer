@@ -1,0 +1,166 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 640" width="1000" height="640" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Where each output is compressed, in each mode</title>
+  <desc>In the cpu mode the frame is read back in the render thread and a worker thread encodes the CPU message. In the gpu mode the raw message stays on the GPU; with the CPU encoders a worker copies the frame to the CPU first; with the GPU encoders (cuda storage) nvJPEG encodes the images on the GPU and only the JPEG comes back, and the first stage of cloudini runs in CUDA kernels, its output comes back and is compressed with ZSTD or LZ4 on the CPU.</desc>
+  <style>
+    .card { fill: #ffffff; stroke: #d0d7de; }
+    .gpu { fill: #dafbe1; stroke: #2da44e; }
+    .cpu { fill: #f6f8fa; stroke: #8c959f; }
+    .wrk { fill: #fff8c5; stroke: #bf8700; }
+    .t { font-size: 13px; fill: #1f2328; }
+    .s { font-size: 11px; fill: #59636e; }
+    .lane { font-size: 14px; font-weight: 600; fill: #1f2328; }
+    .note { font-size: 12px; fill: #59636e; }
+    .arrow { stroke: #8c959f; stroke-width: 1.5; fill: none; marker-end: url(#a); }
+    .sep { stroke: #d0d7de; stroke-width: 1; stroke-dasharray: 4 4; }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8c959f"/>
+    </marker>
+  </defs>
+  <rect class="card" x="0.5" y="0.5" width="999" height="639" rx="10"/>
+  <rect class="gpu" x="24" y="18" width="16" height="12" rx="3"/>
+  <text class="s" x="46" y="28">GPU memory</text>
+  <rect class="cpu" x="126.0" y="18" width="16" height="12" rx="3"/>
+  <text class="s" x="148.0" y="28">CPU memory, render thread</text>
+  <rect class="wrk" x="312.0" y="18" width="16" height="12" rx="3"/>
+  <text class="s" x="334.0" y="28">CPU, a worker thread (off the render thread)</text>
+  <rect x="604.4" y="18" width="12" height="12" rx="2" fill="#2da44e"/>
+  <rect x="618.4" y="18" width="12" height="12" rx="2" fill="#6e7781"/>
+  <text class="s" x="636.4" y="28">raw frame (GPU, CPU)</text>
+  <rect x="756.4" y="20" width="8" height="8" rx="2" fill="#bf8700"/>
+  <text class="s" x="772.4" y="28">compressed (kB)</text>
+  <text class="lane" x="24" y="66">cpu mode (any GPU)</text>
+  <text class="note" x="976" y="66" text-anchor="end">read back in the render thread, as Gazebo; encoded from the same bytes</text>
+  <rect class="cpu" x="24" y="82" width="172" height="52" rx="8"/>
+  <text class="t" x="110.0" y="104" text-anchor="middle">render + read back</text>
+  <text class="s" x="110.0" y="121" text-anchor="middle">render thread</text>
+  <rect class="cpu" x="218" y="82" width="172" height="52" rx="8"/>
+  <text class="t" x="304.0" y="104" text-anchor="middle">raw message</text>
+  <text class="s" x="304.0" y="121" text-anchor="middle">CPU rosidl::Buffer</text>
+  <path class="arrow" d="M196,108.0 H216"/>
+  <rect class="wrk" x="412" y="82" width="172" height="52" rx="8"/>
+  <text class="t" x="498.0" y="104" text-anchor="middle">hand over</text>
+  <text class="s" x="498.0" y="121" text-anchor="middle">the same bytes, no copy</text>
+  <path class="arrow" d="M390,108.0 H410"/>
+  <rect class="wrk" x="606" y="82" width="172" height="52" rx="8"/>
+  <text class="t" x="692.0" y="104" text-anchor="middle">JPEG / PNG · cloudini</text>
+  <text class="s" x="692.0" y="121" text-anchor="middle">libturbojpeg · cloudini_lib</text>
+  <path class="arrow" d="M584,108.0 H604"/>
+  <rect class="cpu" x="800" y="82" width="172" height="52" rx="8"/>
+  <text class="t" x="886.0" y="104" text-anchor="middle">/compressed · /cloudini</text>
+  <text class="s" x="886.0" y="121" text-anchor="middle">published by the worker</text>
+  <path class="arrow" d="M778,108.0 H798"/>
+  <path class="arrow" d="M304.0,134 V150"/>
+  <text class="s" x="304.0" y="163" text-anchor="middle">raw subscribers: the CPU message</text>
+  <rect x="-6.0" y="-6.0" width="12" height="12" rx="2" fill="#6e7781" opacity="0">
+    <animateMotion dur="6s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.000;0.637;1" path="M110.0,108.0 H692.0"/>
+    <animate attributeName="opacity" dur="6s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.000;0.637"/>
+  </rect>
+  <rect x="-4.0" y="-4.0" width="8" height="8" rx="2" fill="#bf8700" opacity="0">
+    <animateMotion dur="6s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.637;0.850;1" path="M692.0,108.0 H886.0"/>
+    <animate attributeName="opacity" dur="6s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.637;0.850"/>
+  </rect>
+  <line class="sep" x1="24" y1="178" x2="976" y2="178"/>
+  <text class="lane" x="24" y="198">gpu mode, CPU encoders</text>
+  <text class="note" x="976" y="198" text-anchor="end">&lt;encoder&gt;cpu&lt;/encoder&gt;, the qc storage, or no nvJPEG / CUDA compiler</text>
+  <rect class="gpu" x="24" y="214" width="172" height="52" rx="8"/>
+  <text class="t" x="110.0" y="236" text-anchor="middle">render + convert</text>
+  <text class="s" x="110.0" y="253" text-anchor="middle">GL shader, render thread</text>
+  <rect class="gpu" x="218" y="214" width="172" height="52" rx="8"/>
+  <text class="t" x="304.0" y="236" text-anchor="middle">raw message</text>
+  <text class="s" x="304.0" y="253" text-anchor="middle">cuda_buffer / qc_buffer</text>
+  <path class="arrow" d="M196,240.0 H216"/>
+  <rect class="wrk" x="412" y="214" width="172" height="52" rx="8"/>
+  <text class="t" x="498.0" y="236" text-anchor="middle">copy to the CPU</text>
+  <text class="s" x="498.0" y="253" text-anchor="middle">pinned buffer, own stream</text>
+  <path class="arrow" d="M390,240.0 H410"/>
+  <rect class="wrk" x="606" y="214" width="172" height="52" rx="8"/>
+  <text class="t" x="692.0" y="236" text-anchor="middle">JPEG / PNG · cloudini</text>
+  <text class="s" x="692.0" y="253" text-anchor="middle">libturbojpeg · cloudini_lib</text>
+  <path class="arrow" d="M584,240.0 H604"/>
+  <rect class="cpu" x="800" y="214" width="172" height="52" rx="8"/>
+  <text class="t" x="886.0" y="236" text-anchor="middle">/compressed · /cloudini</text>
+  <text class="s" x="886.0" y="253" text-anchor="middle">published by the worker</text>
+  <path class="arrow" d="M778,240.0 H798"/>
+  <path class="arrow" d="M304.0,266 V282"/>
+  <text class="s" x="304.0" y="295" text-anchor="middle">raw subscribers: on the GPU, no copy</text>
+  <rect x="-6.0" y="-6.0" width="12" height="12" rx="2" fill="#2da44e" opacity="0">
+    <animateMotion dur="6s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.000;0.425;1" path="M110.0,240.0 H498.0"/>
+    <animate attributeName="opacity" dur="6s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.000;0.425"/>
+  </rect>
+  <rect x="-6.0" y="-6.0" width="12" height="12" rx="2" fill="#6e7781" opacity="0">
+    <animateMotion dur="6s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.425;0.637;1" path="M498.0,240.0 H692.0"/>
+    <animate attributeName="opacity" dur="6s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.425;0.637"/>
+  </rect>
+  <rect x="-4.0" y="-4.0" width="8" height="8" rx="2" fill="#bf8700" opacity="0">
+    <animateMotion dur="6s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.637;0.850;1" path="M692.0,240.0 H886.0"/>
+    <animate attributeName="opacity" dur="6s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.637;0.850"/>
+  </rect>
+  <line class="sep" x1="24" y1="310" x2="976" y2="310"/>
+  <text class="lane" x="24" y="330">gpu mode, cuda, images (default)</text>
+  <text class="note" x="976" y="330" text-anchor="end">JPEG of rgb8 and mono8; PNG, mono16 and the labels map stay on the CPU</text>
+  <rect class="gpu" x="24" y="346" width="172" height="52" rx="8"/>
+  <text class="t" x="110.0" y="368" text-anchor="middle">render + convert</text>
+  <text class="s" x="110.0" y="385" text-anchor="middle">GL shader, render thread</text>
+  <rect class="gpu" x="218" y="346" width="172" height="52" rx="8"/>
+  <text class="t" x="304.0" y="368" text-anchor="middle">raw message</text>
+  <text class="s" x="304.0" y="385" text-anchor="middle">cuda_buffer</text>
+  <path class="arrow" d="M196,372.0 H216"/>
+  <rect class="gpu" x="412" y="346" width="172" height="52" rx="8"/>
+  <text class="t" x="498.0" y="368" text-anchor="middle">nvJPEG</text>
+  <text class="s" x="498.0" y="385" text-anchor="middle">NVJPG engine or CUDA</text>
+  <path class="arrow" d="M390,372.0 H410"/>
+  <rect class="wrk" x="606" y="346" width="172" height="52" rx="8"/>
+  <text class="t" x="692.0" y="368" text-anchor="middle">JPEG to the CPU</text>
+  <text class="s" x="692.0" y="385" text-anchor="middle">tens of kB, not the frame</text>
+  <path class="arrow" d="M584,372.0 H604"/>
+  <rect class="cpu" x="800" y="346" width="172" height="52" rx="8"/>
+  <text class="t" x="886.0" y="368" text-anchor="middle">/compressed</text>
+  <text class="s" x="886.0" y="385" text-anchor="middle">published by the worker</text>
+  <path class="arrow" d="M778,372.0 H798"/>
+  <path class="arrow" d="M304.0,398 V414"/>
+  <text class="s" x="304.0" y="427" text-anchor="middle">raw subscribers: on the GPU, no copy</text>
+  <rect x="-6.0" y="-6.0" width="12" height="12" rx="2" fill="#2da44e" opacity="0">
+    <animateMotion dur="6s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.000;0.425;1" path="M110.0,372.0 H498.0"/>
+    <animate attributeName="opacity" dur="6s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.000;0.425"/>
+  </rect>
+  <rect x="-4.0" y="-4.0" width="8" height="8" rx="2" fill="#bf8700" opacity="0">
+    <animateMotion dur="6s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.425;0.850;1" path="M498.0,372.0 H886.0"/>
+    <animate attributeName="opacity" dur="6s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.425;0.850"/>
+  </rect>
+  <line class="sep" x1="24" y1="442" x2="976" y2="442"/>
+  <text class="lane" x="24" y="462">gpu mode, cuda, point clouds (default)</text>
+  <text class="note" x="976" y="462" text-anchor="end">stage 1 of cloudini on the GPU, stage 2 (ZSTD / LZ4) on the CPU</text>
+  <rect class="gpu" x="24" y="478" width="172" height="52" rx="8"/>
+  <text class="t" x="110.0" y="500" text-anchor="middle">render + convert</text>
+  <text class="s" x="110.0" y="517" text-anchor="middle">GL shader, render thread</text>
+  <rect class="gpu" x="218" y="478" width="172" height="52" rx="8"/>
+  <text class="t" x="304.0" y="500" text-anchor="middle">raw message</text>
+  <text class="s" x="304.0" y="517" text-anchor="middle">cuda_buffer</text>
+  <path class="arrow" d="M196,504.0 H216"/>
+  <rect class="gpu" x="412" y="478" width="172" height="52" rx="8"/>
+  <text class="t" x="498.0" y="500" text-anchor="middle">cloudini stage 1</text>
+  <text class="s" x="498.0" y="517" text-anchor="middle">quantize, delta, varints</text>
+  <path class="arrow" d="M390,504.0 H410"/>
+  <rect class="wrk" x="606" y="478" width="172" height="52" rx="8"/>
+  <text class="t" x="692.0" y="500" text-anchor="middle">ZSTD / LZ4</text>
+  <text class="s" x="692.0" y="517" text-anchor="middle">15 to 65 % of the cloud back</text>
+  <path class="arrow" d="M584,504.0 H604"/>
+  <rect class="cpu" x="800" y="478" width="172" height="52" rx="8"/>
+  <text class="t" x="886.0" y="500" text-anchor="middle">/cloudini</text>
+  <text class="s" x="886.0" y="517" text-anchor="middle">published by the worker</text>
+  <path class="arrow" d="M778,504.0 H798"/>
+  <path class="arrow" d="M304.0,530 V546"/>
+  <text class="s" x="304.0" y="559" text-anchor="middle">raw subscribers: on the GPU, no copy</text>
+  <rect x="-6.0" y="-6.0" width="12" height="12" rx="2" fill="#2da44e" opacity="0">
+    <animateMotion dur="6s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.000;0.425;1" path="M110.0,504.0 H498.0"/>
+    <animate attributeName="opacity" dur="6s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.000;0.425"/>
+  </rect>
+  <rect x="-4.0" y="-4.0" width="8" height="8" rx="2" fill="#bf8700" opacity="0">
+    <animateMotion dur="6s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.425;0.850;1" path="M498.0,504.0 H886.0"/>
+    <animate attributeName="opacity" dur="6s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.425;0.850"/>
+  </rect>
+  <text class="note" x="24" y="584">Nothing is encoded, copied or queued without a subscriber on &lt;topic&gt;/compressed or &lt;cloud&gt;/cloudini. The render thread only hands the frame to the</text>
+  <text class="note" x="24" y="601">worker pool (5 to 25 us); per output one frame waits at most and a newer one replaces it. Subscribers decode with compressed_image_transport / cloudini_ros.</text>
+</svg>
