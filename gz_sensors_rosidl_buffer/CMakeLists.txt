@@ -127,6 +127,9 @@ if(GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
 endif()
 
+# The gpu mode's check of its conversions against the CPU: what of it needs no GPU.
+target_sources(${PROJECT_NAME}-system PRIVATE src/rendering/first_frame_check.cpp)
+
 install(TARGETS ${PROJECT_NAME}-system LIBRARY DESTINATION lib)
 
 if(BUILD_TESTING)
@@ -212,6 +215,9 @@ int main() {point_cloud_transport::PointCloudCodec codec; return &codec == nullp
       target_link_libraries(${_test} point_cloud_transport::point_cloud_transport)
     endif()
   endforeach()
+  ament_add_gtest(test_first_frame_check test/rendering/test_first_frame_check.cpp
+    src/rendering/first_frame_check.cpp)
+  target_include_directories(test_first_frame_check PRIVATE src)
 endif()
 ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/${PROJECT_NAME}.dsv.in")
 ament_package()

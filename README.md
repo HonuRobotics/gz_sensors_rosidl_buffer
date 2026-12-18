@@ -664,6 +664,13 @@ read back of the same frame:
 [gz_sensors_rosidl_buffer] camera kind 0: first message (cuda storage): 0 of 2764800 bytes differ from the CPU readback
 ```
 
+A count other than 0 is logged as a warning: the GPU conversion and the CPU disagree on
+that frame. The check also finds the order of the rows of each texture, from a frame that
+is not the same upside down: a sensor whose first frames are (a lidar or a depth camera with
+nothing in range, a thermal camera that sees the ambient temperature only) is checked, and
+read back to the CPU, until a frame tells it, for 300 frames at most (then it takes the
+texture's order, with a warning).
+
 The check compares the GPU conversion with a CPU read back of the same render, so it
 cannot see a frame rendered wrong. One such case: Gazebo's own RGB-D camera has a black
 first color frame, because it asks for the colors between the depth camera's PreRender and

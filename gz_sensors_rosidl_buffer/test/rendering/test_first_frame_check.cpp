@@ -1,0 +1,277 @@
+// Copyright 2026 Honu Robotics
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// The gpu mode's check against the CPU readback, without a GPU: how two messages are
+// compared, the row order a frame tells, and the wait for a frame that tells it.
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <vector>
+
+#include "rendering/first_frame_check.hpp"
+
+using gz_sensors_rosidl_buffer::mismatches;
+using gz_sensors_rosidl_buffer::row_order;
+using gz_sensors_rosidl_buffer::RowOrder;
+using gz_sensors_rosidl_buffer::RowOrderCheck;
+
+namespace
+{
+
+using Bytes = std::vector<uint8_t>;
+
+Bytes floats(const std::vector<float> & values)
+{
+  Bytes out(values.size() * sizeof(float));
+  std::memcpy(out.data(), values.data(), out.size());
+  return out;
+}
+
+/// An image of `rows` rows of `width` bytes, each row filled with its value of `values`.
+Bytes image(const std::vector<uint8_t> & values, size_t width = 4)
+{
+  Bytes out;
+  for (const uint8_t v : values) {
+    out.insert(out.end(), width, v);
+  }
+  return out;
+}
+
+Bytes reversed_rows(const Bytes & in, size_t width = 4)
+{
+  Bytes out;
+  for (size_t row = in.size() / width; row-- > 0; ) {
+    out.insert(out.end(), in.begin() + row * width, in.begin() + (row + 1) * width);
+  }
+  return out;
+}
+
+const float kInf = std::numeric_limits<float>::infinity();
+const float kNaN = std::numeric_limits<float>::quiet_NaN();
+
+}  // namespace
+
+TEST(Mismatches, CountsTheBytesThatDiffer)
+{
+  EXPECT_EQ(0u, mismatches({}, {}));
+  EXPECT_EQ(0u, mismatches({1, 2, 3}, {1, 2, 3}));
+  EXPECT_EQ(1u, mismatches({1, 2, 3}, {1, 2, 4}));
+  EXPECT_EQ(3u, mismatches({1, 2, 3}, {3, 1, 2}));
+  // Bytes are exact: the tolerance is of floats.
+  EXPECT_EQ(1u, mismatches({100}, {101}, false, 0.5f));
+}
+
+TEST(Mismatches, BuffersOfDifferentSizesDifferInEverything)
+{
+  EXPECT_EQ(5u, mismatches({1, 2, 3}, {1, 2, 3, 4, 5}));
+  EXPECT_EQ(5u, mismatches({1, 2, 3, 4, 5}, {1, 2, 3}));
+  // What a failed read back of the conversion gives: nothing.
+  EXPECT_EQ(4u, mismatches({}, {1, 2, 3, 4}));
+  EXPECT_EQ(8u, mismatches(floats({1.0f}), floats({1.0f, 2.0f}), true, 1e-5f));
+}
+
+TEST(Mismatches, FloatsWithinTheRelativeTolerance)
+{
+  const float tol = 1e-5f;
+  EXPECT_EQ(0u, mismatches(floats({1.0f, -2.5f, 0.0f}), floats({1.0f, -2.5f, 0.0f}), true, tol));
+  // Relative to the value, from 1 up: 1000 +- 0.01 (the tolerance times 1000).
+  EXPECT_EQ(0u, mismatches(floats({1000.0f}), floats({1000.005f}), true, tol));
+  EXPECT_EQ(1u, mismatches(floats({1000.0f}), floats({1000.02f}), true, tol));
+  // Below 1 it is absolute: 1e-5.
+  EXPECT_EQ(0u, mismatches(floats({0.001f}), floats({0.001005f}), true, tol));
+  EXPECT_EQ(1u, mismatches(floats({0.001f}), floats({0.00102f}), true, tol));
+  EXPECT_EQ(0u, mismatches(floats({0.0f}), floats({-0.0f}), true, tol));
+  // Elements, not bytes: a float that differs in two of its bytes (2: 0x40000000, -7:
+  // 0xc0e00000) is one.
+  EXPECT_EQ(1u, mismatches(floats({1.0f, 2.0f}), floats({1.0f, -7.0f}), true, tol));
+  EXPECT_EQ(2u, mismatches(floats({1.0f, 2.0f}), floats({1.0f, -7.0f})));
+  // Without tolerance only the same value matches.
+  EXPECT_EQ(1u, mismatches(floats({1.0f}), floats({1.0000001f}), true));
+  EXPECT_EQ(0u, mismatches(floats({1.0f}), floats({1.0f}), true));
+}
+
+TEST(Mismatches, NotFiniteFloatsMustBeTheSame)
+{
+  const float tol = 1e-5f;
+  EXPECT_EQ(0u, mismatches(floats({kInf, -kInf, kNaN}), floats({kInf, -kInf, kNaN}), true, tol));
+  EXPECT_EQ(1u, mismatches(floats({kInf}), floats({-kInf}), true, tol));
+  EXPECT_EQ(1u, mismatches(floats({kInf}), floats({3.0e38f}), true, tol));
+  EXPECT_EQ(1u, mismatches(floats({30.0f}), floats({kInf}), true, tol));
+  EXPECT_EQ(1u, mismatches(floats({kNaN}), floats({0.0f}), true, tol));
+  EXPECT_EQ(1u, mismatches(floats({kInf}), floats({kNaN}), true, tol));
+  // Any NaN is a NaN, whatever its bits (the GPU's and the CPU's can differ).
+  uint32_t bits = 0x7fc00001u;
+  float other_nan;
+  std::memcpy(&other_nan, &bits, sizeof(other_nan));
+  EXPECT_EQ(0u, mismatches(floats({kNaN}), floats({other_nan}), true, tol));
+  EXPECT_EQ(0u, mismatches(floats({kNaN}), floats({-kNaN}), true, tol));
+}
+
+TEST(Mismatches, BytesAfterTheLastWholeFloatAreNotCompared)
+{
+  Bytes a = floats({1.0f}), b = floats({1.0f});
+  a.push_back(1);
+  b.push_back(2);
+  EXPECT_EQ(0u, mismatches(a, b, true, 1e-5f));
+  EXPECT_EQ(1u, mismatches(a, b));
+}
+
+TEST(RowOrder, TheConversionWithFewerMismatchesTellsIt)
+{
+  EXPECT_EQ(RowOrder::kAsIs, row_order(0, 100));
+  EXPECT_EQ(RowOrder::kFlipped, row_order(100, 0));
+  // Neither is exact (a lidar's noise, rounded differently by the GPU): the nearer one.
+  EXPECT_EQ(RowOrder::kAsIs, row_order(3, 900));
+  EXPECT_EQ(RowOrder::kFlipped, row_order(900, 3));
+  EXPECT_EQ(RowOrder::kFlipped, row_order(2, 1));
+}
+
+TEST(RowOrder, ATieTellsNothing)
+{
+  EXPECT_EQ(RowOrder::kUndecided, row_order(0, 0));      // the same upside down
+  EXPECT_EQ(RowOrder::kUndecided, row_order(7, 7));
+  EXPECT_EQ(RowOrder::kUndecided, row_order(480, 480));  // e.g. nothing could be read
+}
+
+TEST(RowOrder, OfImagesAsThePluginComparesThem)
+{
+  // What the GPU converts: the texture's rows in order (as_is) and reversed (flipped),
+  // against the CPU's message.
+  auto order = [](const Bytes & texture, const Bytes & cpu) {
+      return row_order(mismatches(texture, cpu), mismatches(reversed_rows(texture), cpu));
+    };
+  const Bytes cpu = image({10, 20, 30});
+  EXPECT_EQ(RowOrder::kAsIs, order(cpu, cpu));
+  EXPECT_EQ(RowOrder::kFlipped, order(reversed_rows(cpu), cpu));
+  // The same upside down: uniform, or symmetric.
+  EXPECT_EQ(RowOrder::kUndecided, order(image({5, 5, 5}), image({5, 5, 5})));
+  EXPECT_EQ(RowOrder::kUndecided, order(image({1, 9, 1}), image({1, 9, 1})));
+  // A lidar with no return: every range +inf, in both orders.
+  const Bytes sky = floats({kInf, kInf, kInf, kInf});
+  EXPECT_EQ(RowOrder::kUndecided,
+    row_order(mismatches(sky, sky, true, 1e-5f),
+    mismatches(reversed_rows(sky), sky, true, 1e-5f)));
+  // One return is enough.
+  const Bytes hit = floats({kInf, 4.2f, kInf, kInf});
+  EXPECT_EQ(RowOrder::kFlipped,
+    row_order(mismatches(reversed_rows(hit), hit, true, 1e-5f),
+    mismatches(hit, hit, true, 1e-5f)));
+}
+
+TEST(RowOrderCheck, StartsUndecided)
+{
+  const RowOrderCheck check;
+  EXPECT_FALSE(check.decided());
+  EXPECT_EQ(RowOrder::kUndecided, check.order());
+  EXPECT_FALSE(check.flipped());  // what is converted meanwhile
+  EXPECT_EQ(0, check.frames());
+  EXPECT_FALSE(check.without_evidence());
+  EXPECT_EQ(0u, check.mismatches());
+}
+
+TEST(RowOrderCheck, TheFirstFrameDecidesWhenItTells)
+{
+  RowOrderCheck as_is;
+  EXPECT_EQ(RowOrder::kAsIs, as_is.add(0, 5000));
+  EXPECT_TRUE(as_is.decided());
+  EXPECT_FALSE(as_is.flipped());
+  EXPECT_EQ(1, as_is.frames());
+  EXPECT_EQ(0u, as_is.mismatches());
+  EXPECT_FALSE(as_is.without_evidence());
+
+  RowOrderCheck flipped;
+  EXPECT_EQ(RowOrder::kFlipped, flipped.add(5000, 12));
+  EXPECT_TRUE(flipped.decided());
+  EXPECT_TRUE(flipped.flipped());
+  EXPECT_EQ(1, flipped.frames());
+  EXPECT_EQ(12u, flipped.mismatches());  // of the order taken: the caller warns
+  EXPECT_FALSE(flipped.without_evidence());
+}
+
+TEST(RowOrderCheck, WaitsForAFrameThatTells)
+{
+  RowOrderCheck check;
+  for (int frame = 1; frame <= 40; ++frame) {
+    EXPECT_EQ(RowOrder::kUndecided, check.add(0, 0));
+    EXPECT_FALSE(check.decided());
+    EXPECT_FALSE(check.flipped());
+    EXPECT_EQ(frame, check.frames());
+  }
+  // Something comes into view.
+  EXPECT_EQ(RowOrder::kFlipped, check.add(640, 0));
+  EXPECT_TRUE(check.flipped());
+  EXPECT_EQ(41, check.frames());
+  EXPECT_EQ(0u, check.mismatches());
+  EXPECT_FALSE(check.without_evidence());
+}
+
+TEST(RowOrderCheck, TheDecisionIsForGood)
+{
+  RowOrderCheck check;
+  check.add(640, 0);
+  // Later frames (there are none: the plugin stops comparing) would not change it.
+  EXPECT_EQ(RowOrder::kFlipped, check.add(0, 640));
+  EXPECT_EQ(RowOrder::kFlipped, check.add(0, 0));
+  EXPECT_TRUE(check.flipped());
+  EXPECT_EQ(1, check.frames());
+  EXPECT_EQ(0u, check.mismatches());
+}
+
+TEST(RowOrderCheck, SettlesWithoutEvidenceAfterTheMostFrames)
+{
+  RowOrderCheck check;
+  for (int frame = 1; frame < RowOrderCheck::kMaxFrames; ++frame) {
+    ASSERT_EQ(RowOrder::kUndecided, check.add(0, 0)) << frame;
+  }
+  EXPECT_FALSE(check.without_evidence());
+  // The scene never told: the texture's order, so that the CPU readback can stop.
+  EXPECT_EQ(RowOrder::kAsIs, check.add(0, 0));
+  EXPECT_TRUE(check.decided());
+  EXPECT_FALSE(check.flipped());
+  EXPECT_TRUE(check.without_evidence());
+  EXPECT_EQ(RowOrderCheck::kMaxFrames, check.frames());
+  EXPECT_EQ(0u, check.mismatches());
+  // For good too.
+  EXPECT_EQ(RowOrder::kAsIs, check.add(640, 0));
+  EXPECT_TRUE(check.without_evidence());
+  EXPECT_EQ(RowOrderCheck::kMaxFrames, check.frames());
+}
+
+TEST(RowOrderCheck, TheLastFrameCanStillTell)
+{
+  RowOrderCheck check;
+  for (int frame = 1; frame < RowOrderCheck::kMaxFrames; ++frame) {
+    check.add(0, 0);
+  }
+  EXPECT_EQ(RowOrder::kFlipped, check.add(640, 0));
+  EXPECT_FALSE(check.without_evidence());
+  EXPECT_EQ(RowOrderCheck::kMaxFrames, check.frames());
+}
+
+TEST(RowOrderCheck, ATieOfMismatchesSettlesWithTheirCount)
+{
+  // Neither order matches, equally (a conversion that is wrong, or that could not be read
+  // back): no evidence either, and the count is kept for the warning.
+  RowOrderCheck check;
+  for (int frame = 1; frame < RowOrderCheck::kMaxFrames; ++frame) {
+    ASSERT_EQ(RowOrder::kUndecided, check.add(921600, 921600));
+    EXPECT_EQ(0u, check.mismatches());
+  }
+  EXPECT_EQ(RowOrder::kAsIs, check.add(921600, 921600));
+  EXPECT_TRUE(check.without_evidence());
+  EXPECT_EQ(921600u, check.mismatches());
+}
