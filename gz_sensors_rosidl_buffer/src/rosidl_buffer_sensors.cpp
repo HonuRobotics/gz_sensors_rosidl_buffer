@@ -242,7 +242,7 @@
 // the message it published (one frame waiting per output; a newer one replaces it).
 // Encoders (<encoder>): in the gpu mode with cuda storage, auto takes nvJPEG for the JPEGs
 // (builds with CUDA::nvjpeg): it encodes the cuda buffer in place and only the JPEG comes
-// back to the CPU (Jetson: the NVJPG hardware engine). Otherwise, and for PNG, the CPU
+// back to the CPU (an integrated GPU: its NVJPG hardware engine). Otherwise, and for PNG, the CPU
 // encoders, which in the gpu mode copy the frame from the GPU, in the worker thread. gpu
 // asks for nvJPEG (a warning and the CPU without it), cpu for the CPU.
 // See compression.hpp, image_encoders.hpp and nvjpeg_encoder.cpp.

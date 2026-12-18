@@ -96,7 +96,7 @@ CloudiniGpuEncoder::CloudiniGpuEncoder(const CloudiniSettings & settings, Output
   cudaDeviceProp prop{};
   check(cudaGetDevice(&device), "cudaGetDevice");
   check(cudaGetDeviceProperties(&prop, device), "cudaGetDeviceProperties");
-  // An integrated GPU (Jetson) shares the memory: it writes stage 1 where the CPU reads it.
+  // An integrated GPU shares the memory: it writes stage 1 where the CPU reads it.
   mapped_ = prop.canMapHostMemory &&
     (output == Output::kMapped || (output == Output::kAuto && prop.integrated));
   check(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking), "cudaStreamCreate");

@@ -33,7 +33,7 @@
 //     DeltaVarint sections                    -> the resolutions and the chunks' sizes
 //                                                 (one wait); the chunks' bytes: written in
 //                                                 mapped host memory by an integrated GPU
-//                                                 (Jetson), else copied back (overlapping)
+//                                                 (integrated GPU), else copied back (overlapping)
 //                                                 ZSTD level 1 / LZ4 per chunk, cloudini's
 //                                                 YAML header (EncodeHeader)
 //
@@ -68,8 +68,8 @@ namespace gz_sensors_rosidl_buffer
 class CloudiniGpuEncoder
 {
 public:
-  /// Where stage 1 is written: kAuto, mapped host memory on an integrated GPU (Jetson:
-  /// the same memory, no copy) and device memory copied back on a discrete one.
+  /// Where stage 1 is written: kAuto, mapped host memory on an integrated GPU (the
+  /// same memory, no copy) and device memory copied back on a discrete one.
   enum class Output {kAuto, kMapped, kCopied};
 
   /// Creates its CUDA stream (non-blocking) on the current device.

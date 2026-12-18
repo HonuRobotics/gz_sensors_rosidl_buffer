@@ -120,7 +120,7 @@ if(cuda_buffer_FOUND)
   target_compile_definitions(${PROJECT_NAME}-compression PRIVATE
     GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
   target_link_libraries(${PROJECT_NAME}-compression PUBLIC cuda_buffer::cuda_buffer CUDA::cudart)
-  # The GPU JPEG encoder (nvJPEG, in the CUDA toolkit and in JetPack), optional.
+  # The GPU JPEG encoder (nvJPEG, in the CUDA toolkit), optional.
   option(GZ_SENSORS_ROSIDL_BUFFER_WITH_NVJPEG "nvJPEG for the compressed images" ON)
   if(GZ_SENSORS_ROSIDL_BUFFER_WITH_NVJPEG AND TARGET CUDA::nvjpeg)
     target_sources(${PROJECT_NAME}-compression PRIVATE src/nvjpeg_encoder.cpp)
@@ -133,7 +133,7 @@ if(cuda_buffer_FOUND)
 endif()
 # The GPU cloudini encoder (CUDA kernels, stage 2 with libzstd / liblz4 on the CPU): with
 # cuda_buffer and a CUDA compiler. CMAKE_CUDA_ARCHITECTURES defaults to every major
-# architecture of the toolkit (Jetson Thor: 110); pass e.g. 86 to build faster.
+# architecture of the toolkit (including 110); pass e.g. 86 to build faster.
 set(_cloudini_gpu FALSE)
 if(cuda_buffer_FOUND)
   # The nvcc of the toolkit found above (also when it is not in PATH), unless CUDACXX or

@@ -455,7 +455,7 @@ TEST(CloudiniGpuEncoder, RgbdAndDepthCamera)
 
 // Every type but FLOAT64 (left to the CPU encoder); the reflectance's resolution is refined
 // to 0.01 (the gcd path of RefineResolutionsToData).
-// Stage 1 written in mapped host memory (as on a Jetson) or copied back from the device
+// Stage 1 written in mapped host memory (as on an integrated GPU) or copied back from the device
 // (as on a discrete GPU): the same.
 TEST(CloudiniGpuEncoder, MappedOrCopied)
 {

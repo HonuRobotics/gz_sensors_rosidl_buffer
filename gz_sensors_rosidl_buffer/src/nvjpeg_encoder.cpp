@@ -33,9 +33,9 @@
 // grayscale JPEG (NVJPEG_CSS_GRAY, its only plane is the image). mono16 and PNG stay on the
 // CPU (nvJPEG only writes 8-bit JPEG).
 //
-// Backends: rgb8 uses the hardware JPEG engine (NVJPEG_ENC_BACKEND_HARDWARE: NVJPG on Jetson
-// Thor, which leaves the GPU's SMs to rendering) where nvJPEG has it, else the CUDA backend
-// (desktop GPUs); grayscale is CUDA only. The environment variable
+// Backends: rgb8 uses the hardware JPEG engine (NVJPEG_ENC_BACKEND_HARDWARE: NVJPG on an
+// integrated GPU, which leaves the GPU's SMs to rendering) where nvJPEG has it, else the
+// CUDA backend (desktop GPUs); grayscale is CUDA only. The environment variable
 // GZ_SENSORS_ROSIDL_BUFFER_NVJPEG_BACKEND=gpu|hardware forces one (for measurements). If the
 // hardware engine refuses a frame, the encoder switches to the CUDA backend once, logged.
 //

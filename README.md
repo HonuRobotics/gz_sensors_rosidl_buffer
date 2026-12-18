@@ -247,8 +247,8 @@ tell them apart:
 - **GPU, nvJPEG** (NVIDIA; built when the plugin has `cuda_buffer` and the CUDA toolkit's
   nvJPEG, `CUDA::nvjpeg`; `-DGZ_SENSORS_ROSIDL_BUFFER_WITH_NVJPEG=OFF` leaves it out): JPEG
   of `rgb8` and `mono8` from the frame where the `gpu` mode left it, in the `cuda_buffer`.
-  Only the JPEG (tens of kB) comes back to the CPU, not the frame. On a Jetson (Thor) the
-  color images go to the NVJPG hardware engine, which leaves the GPU to rendering; on
+  Only the JPEG (tens of kB) comes back to the CPU, not the frame. On a GPU with a hardware JPEG
+  engine (NVJPG) the color images go to it, which leaves the GPU to rendering; on
   desktop GPUs (no such engine) nvJPEG's CUDA backend encodes them. PNG and `mono16` have
   no GPU encoder.
 
@@ -266,10 +266,10 @@ the environment forces nvJPEG's backend, to compare them.
 
 nvJPEG writes the same files (PSNR 52.7 to 52.9 dB on the example camera, as the CPU's
 52.5) and takes the encoding off the CPU: for a 1280 x 720 frame a worker thread spends about
-0.2 ms instead of 1.4 ms on the workstation, 0.2 to 0.4 ms instead of 8 ms on the Jetson Thor,
+0.2 ms instead of 1.4 ms on the workstation, 0.2 to 0.4 ms instead of 8 ms on the embedded board,
 and the frame (2.7 MB) is no longer copied to the CPU (see
 [Compression: measurements](#compression-measurements)).
-On the Thor the NVJPG engine's latency is a little higher than the CUDA backend's, but it
+On the embedded board the NVJPG engine's latency is a little higher than the CUDA backend's, but it
 leaves the GPU to rendering and inference; `GZ_SENSORS_ROSIDL_BUFFER_NVJPEG_BACKEND=gpu`
 chooses the other.
 
@@ -295,7 +295,7 @@ The example world's images with a compressed subscriber each (`format` jpeg, the
 encode time per frame in a worker; decoded by `compressed_image_transport` and compared
 with the raw frame of the same stamp):
 
-| Topic | Size | Encoded | Ratio | PSNR | i7-12700K | Jetson Thor |
+| Topic | Size | Encoded | Ratio | PSNR | i7-12700K | Embedded board |
 |---|---|---|---|---|---|---|
 | `/camera/image` | 1280 x 720 `rgb8` | JPEG, 35 kB | 1:77 | 52.5 dB | 1.4 ms | 8.0 ms |
 | `/rgbd/image` | 640 x 480 `rgb8` | JPEG, 18 kB | 1:49 | 47.3 dB | 0.54 ms | 2.7 ms |
@@ -308,12 +308,12 @@ with the raw frame of the same stamp):
 The boxes' one-pixel green lines are what JPEG's half-resolution color (4:2:0, as the
 transport) loses most; use `<format>png</format>` where every pixel matters. In the `gpu`
 mode each frame is first copied from the GPU, in the worker: 0.3 to 0.8 ms on the RTX 3080
-(the 1280 x 720 frame 0.7 ms), 0.6 to 2.7 ms on the Thor. In the render thread a frame costs
+(the 1280 x 720 frame 0.7 ms), 0.6 to 2.7 ms on the embedded board. In the render thread a frame costs
 5 to 25 us (handing it to the pool); without compressed subscribers the real time factor is
 that of the plugin without compression (the same within the run-to-run noise of +-0.03,
 `cpu` and `gpu` modes, both machines). The encoding runs on the other cores: these 7 compressed
 images at 30 Hz (thermal 5 Hz) take about a quarter of a core on the i7-12700K and one core
-on the Thor (at its default CPU clocks), at a real time factor of 1.
+on the embedded board (at its default CPU clocks), at a real time factor of 1.
 
 ### Compressed point clouds (cloudini)
 
@@ -383,7 +383,7 @@ Per frame, in the example world with `/cloudini` subscribers only (gpu mode, `cu
 encoder's CPU time = its worker thread's, compression and publishing included; latency =
 the frame handed to the worker to the compressed message published):
 
-| Cloud | `nonfinite` | Encoder | i7-12700K + RTX 3080: CPU / latency | Jetson Thor: CPU / latency | Read back |
+| Cloud | `nonfinite` | Encoder | i7-12700K + RTX 3080: CPU / latency | Embedded board: CPU / latency | Read back |
 |---|---|---|---|---|---|
 | `/rgbd/points` 640 x 480 | `keep` | cpu | 7.5 ms / 8.4 ms | 12.2 ms / 15.7 ms | 4800 KB |
 | | | gpu | 2.7 ms / 3.7 ms | 5.9 ms / 9.7 ms | 2970 KB |
@@ -400,10 +400,10 @@ the frame handed to the worker to the compressed message published):
 
 The CPU time left is mostly ZSTD and publishing (the `keep` clouds' raw chunks are the
 slowest to compress). Real time factor with these subscribers, gpu mode: 0.676 (cpu) and
-0.696 (gpu) on the workstation, 0.421 and 0.452 on the Thor, with `keep`; 0.690 and
+0.696 (gpu) on the workstation, 0.421 and 0.452 on the embedded board, with `keep`; 0.690 and
 0.709, 0.430 and 0.452 with `nan` (0.718 and 0.447 without subscribers: the example is
 bound by rendering). The GPU encoder's work is a few kernels per cloud (0.3 to 1.3 ms of
-GPU time for a 640 x 480 cloud) and one wait; on a Jetson its output is written in mapped
+GPU time for a 640 x 480 cloud) and one wait; on an integrated GPU its output is written in mapped
 host memory, nothing is copied (on a discrete GPU the chunks are copied back while the
 first ones are being compressed). The depth camera's cloud waits for the RGB-D camera's on
 the GPU (they are encoded at the same time), hence its longer latency.
@@ -416,11 +416,11 @@ of a kind and in the example world. One subscriber process takes either the raw 
 never both: with compressed subscribers only, the raw messages are not published. The
 "Encoder" column is `<encoder>cpu</encoder>` (CPU: libturbojpeg, `cloudini_lib`) or the
 default `auto` (GPU: nvJPEG and the clouds' first stage on the GPU; nvJPEG's CUDA backend on
-the workstation, the NVJPG engine on the Thor unless the row says otherwise); `nan` is
+the workstation, the NVJPG engine on the embedded board unless the row says otherwise); `nan` is
 `<nonfinite>nan</nonfinite>` (the default is `keep`).
 
-Each cell is **workstation / Jetson Thor**: an i7-12700K with an RTX 3080, and a Jetson Thor
-(JetPack 7, its default clocks, the plugin in a container). Release builds, gz-sim
+Each cell is **workstation / embedded board**: an i7-12700K with an RTX 3080, and an embedded ARM
+board with an integrated NVIDIA GPU (its default clocks, the plugin in a container). Release builds, gz-sim
 11.0.0~pre3, Fast DDS with its default configuration, server only with headless rendering,
 the physics at 1 ms and as fast as it goes up to real time. Means of 2 runs of 25 s after
 15 to 18 s of warm-up; the real time factor of the two runs is within 0.03, every subscriber
@@ -537,7 +537,7 @@ What the numbers say:
   6.9 MB/s to 1.6 (`keep`) or 0.2 MB/s (`nan`); the whole example world from 400 MB/s to
   22 or 5.3 MB/s. The synthetic scenes see a lot of sky, which `keep` stores raw.
 - **Real time factor.** In the `gpu` mode compressing does not change it (the same as with
-  the raw topics within 0.02; with 4 RGB-D cameras on the Thor the GPU encoders, which share
+  the raw topics within 0.02; with 4 RGB-D cameras on the embedded board the GPU encoders, which share
   the GPU with the rendering, cost 0.02 to 0.05): the encoders run in other threads, and with
   4 or more cameras the rendering is the limit (the raw topics alone are already at
   0.89 / 0.66 with 4 cameras, 0.62 / 0.37 with 16). In the `cpu` mode subscribing to the
@@ -545,27 +545,27 @@ What the numbers say:
   on the workstation, 0.63 against 0.54 with 4 RGB-D cameras): the render thread no longer
   publishes the raw messages through DDS, a worker publishes a small one.
 - **CPU.** The CPU encoder of the images costs about 1.4 ms of a core per 720p frame on the
-  workstation and 8 ms on the Thor's ARM cores: with 16 cameras Gazebo uses 1.0 cores instead
-  of 0.63 (workstation) and 2.3 instead of 0.96 (Thor). With nvJPEG compressing costs about
+  workstation and 8 ms on the embedded board's ARM cores: with 16 cameras Gazebo uses 1.0 cores instead
+  of 0.63 (workstation) and 2.3 instead of 0.96 (embedded board). With nvJPEG compressing costs about
   nothing (0.69 and 0.89 cores, 0.2 to 0.5 ms of a worker per frame). For the clouds the GPU
   first stage cuts a worker's time by a third with `keep` (ZSTD on the raw sky chunks is
   what is left) and by 2 to 3.5 times with `nan` (RGB-D cloud: 4.1 to 1.4 ms on the
-  workstation, 13.3 to 3.8 ms on the Thor). In the example world the images' worker time
+  workstation, 13.3 to 3.8 ms on the embedded board). In the example world the images' worker time
   with the GPU encoders is mostly the PNGs (labels map, thermal), which stay on the CPU.
 - **Latency.** Encoding adds its time to the frame's way: for a 720p camera the JPEG arrives
   0.6 ms (nvJPEG) or 2 ms (CPU) after the raw frame would on the workstation, 3 to 5 ms
-  (nvJPEG, CUDA backend or NVJPG engine) or 10 ms (CPU) on the Thor. A large cloud with
+  (nvJPEG, CUDA backend or NVJPG engine) or 10 ms (CPU) on the embedded board. A large cloud with
   `keep` takes longest (an RGB-D cloud: 10 to 13 ms instead of 1.4 ms on the workstation,
-  22 to 28 ms instead of 3.5 ms on the Thor); with `nan` about half of that or less. On the
+  22 to 28 ms instead of 3.5 ms on the embedded board); with `nan` about half of that or less. On the
   workstation in the `cpu` mode a raw 720p frame goes through Fast DDS's default transport
   more slowly (20 ms) than its JPEG (5 ms); the `gpu` mode's raw frames, which a subscriber
   takes on the GPU, arrive first.
 - **Bags.** A minute of a 720p camera is 4.8 GB raw and 69 MB compressed; of an RGB-D camera
   9.4 GB raw and 1.6 GB (`keep`) or 0.19 GB (`nan`) compressed. The recorder kept every
-  compressed message, but only 90 % (workstation) and 79 % (Thor) of the RGB-D camera's raw
-  ones; recording the example world's raw topics slowed the Thor's simulation down (628
+  compressed message, but only 90 % (workstation) and 79 % (embedded board) of the RGB-D camera's raw
+  ones; recording the example world's raw topics slowed the embedded board's simulation down (628
   frames a topic in the minute against 783 compressed). The sizes follow the frames the
-  simulation produced in the minute: fewer on the Thor, and in the example world (real time
+  simulation produced in the minute: fewer on the embedded board, and in the example world (real time
   factor 0.75 / 0.44); 11 GB raw against 0.8 GB compressed there.
 
 ### Compression: recommendations
@@ -576,8 +576,8 @@ What the numbers say:
   a robot's network or Wi-Fi, a remote RViz or Foxglove, bags. A compressed topic is encoded
   only while subscribed, so it can stay enabled: it costs nothing until it is used.
 - **Encoder: leave `auto`.** In the `gpu` mode with `cuda` it picks nvJPEG and the GPU
-  cloudini stage, which never copy the frame to the CPU and leave the cores free. On a Jetson
-  the NVJPG engine (the default) leaves the GPU to rendering and inference; the CUDA backend
+  cloudini stage, which never copy the frame to the CPU and leave the cores free. On an integrated
+  GPU with NVJPG, the engine (the default) leaves the GPU to rendering and inference; the CUDA backend
   (`GZ_SENSORS_ROSIDL_BUFFER_NVJPEG_BACKEND=gpu`) is about 2 ms quicker with one camera, the
   same with more.
   In the `cpu` mode and with `qc` the CPU encoder is the only one: count about 1.5 ms (a
@@ -624,14 +624,14 @@ What the `gpu` mode does with each frame, in Gazebo's render thread:
   (`gz_sim_vendor`, `gz_rendering_vendor`, ...) and `vision_msgs` (the bounding box
   camera's boxes), OpenCV and libturbojpeg (the compressed images), `point_cloud_interfaces`
   and `cloudini_lib` (the `/cloudini` point clouds). rosdep installs them.
-- Optional, with `cuda_buffer`: nvJPEG (part of the CUDA toolkit and of JetPack), the GPU
+- Optional, with `cuda_buffer`: nvJPEG (part of the CUDA toolkit), the GPU
   JPEG encoder of the compressed images.
 - For the `gpu` mode, at least one accelerator storage from
   [rosidl_buffer_backends](https://github.com/ros2/rosidl_buffer_backends):
   - `cuda_buffer`, for NVIDIA GPUs: also the CUDA toolkit (`nvcc`, `cudart`), and
     `libzstd-dev` and `liblz4-dev` for the GPU cloudini encoder (built when CMake finds a
     CUDA compiler: the toolkit's `nvcc`, or `CUDACXX`; for every major GPU architecture of
-    the toolkit, Jetson Thor's `sm_110` included, or the ones in
+    the toolkit, `sm_110` included, or the ones in
     `-DCMAKE_CUDA_ARCHITECTURES=...`, e.g. `86` to build faster for an RTX 30x0);
   - `qc_buffer`, for Qualcomm platforms: see its README for what it needs.
 
