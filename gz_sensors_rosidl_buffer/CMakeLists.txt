@@ -143,26 +143,56 @@ if(BUILD_TESTING)
   if(cuda_buffer_FOUND)
     target_compile_definitions(test_compression PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER)
   endif()
+  # The transports' libraries from apt can be out of step with the rest of an image's
+  # Rolling (class_loader); each is used only if a program links with it.
+  include(CheckCXXSourceCompiles)
   find_package(image_transport QUIET)
   if(image_transport_FOUND)
+    set(CMAKE_REQUIRED_LIBRARIES image_transport::image_transport)
+    check_cxx_source_compiles("#include <image_transport/image_transport.hpp>
+int main() {return image_transport::getLoadableTransports().size() > 1000;}"
+      GZ_SENSORS_ROSIDL_BUFFER_IMAGE_TRANSPORT_LINKS)
+    unset(CMAKE_REQUIRED_LIBRARIES)
+  endif()
+  if(GZ_SENSORS_ROSIDL_BUFFER_IMAGE_TRANSPORT_LINKS)
     target_compile_definitions(test_compression PRIVATE HAVE_IMAGE_TRANSPORT)
     target_link_libraries(test_compression image_transport::image_transport)
+  else()
+    message(STATUS "image_transport not usable: compressed_image_transport's decoding is "
+      "not tested")
   endif()
   ament_add_gtest(test_range_noise test/rendering/test_range_noise.cpp)
   target_include_directories(test_range_noise PRIVATE src)
   # Decoded with cloudini_lib and with point_cloud_transport's cloudini plugin (cloudini_ros).
-  find_package(point_cloud_transport REQUIRED)
+  # (Without a usable point_cloud_transport, cloudini_lib's decoder alone.)
+  find_package(point_cloud_transport QUIET)
+  if(point_cloud_transport_FOUND)
+    set(CMAKE_REQUIRED_LIBRARIES point_cloud_transport::point_cloud_transport)
+    check_cxx_source_compiles("#include <point_cloud_transport/point_cloud_codec.hpp>
+int main() {point_cloud_transport::PointCloudCodec codec; return &codec == nullptr;}"
+      GZ_SENSORS_ROSIDL_BUFFER_POINT_CLOUD_TRANSPORT_LINKS)
+    unset(CMAKE_REQUIRED_LIBRARIES)
+  endif()
+  if(NOT GZ_SENSORS_ROSIDL_BUFFER_POINT_CLOUD_TRANSPORT_LINKS)
+    message(STATUS "point_cloud_transport not usable: the cloudini plugin's decoding is not "
+      "tested (cloudini_lib's is)")
+  endif()
+  set(_cloudini_tests test_cloudini_encoder)
   ament_add_gtest(test_cloudini_encoder test/compression/cloudini/test_cloudini_encoder.cpp)
-  target_include_directories(test_cloudini_encoder PRIVATE src test)
-  target_link_libraries(test_cloudini_encoder ${PROJECT_NAME}-cloudini
-    point_cloud_transport::point_cloud_transport)
+  target_link_libraries(test_cloudini_encoder ${PROJECT_NAME}-cloudini)
   if(_cloudini_gpu)
     # Skipped at run time without a CUDA device.
     ament_add_gtest(test_cloudini_gpu test/compression/cloudini/test_cloudini_gpu.cpp)
-    target_include_directories(test_cloudini_gpu PRIVATE src test)
-    target_link_libraries(test_cloudini_gpu ${PROJECT_NAME}-cloudini-gpu
-      point_cloud_transport::point_cloud_transport)
+    target_link_libraries(test_cloudini_gpu ${PROJECT_NAME}-cloudini-gpu)
+    list(APPEND _cloudini_tests test_cloudini_gpu)
   endif()
+  foreach(_test ${_cloudini_tests})
+    target_include_directories(${_test} PRIVATE src test)
+    if(GZ_SENSORS_ROSIDL_BUFFER_POINT_CLOUD_TRANSPORT_LINKS)
+      target_compile_definitions(${_test} PRIVATE HAVE_POINT_CLOUD_TRANSPORT)
+      target_link_libraries(${_test} point_cloud_transport::point_cloud_transport)
+    endif()
+  endforeach()
 endif()
 ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/${PROJECT_NAME}.dsv.in")
 ament_package()

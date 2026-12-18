@@ -31,8 +31,10 @@
 #include <vector>
 
 #include "compression/cloudini/cloudini_encoder.hpp"
+#ifdef HAVE_POINT_CLOUD_TRANSPORT
 #include "point_cloud_transport/point_cloud_codec.hpp"
 #include "rclcpp/serialization.hpp"
+#endif
 
 namespace cloudini_test
 {
@@ -258,6 +260,7 @@ inline Decoded decode(const CompressedPointCloud2 & msg)
   Cloudini::ConstBufferView view(bytes.data(), bytes.size());
   d.header = Cloudini::DecodeHeader(view);
   Cloudini::PointcloudDecoder().decode(d.header, view, d.lib);
+#ifdef HAVE_POINT_CLOUD_TRANSPORT
   // As a subscriber gets it: serialized (PointCloudCodec::decodeTyped is not exported).
   rclcpp::SerializedMessage serialized;
   rclcpp::Serialization<CompressedPointCloud2>().serialize_message(&msg, &serialized);
@@ -265,6 +268,19 @@ inline Decoded decode(const CompressedPointCloud2 & msg)
   if (!codec.decode("cloudini", serialized, d.ros)) {
     ADD_FAILURE() << "point_cloud_transport's cloudini plugin did not decode it";
   }
+#else
+  // No usable point_cloud_transport in this build: the message as its cloudini plugin
+  // makes it, from cloudini_lib's decoding.
+  d.ros.header = msg.header;
+  d.ros.height = msg.height;
+  d.ros.width = msg.width;
+  d.ros.fields = msg.fields;
+  d.ros.is_bigendian = msg.is_bigendian;
+  d.ros.point_step = msg.point_step;
+  d.ros.row_step = msg.row_step;
+  d.ros.is_dense = msg.is_dense;
+  d.ros.data = d.lib;
+#endif
   return d;
 }
 
