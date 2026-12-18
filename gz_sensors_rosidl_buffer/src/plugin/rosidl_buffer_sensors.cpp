@@ -1556,15 +1556,27 @@ private:
     }
   }
 
-  /// A render object the scene was asked for; throws if the scene did not make it: its
-  /// name is taken (two sensors with the same name, also of two instances of the plugin) or
-  /// the render engine has no such sensor (the plugin needs ogre2).
+  /// A name for a render sensor, which the scene must not have: throws if it does (two
+  /// sensors with the same name, also of two instances of the plugin). The scene is not
+  /// asked for a second one: gz-rendering's ogre2 sensors crash (in Ogre's destroyCamera,
+  /// from their own failed initialization) instead of failing.
+  std::string unused(std::string name) const
+  {
+    if (scene_->HasSensorName(name)) {
+      throw std::runtime_error("the render scene already has a sensor named " + name +
+              ": two sensors with the same name?");
+    }
+    return name;
+  }
+
+  /// A render object the scene was asked for; throws if the scene did not make it (the
+  /// render engine has no such sensor: the plugin needs ogre2).
   template<typename PtrT>
   static PtrT made(PtrT object, const char * what)
   {
     if (!object) {
       throw std::runtime_error(std::string("the render scene cannot create its ") + what +
-              ": another sensor has its name, or the render engine has none (not ogre2?)");
+              " (a render engine other than ogre2?)");
     }
     return object;
   }
@@ -1586,7 +1598,7 @@ private:
       }
       Sensor * sp = s.get();
       if (c.type == "camera") {
-        s->camera = made(scene_->CreateCamera("rosidl_buffer_" + c.name), "camera");
+        s->camera = made(scene_->CreateCamera(unused("rosidl_buffer_" + c.name)), "camera");
         set_camera(*s->camera, c);
         add_noise_pass(s->camera, c);
         parent->AddChild(s->camera);
@@ -1594,7 +1606,7 @@ private:
       } else if (c.type == "bounding_box_camera") {
         // As gz-sensors' BoundingBoxCameraSensor: a bounding box camera for the boxes
         // and a camera, at the same pose, for the image they are drawn on.
-        s->boxes_camera = made(scene_->CreateBoundingBoxCamera("rosidl_buffer_" + c.name),
+        s->boxes_camera = made(scene_->CreateBoundingBoxCamera(unused("rosidl_buffer_" + c.name)),
             "bounding box camera");
         set_camera(*s->boxes_camera, c);
         s->boxes_camera->SetBoundingBoxType(c.box_type);
@@ -1602,7 +1614,8 @@ private:
         // Its PostRender computes the boxes only for a subscriber.
         s->c1 = s->boxes_camera->ConnectNewBoundingBoxes(
           [sp](const std::vector<gz::rendering::BoundingBox> & boxes) {sp->boxes = boxes;});
-        s->camera = made(scene_->CreateCamera("rosidl_buffer_" + c.name + "_rgbCamera"), "camera");
+        s->camera = made(scene_->CreateCamera(unused("rosidl_buffer_" + c.name + "_rgbCamera")),
+            "camera");
         set_camera(*s->camera, c);
         parent->AddChild(s->camera);
         s->outputs.push_back(image_output(Kind::kRgbBoxesFromCamera, c, c.image_topic,
@@ -1616,7 +1629,8 @@ private:
       } else if (c.type == "rgbd_camera" || c.type == "depth_camera") {
         // As gz-sensors' RgbdCameraSensor and DepthCameraSensor: one depth camera gives
         // both images of the first, the depth image of the second.
-        s->depth = made(scene_->CreateDepthCamera("rosidl_buffer_" + c.name), "depth camera");
+        s->depth = made(scene_->CreateDepthCamera(unused("rosidl_buffer_" + c.name)),
+            "depth camera");
         s->depth->SetImageWidth(c.width);
         s->depth->SetImageHeight(c.height);
         s->depth->SetNearClipPlane(c.near);
@@ -1675,7 +1689,7 @@ private:
         // As gz-sensors' WideAngleCameraSensor: six faces of a cube map, then one pass
         // that projects them through the lens into a 2D texture, laid out as a
         // camera's (RGBA8 sRGB, the stored bytes are the image).
-        s->wide = made(scene_->CreateWideAngleCamera("rosidl_buffer_" + c.name),
+        s->wide = made(scene_->CreateWideAngleCamera(unused("rosidl_buffer_" + c.name)),
             "wide angle camera");
         s->wide->SetImageWidth(c.width);
         s->wide->SetImageHeight(c.height);
@@ -1704,7 +1718,8 @@ private:
         s->outputs.push_back(image_output(Kind::kRgbFromCamera, c, c.topic, "rgb8"));
       } else if (c.type == "thermal_camera") {
         // As gz-sensors' ThermalCameraSensor.
-        s->thermal = made(scene_->CreateThermalCamera("rosidl_buffer_" + c.name), "thermal camera");
+        s->thermal = made(scene_->CreateThermalCamera(unused("rosidl_buffer_" + c.name)),
+            "thermal camera");
         s->thermal->SetImageWidth(c.width);
         s->thermal->SetImageHeight(c.height);
         s->thermal->SetImageFormat(c.eight_bit ? gz::rendering::PF_L8 : gz::rendering::PF_L16);
@@ -1752,7 +1767,7 @@ private:
         }
       } else {
         // As gz-sensors' GpuLidarSensor.
-        s->rays = made(scene_->CreateGpuRays("rosidl_buffer_" + c.name), "GPU lidar");
+        s->rays = made(scene_->CreateGpuRays(unused("rosidl_buffer_" + c.name)), "GPU lidar");
         s->rays->SetNearClipPlane(c.near);
         s->rays->SetFarClipPlane(c.far);
         s->rays->SetClamp(false);
@@ -2063,7 +2078,7 @@ private:
     const std::string & name, const Config & c, bool colored,
     const gz::rendering::VisualPtr & parent)
   {
-    auto cam = made(scene_->CreateSegmentationCamera(name), "segmentation camera");
+    auto cam = made(scene_->CreateSegmentationCamera(unused(name)), "segmentation camera");
     cam->SetSegmentationType(c.panoptic ? gz::rendering::SegmentationType::ST_PANOPTIC :
       gz::rendering::SegmentationType::ST_SEMANTIC);
     cam->EnableColoredMap(colored);

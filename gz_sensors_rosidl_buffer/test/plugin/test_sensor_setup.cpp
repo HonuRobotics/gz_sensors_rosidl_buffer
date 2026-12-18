@@ -51,31 +51,63 @@ void expect_frame(const Image & image, const std::string & encoding, size_t pixe
   EXPECT_EQ(64u * 48u * pixel_bytes, image.data.size());
 }
 
+/// One simulation for all the tests (see Simulation): sensors that cannot be created
+/// next to sensors that can.
+class SensorSetup : public ::testing::Test
+{
+protected:
+  static void SetUpTestSuite()
+  {
+    sim_ = std::make_unique<Simulation>(world(
+          // Its name gives a topic that is not a ROS name: making its publisher throws.
+          std::string("<camera name=\"not-a-ros-name\">") + kSize + "</camera>" +
+          "<camera name=\"good\">" + kSize + "</camera>" +
+          // The scene makes no second object of a name: the first sensor keeps it.
+          "<camera name=\"twin\">" + kSize + "</camera>" +
+          "<depth_camera name=\"twin\">" + kSize + "</depth_camera>" +
+          "<depth_camera name=\"after\">" + kSize + "</depth_camera>"));
+  }
+
+  static void TearDownTestSuite()
+  {
+    sim_.reset();
+  }
+
+  static std::unique_ptr<Simulation> sim_;
+};
+
+std::unique_ptr<Simulation> SensorSetup::sim_;
+
 }  // namespace
 
-// Its name gives a topic that is not a ROS name: making its publisher throws.
-TEST(SensorSetup, ASensorWithAnInvalidTopicIsLeftOut)
+TEST_F(SensorSetup, TheSensorsThatCanBeCreatedPublish)
 {
-  Simulation sim(world(
-      std::string("<camera name=\"not-a-ros-name\">") + kSize + "</camera>" +
-      "<camera name=\"good\">" + kSize + "</camera>"));
-  Listener good(sim.node(), "/good/image");
-  ASSERT_TRUE(sim.spin_until([&]() {return good.image != nullptr;}));
+  Listener good(sim_->node(), "/good/image"), twin(sim_->node(), "/twin/image"),
+  after(sim_->node(), "/after/depth");
+  ASSERT_TRUE(sim_->spin_until([&]() {return good.image && twin.image && after.image;}));
   expect_frame(*good.image, "rgb8", 3);
-  EXPECT_TRUE(sim.server().Running());
+  expect_frame(*twin.image, "rgb8", 3);
+  // Queued after the two that failed.
+  expect_frame(*after.image, "32FC1", 4);
 }
 
-// The scene gives no object for a name it already has: the first sensor keeps it.
-TEST(SensorSetup, ASensorWithATakenNameIsLeftOut)
+TEST_F(SensorSetup, TheOnesThatCannotAreLeftOut)
 {
-  Simulation sim(world(
-      std::string("<camera name=\"twin\">") + kSize + "</camera>" +
-      "<depth_camera name=\"twin\">" + kSize + "</depth_camera>" +
-      "<depth_camera name=\"good\">" + kSize + "</depth_camera>"));
-  Listener twin(sim.node(), "/twin/image"), good(sim.node(), "/good/depth");
-  ASSERT_TRUE(sim.spin_until([&]() {return twin.image && good.image;}));
-  expect_frame(*twin.image, "rgb8", 3);
-  expect_frame(*good.image, "32FC1", 4);
-  EXPECT_EQ(0u, sim.node().count_publishers("/twin/depth"));
-  EXPECT_TRUE(sim.server().Running());
+  Listener good(sim_->node(), "/good/image");
+  ASSERT_TRUE(sim_->spin_until([&]() {return good.image != nullptr;}));
+  // Nothing is left of the depth camera whose name was taken: its publishers were made
+  // before its render object was refused.
+  EXPECT_EQ(0u, sim_->node().count_publishers("/twin/depth"));
+  EXPECT_EQ(0u, sim_->node().count_publishers("/twin/points"));
+  EXPECT_EQ(1u, sim_->node().count_publishers("/twin/image"));
+}
+
+TEST_F(SensorSetup, TheServerGoesOn)
+{
+  // Frames keep coming, well after the sensors were created.
+  for (int i = 0; i < 3; ++i) {
+    Listener good(sim_->node(), "/good/image");
+    ASSERT_TRUE(sim_->spin_until([&]() {return good.image != nullptr;}));
+  }
+  EXPECT_TRUE(sim_->server().Running());
 }

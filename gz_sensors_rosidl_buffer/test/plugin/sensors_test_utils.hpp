@@ -73,6 +73,8 @@ inline std::string world(const std::string & plugin_elements)
 }
 
 /// A Gazebo server running a world (see world()) in the background, and a node.
+/// One per process: a second server in a process loads the render engine again, which
+/// is not reliable (a test with several cases shares one, made in SetUpTestSuite).
 class Simulation
 {
 public:
