@@ -2509,7 +2509,7 @@ private:
         differ[flip] = mismatches(GlPacker::read(dst, o.kind, o.elements, o.rows), expected,
             floats, 1e-5f);
       }
-      o.order.add(differ[0], differ[1]);
+      o.order.add(differ[0], differ[1], o.rows);
       std::ostringstream m;
       m << s.cfg.name << " kind " << o.kind << " (" << packer_.source_info(o.kind) << "), ";
       const std::string of = " of " + std::to_string(expected.size() / (floats ? 4 : 1)) +

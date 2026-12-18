@@ -64,8 +64,9 @@ public:
 
   /// Takes a frame's mismatches (see row_order) and returns the order: kUndecided while no
   /// frame has told it and fewer than kMaxFrames were looked at. Once decided, the order
-  /// stays and further frames are not counted.
-  RowOrder add(size_t as_is, size_t flipped);
+  /// stays and further frames are not counted. An output of one row (`rows`: a 2D lidar's
+  /// cloud) has one order only: its first frame decides, kAsIs.
+  RowOrder add(size_t as_is, size_t flipped, int rows = 2);
 
   /// The order, kUndecided until a frame decides (or kMaxFrames settle it).
   RowOrder order() const {return order_;}

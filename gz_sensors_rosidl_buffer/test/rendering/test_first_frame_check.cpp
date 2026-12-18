@@ -275,3 +275,22 @@ TEST(RowOrderCheck, ATieOfMismatchesSettlesWithTheirCount)
   EXPECT_TRUE(check.without_evidence());
   EXPECT_EQ(921600u, check.mismatches());
 }
+
+TEST(RowOrderCheck, OneRowHasOneOrder)
+{
+  // A 2D lidar's cloud: both conversions are the same, whatever the frame. It does not
+  // wait for a frame that tells them apart (none will), and keeps its mismatches.
+  RowOrderCheck same;
+  EXPECT_EQ(RowOrder::kAsIs, same.add(0, 0, 1));
+  EXPECT_TRUE(same.decided());
+  EXPECT_FALSE(same.flipped());
+  EXPECT_FALSE(same.without_evidence());
+  EXPECT_EQ(1, same.frames());
+  EXPECT_EQ(0u, same.mismatches());
+  RowOrderCheck wrong;
+  EXPECT_EQ(RowOrder::kAsIs, wrong.add(7, 7, 1));
+  EXPECT_EQ(7u, wrong.mismatches());
+  // Two rows that tie do wait.
+  RowOrderCheck two;
+  EXPECT_EQ(RowOrder::kUndecided, two.add(0, 0, 2));
+}

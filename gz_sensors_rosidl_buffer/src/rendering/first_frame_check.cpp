@@ -56,13 +56,13 @@ RowOrder row_order(size_t as_is, size_t flipped)
   return as_is < flipped ? RowOrder::kAsIs : RowOrder::kFlipped;
 }
 
-RowOrder RowOrderCheck::add(size_t as_is, size_t flipped)
+RowOrder RowOrderCheck::add(size_t as_is, size_t flipped, int rows)
 {
   if (decided()) {
     return order_;
   }
   ++frames_;
-  order_ = row_order(as_is, flipped);
+  order_ = rows > 1 ? row_order(as_is, flipped) : RowOrder::kAsIs;
   if (decided()) {
     mismatches_ = order_ == RowOrder::kFlipped ? flipped : as_is;
   } else if (frames_ >= kMaxFrames) {
