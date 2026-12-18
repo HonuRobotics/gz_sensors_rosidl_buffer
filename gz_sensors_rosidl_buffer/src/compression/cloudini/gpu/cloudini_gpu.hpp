@@ -32,18 +32,20 @@
 //     streams, raw / copied columns, integer
 //     DeltaVarint sections                    -> the resolutions and the chunks' sizes
 //                                                 (one wait); the chunks' bytes: written in
-//                                                 mapped host memory by an integrated GPU
-//                                                 (integrated GPU), else copied back (overlapping)
+//                                                 mapped host memory by an integrated GPU,
+//                                                 else copied back (overlapping)
 //                                                 ZSTD level 1 / LZ4 per chunk, cloudini's
 //                                                 YAML header (EncodeHeader)
 //
-// Stage 1 makes the choices of the phase-0 reference writer (v6_mini): Previous predictor,
+// Stage 1 makes the choices of the reference writer its test compares it with, byte for
+// byte (v6_mini, on the CPU, in test/compression/cloudini/test_cloudini_gpu.cpp): Previous
+// predictor,
 // NaN mask when a point has x, y, z NaN, raw geometry when a value cannot be quantized
 // (+-inf, |q| >= 2^50), DeltaVarint integer sections, copied columns. cloudini_lib's own
 // encoder probes other predictors and integer modes, so its bytes differ, but the decoder
 // reads the choices from the stream: both decode to the same values, float(double(q) * res)
 // of the same q (exact for raw chunks). Stage 2 stays on the CPU: nvCOMP was 5 to 20 times
-// slower than libzstd for clouds of 1 to 30 chunks (deps/SPIKE.md).
+// slower than libzstd for clouds of 1 to 30 chunks when it was tried.
 //
 // Supported layouts: x, y, z the first three fields, FLOAT32, 4-byte aligned (cloudini's V6
 // geometry); other fields FLOAT32, INT8 to UINT64, at most kMaxFields. Anything else

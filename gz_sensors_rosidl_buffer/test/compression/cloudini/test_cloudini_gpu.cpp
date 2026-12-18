@@ -13,8 +13,8 @@
 // limitations under the License.
 
 // The GPU cloudini encoder (skipped without a CUDA device):
-//   - stage 1, chunk by chunk, is byte for byte the one of the reference writer below (the
-//     phase-0 v6_mini: Previous predictor, NaN mask, raw geometry for +-inf, DeltaVarint),
+//   - stage 1, chunk by chunk, is byte for byte the one of the reference writer below
+//     (v6_mini: Previous predictor, NaN mask, raw geometry for +-inf, DeltaVarint),
 //     with the resolutions refined to the data exactly as the CPU encoder's;
 //   - the payload is decoded by cloudini_lib and by point_cloud_transport's cloudini plugin
 //     into exactly the values the CPU encoder's payload decodes to, within half a
@@ -78,7 +78,7 @@ private:
   void * ptr_ = nullptr;
 };
 
-// ---- The reference writer: phase 0's v6_mini stage 1, on the CPU ----------------------
+// ---- The reference writer: v6_mini, cloudini version 6's stage 1 on the CPU -------------
 
 using Cloudini::FieldType;
 

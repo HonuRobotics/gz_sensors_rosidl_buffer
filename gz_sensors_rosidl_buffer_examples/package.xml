@@ -4,8 +4,10 @@
   <name>gz_sensors_rosidl_buffer_examples</name>
   <version>0.1.0</version>
   <description>
-    An example world and launch file for gz_sensors_rosidl_buffer: a camera, an RGB-D
-    camera, a bounding box camera and a lidar publishing in ROS 2 with rosidl::Buffer.
+    Example worlds, a launch file and an RViz configuration for gz_sensors_rosidl_buffer:
+    every kind of sensor (camera, RGB-D, depth, wide angle, thermal, segmentation and
+    bounding box cameras, 3D and 2D lidars) publishing in ROS 2 with rosidl::Buffer, as
+    elements of the plugin and as SDF sensors of a robot.
   </description>
   <maintainer email="acordero@honurobotics.com">Alejandro Hernandez Cordero</maintainer>
   <license>Apache-2.0</license>
