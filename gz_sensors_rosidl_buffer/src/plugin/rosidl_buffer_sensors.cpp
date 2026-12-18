@@ -359,6 +359,8 @@
 #include <sdf/Lidar.hh>
 #include <sdf/Sensor.hh>
 
+#include "plugin/render_schedule.hpp"
+#include "plugin/stereo_baselines.hpp"
 #include "compression/cloudini/cloudini_output.hpp"
 #include "compression/compression.hpp"
 #include "rendering/first_frame_check.hpp"
@@ -765,13 +767,30 @@ public:
     if (configs.empty()) {
       return;
     }
-    for (const auto & c : configs) {
-      periods_.push_back(c.period_ns);
-    }
-    // Ask for a frame at the next step: the new sensors' first.
-    next_due_ns_ = std::numeric_limits<int64_t>::min();
+    // Under the lock schedule_frames() reads the queue with: a sensor is in the schedule
+    // from here on, whenever the render thread looks.
     std::lock_guard<std::mutex> lock(pending_mutex_);
+    for (const auto & c : configs) {
+      // Also asks for a frame at the next step: the new sensors' first.
+      schedule_.add(c.period_ns);
+    }
     pending_.insert(pending_.end(), configs.begin(), configs.end());
+  }
+
+  /// Tells PreUpdate's frame requests which sensors there are now: those that exist and
+  /// those still queued, not the ones that went with their model or could not be created
+  /// (render thread).
+  void schedule_frames()
+  {
+    std::vector<int64_t> periods;
+    for (const auto & s : sensors_) {
+      periods.push_back(s->cfg.period_ns);
+    }
+    std::lock_guard<std::mutex> lock(pending_mutex_);
+    for (const auto & c : pending_) {
+      periods.push_back(c.period_ns);
+    }
+    schedule_.set(std::move(periods));
   }
 
   /// A sensor's <noise>, as gz-sensors takes SDF's <noise> of the sensors it applies one
@@ -926,36 +945,31 @@ public:
   /// The stereo baseline Gazebo's Sensors system gives a camera sensor (all but lidars)
   /// that is not the first one of its link: the Y distance to that first one, in the
   /// CameraInfo's P (tx = -fx baseline), for stereo pairs. If the first one's topic has
-  /// "right" and the other's "left", the first one gets it.
-  void stereo_baselines(std::vector<std::pair<gz::sim::Entity, Config>> & found)
+  /// "right" and the other's "left", the first one gets it (StereoBaselines). A link is
+  /// its entity: one of a model spawned again starts anew.
+  void stereo_baselines(
+    const gz::sim::EntityComponentManager & ecm,
+    std::vector<std::pair<gz::sim::Entity, Config>> & found)
   {
-    std::map<std::string, Config *> firsts;  // those of `found`
+    stereo_.forget_if([&ecm](gz::sim::Entity link) {return !ecm.HasEntity(link);});
+    std::vector<StereoCamera> cameras;
+    std::vector<Config *> configs;  // of each of `cameras`
     for (auto & [e, c] : found) {
-      (void)e;
       if (c.type == "lidar") {
         continue;
       }
-      auto first = first_cameras_.find(c.parent);
-      if (first == first_cameras_.end()) {
-        first_cameras_[c.parent] = {c.pose.Pos().Y(), c.topic};
-        firsts[c.parent] = &c;
-        continue;
-      }
-      const double baseline = std::fabs(c.pose.Pos().Y() - first->second.first);
-      Config * right = &c;
-      if (first->second.second.find("right") != std::string::npos &&
-        c.topic.find("left") != std::string::npos)
-      {
-        auto in_found = firsts.find(c.parent);
-        if (in_found == firsts.end()) {
-          gzwarn << "[gz_sensors_rosidl_buffer] SDF sensor " << c.name << ": the stereo "
-                 << "baseline of the right camera of its link, made earlier, is not set\n";
-          continue;
-        }
-        right = in_found->second;
-      }
-      right->has_baseline = true;
-      right->baseline = baseline;
+      cameras.push_back({ecm.ParentEntity(e), c.pose.Pos().Y(), c.topic});
+      configs.push_back(&c);
+    }
+    std::vector<size_t> late;
+    for (const auto & b : stereo_.pair(cameras, &late)) {
+      configs[b.camera]->has_baseline = true;
+      configs[b.camera]->baseline = b.baseline;
+    }
+    for (const size_t camera : late) {
+      gzwarn << "[gz_sensors_rosidl_buffer] SDF sensor " << configs[camera]->name
+             << ": the stereo baseline of the right camera of its link, made earlier, is "
+             << "not set\n";
     }
   }
 
@@ -1160,26 +1174,20 @@ public:
   {
     origin_ns_ = to_ns(info.simTime);
     ++resets_;
-    next_due_ns_ = std::numeric_limits<int64_t>::min();
+    schedule_.request();
   }
 
   /// On demand, a frame at the first step of any sensor's period: the next one is the
-  /// earliest of the sensors' next periods, so the steps in between render nothing.
+  /// earliest of the sensors' next periods, so the steps in between render nothing
+  /// (RenderSchedule).
   void PreUpdate(const gz::sim::UpdateInfo & info, gz::sim::EntityComponentManager &) override
   {
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
     if (!events_ || info.paused) {
       return;
     }
-    const int64_t now = to_ns(info.simTime);
-    if (now < next_due_ns_) {
-      return;
-    }
-    events_->Emit<gz::sim::events::ForceRender>();
-    const int64_t origin = origin_ns_;
-    next_due_ns_ = std::numeric_limits<int64_t>::max();
-    for (const int64_t period : periods_) {
-      next_due_ns_ = std::min(next_due_ns_, next_due(now, origin, period));
+    if (schedule_.due(to_ns(info.simTime), origin_ns_)) {
+      events_->Emit<gz::sim::events::ForceRender>();
     }
 #else
     (void)info;
@@ -1223,7 +1231,7 @@ public:
     find<gz::sim::components::SegmentationCamera>(ecm, "segmentation_camera", found);
     find<gz::sim::components::BoundingBoxCamera>(ecm, "bounding_box_camera", found);
     find<gz::sim::components::WideAngleCamera>(ecm, "wide_angle_camera", found);
-    stereo_baselines(found);
+    stereo_baselines(ecm, found);
     if (scope_ == gz::sim::kNullEntity) {
       candidates_.insert(candidates_.end(), found.begin(), found.end());
     } else {
@@ -1972,6 +1980,7 @@ private:
     // New sensors render from the next event on: the scene's PreRender must have taken
     // them into Ogre's scene graph first.
     add_pending();
+    schedule_frames();
     const int64_t sim_ns = to_ns(scene_->Time());
     const uint64_t resets = resets_;
     if (resets != seen_resets_) {
@@ -2707,8 +2716,8 @@ private:
   std::atomic<uint64_t> resets_{0};
   uint64_t seen_resets_ = 0;  // render thread only
   uint64_t incomplete_frames_ = 0;  // qc storage: not published (fill_gpu); render thread only
-  // When a sensor is next due: PreUpdate asks for a frame then (simulation thread only).
-  int64_t next_due_ns_ = std::numeric_limits<int64_t>::min();
+  // When the sensors are due: PreUpdate asks for a frame then.
+  RenderSchedule schedule_;
   uint64_t render_events_ = 0;  // render thread only
   double ambient_ = 288.15, gradient_ = -0.0065;  // the world's atmosphere
   // SDF sensors: whether the plugin takes them, and the model it is in (a world: none).
@@ -2716,9 +2725,8 @@ private:
   gz::sim::Entity scope_ = gz::sim::kNullEntity;
   std::string scope_name_;
   bool scanned_ = false;  // simulation thread only
-  std::vector<int64_t> periods_;  // of every sensor queued; simulation thread only
-  // SDF cameras: the first one of each link (Y, topic), for stereo baselines.
-  std::map<std::string, std::pair<double, std::string>> first_cameras_;
+  // SDF cameras: the first one of each link, for stereo baselines (simulation thread only).
+  StereoBaselines stereo_;
   std::set<gz::sim::Entity> known_;  // simulation thread only
   // A world's plugin: the SDF sensors found in the last step (see PostUpdate).
   std::vector<std::pair<gz::sim::Entity, Config>> candidates_;
