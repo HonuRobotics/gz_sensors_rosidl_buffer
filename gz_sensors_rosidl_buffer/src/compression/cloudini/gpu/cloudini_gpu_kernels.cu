@@ -21,9 +21,10 @@
 //   check_kernel     only for the fields whose refined grid needs it: every value's error;
 //   finalize_kernel  the checked fields' resolutions.
 //
-// Then stage 1 (launch_stage1). One block of kThreads threads per chunk of 32768 points; each thread takes a run of consecutive points (a multiple of 8, so that it
-// owns whole bytes of the validity bitmap). A residual stream (Previous predictor) is
-// sequential; it is cut at the runs' boundaries. Two kernels:
+// Then stage 1 (launch_stage1). One block of kThreads threads per chunk of 32768 points;
+// each thread takes a run of consecutive points (a multiple of 8, so that it owns whole
+// bytes of the validity bitmap). A residual stream (Previous predictor) is sequential; it
+// is cut at the runs' boundaries. Two kernels:
 //   stream_kernel    one block per chunk and residual stream (geometry axis, float column,
 //                    integer field): whether the field must be raw (and for the geometry
 //                    the validity bits); else the bytes of each run but its first value's
@@ -240,8 +241,7 @@ struct Indexes
   uint8_t k[kMaxFields];
 };
 
-// Per chunk, after the rooms of its fields in the scratch: the validity bitmap, then
-// kMaxFields u32 sizes, kMaxFields u32 "raw" flags and one u32 "has an invalid point".
+// The rooms of all the fields of a chunk of n points: the start of its scratch.
 __host__ __device__ __forceinline__ size_t rooms_size(const Layout & l, uint32_t n)
 {
   size_t bytes = 0;
@@ -251,6 +251,9 @@ __host__ __device__ __forceinline__ size_t rooms_size(const Layout & l, uint32_t
   return bytes;
 }
 
+// A chunk's scratch: the rooms of its fields, then the validity bitmap (padded to 16
+// bytes), kMaxFields u32 sizes, kMaxFields u32 "raw" flags and one u32 "has an invalid
+// point".
 struct ChunkScratch
 {
   uint8_t * rooms;

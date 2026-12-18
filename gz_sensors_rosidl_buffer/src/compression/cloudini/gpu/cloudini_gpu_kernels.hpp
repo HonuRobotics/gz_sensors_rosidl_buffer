@@ -103,7 +103,7 @@ struct Resolutions
 void launch_refine(
   const Layout & layout, FieldStats * stats, Resolutions * out, cudaStream_t stream);
 
-/// Stage 1 of every chunk of the cloud, cloudini version 6 with the choices of the phase-0
+/// Stage 1 of every chunk of the cloud, cloudini version 6 with the choices of the
 /// reference writer (see cloudini_gpu.hpp): chunk c into out + c * capacity (scratch + c *
 /// capacity its work area), its size into sizes[c].
 /// `res`: the resolutions to quantize with (launch_refine's).

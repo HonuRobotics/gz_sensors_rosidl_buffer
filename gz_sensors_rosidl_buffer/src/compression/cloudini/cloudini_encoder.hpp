@@ -47,8 +47,8 @@ struct CloudiniSettings
   bool nonfinite_nan = false;  // +-inf: kept exact (default) or turned into NaN
 };
 
-// "zstd" | "lz4" into settings.lz4; "keep" | "nan" into settings.nonfinite_nan. False (and
-// the setting unchanged) for anything else.
+/// "zstd" | "lz4" into settings.lz4; "keep" | "nan" into settings.nonfinite_nan. False (and
+/// the setting unchanged) for anything else.
 bool parse_cloudini_compression(const std::string & value, CloudiniSettings & settings);
 bool parse_cloudini_nonfinite(const std::string & value, CloudiniSettings & settings);
 
@@ -57,32 +57,32 @@ class CloudiniEncoder
 public:
   explicit CloudiniEncoder(const CloudiniSettings & settings = {});
 
-  // Encodes `data`, raw.width * raw.height points of raw.point_step bytes laid out as
-  // raw.fields, into `out` (CompressedPointCloud2::compressed_data). raw.data is not read:
-  // it may be in GPU memory, or moved out. Not thread safe: one encoder per output (it keeps
-  // the V6 state of the stream).
+  /// Encodes `data`, raw.width * raw.height points of raw.point_step bytes laid out as
+  /// raw.fields, into `out` (CompressedPointCloud2::compressed_data). raw.data is not read:
+  /// it may be in GPU memory, or moved out. Not thread safe: one encoder per output (it keeps
+  /// the V6 state of the stream).
   void encode(
     const sensor_msgs::msg::PointCloud2 & raw, const uint8_t * data,
     std::vector<uint8_t> & out);
-  // The same, into a whole message (see fill()).
+  /// The same, into a whole message (see fill()).
   void encode(
     const sensor_msgs::msg::PointCloud2 & raw, const uint8_t * data,
     point_cloud_interfaces::msg::CompressedPointCloud2 & out);
-  // Everything of `out` but compressed_data, from `raw` (header, size, fields, steps,
-  // is_dense; raw.data not read), as cloudini_ros, and format "cloudini".
+  /// Everything of `out` but compressed_data, from `raw` (header, size, fields, steps,
+  /// is_dense; raw.data not read), as cloudini_ros, and format "cloudini".
   static void fill(
     const sensor_msgs::msg::PointCloud2 & raw,
     point_cloud_interfaces::msg::CompressedPointCloud2 & out);
-  // What cloudini_ros's ConvertToEncodingInfo makes of `raw`, with `settings`: version 6,
-  // LOSSY, the resolution on the FLOAT32 fields but packed colors (not refined yet).
+  /// What cloudini_ros's ConvertToEncodingInfo makes of `raw`, with `settings`: version 6,
+  /// LOSSY, the resolution on the FLOAT32 fields but packed colors (not refined yet).
   static Cloudini::EncodingInfo encoding_info(
     const sensor_msgs::msg::PointCloud2 & raw,
     const CloudiniSettings & settings);
-  // E.g. "cloudini v6 zstd 0.001 m, nonfinite keep".
+  /// E.g. "cloudini v6 zstd 0.001 m, nonfinite keep".
   std::string describe() const;
 
   const CloudiniSettings & settings() const {return settings_;}
-  // The EncodingInfo of the last encode() (resolutions after RefineResolutionsToData).
+  /// The EncodingInfo of the last encode() (resolutions after RefineResolutionsToData).
   const Cloudini::EncodingInfo & last_info() const {return info_;}
 
 private:

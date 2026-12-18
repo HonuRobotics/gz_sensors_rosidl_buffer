@@ -104,6 +104,16 @@
 //   gpu   converts each sensor's data into message bytes on the GPU, into
 //         accelerator storage (cuda_buffer or qc_buffer): it never goes through the
 //         CPU. The first frame of each sensor is checked against a CPU readback.
+// <mode> defaults to cpu. <storage> must be given in the gpu mode, as one this build has:
+// without it (or with another value) the plugin logs an error with the storages it was
+// built with and makes no sensor.
+//
+// ROS side: one node per instance of the plugin, gz_sensors_rosidl_buffer (a model's plugin:
+// gz_sensors_rosidl_buffer_<model>, its scoped name with the characters ROS does not allow
+// as `_`), made in rclcpp's default context (initialized here, without signal handlers, if
+// nothing did before). The node is never spun: it only publishes, and its parameter services
+// do not answer. Every publisher, the compressed topics' too, has the default QoS with a
+// depth of 3 (reliable, volatile); /tf_static has tf2_ros' static broadcaster's own.
 //
 // The data and message layouts are those of Gazebo's sensors and ros_gz_bridge:
 //   camera               the image of a camera.
@@ -199,12 +209,12 @@
 //             frame is the sensor's own: the robot's TF tree has it).
 //   topics    from <topic>, relative to the model's namespace, else Gazebo's default
 //             (/world/<world>/model/<model>/link/<link>/sensor/<sensor>/image, ...), as
-//             gz-sensors: camera, wide angle and thermal <topic>; depth camera <topic>;
-//             RGB-D camera <topic>/image, <topic>/depth_image, <topic>/points; segmentation
-//             <topic>/colored_map, <topic>/labels_map; bounding box <topic> (boxes) and
-//             <topic>_image; gpu_lidar <topic> (LaserScan, always) and <topic>/points.
-//             Characters ROS does not allow become `_`.
-//             A depth camera also <topic>/points. CameraInfo on <camera_info_topic>, else
+//             gz-sensors: camera, wide angle and thermal <topic>; depth camera <topic>
+//             and <topic>/points; RGB-D camera <topic>/image, <topic>/depth_image,
+//             <topic>/points; segmentation <topic>/colored_map, <topic>/labels_map;
+//             bounding box <topic> (boxes) and <topic>_image; gpu_lidar <topic> (LaserScan,
+//             always) and <topic>/points. Characters ROS does not allow become `_`.
+//             CameraInfo on <camera_info_topic>, else
 //             as gz-sensors: <topic>/camera_info for RGB-D and segmentation cameras, the
 //             image topic's last part replaced by camera_info for the others; a camera
 //             that is not the first of its link has the stereo baseline Gazebo's Sensors
