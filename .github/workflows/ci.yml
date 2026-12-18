@@ -8,7 +8,7 @@ on:
 jobs:
   rolling:
     # The cpu mode only: GitHub's runners have no GPU, and cuda_buffer and qc_buffer
-    # need one. The gpu mode is tested outside the CI.
+    # need one. The gpu mode is compiled by the job below, and tested outside the CI.
     runs-on: ubuntu-latest
     container: ros:rolling
     steps:
@@ -31,3 +31,72 @@ jobs:
           colcon build --event-handlers console_direct+
           colcon test --event-handlers console_direct+
           colcon test-result --verbose
+
+  rolling-cuda:
+    # The gpu mode with the cuda storage, nvJPEG and the GPU cloudini encoder: compiled and
+    # linked, so that the code under their #ifdefs cannot break unnoticed. The runner has no
+    # GPU: the tests that need a CUDA device skip themselves, the others run on this build.
+    runs-on: ubuntu-latest
+    container: ros:rolling
+    env:
+      CUDA: 13-3
+      GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src/gz_sensors_rosidl_buffer
+      - name: CUDA toolkit
+        shell: bash
+        run: |
+          # From NVIDIA's repository for the image's Ubuntu: the compiler, the runtime, the
+          # driver's stub and nvJPEG only (the whole toolkit is several GB).
+          source /etc/os-release
+          repo="https://developer.download.nvidia.com/compute/cuda/repos"
+          repo="$repo/ubuntu${VERSION_ID/./}/x86_64"
+          apt-get update
+          apt-get install -y --no-install-recommends wget ca-certificates
+          wget -q "$repo/cuda-keyring_1.1-1_all.deb"
+          dpkg -i cuda-keyring_1.1-1_all.deb
+          apt-get update
+          apt-get install -y --no-install-recommends "cuda-nvcc-$CUDA" \
+            "cuda-cudart-dev-$CUDA" "cuda-driver-dev-$CUDA" "libnvjpeg-dev-$CUDA"
+      - name: Dependencies
+        shell: bash
+        run: |
+          # As in the job above, plus the storage backends at the commit of the .repos file;
+          # of them only cuda_buffer and its backend are built.
+          DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y
+          vcs import src < src/gz_sensors_rosidl_buffer/gz_sensors_rosidl_buffer.repos
+          rosdep update --rosdistro rolling
+          rosdep install -y --rosdistro rolling --ignore-src --skip-keys cuda-toolkit \
+            --from-paths src/gz_sensors_rosidl_buffer src/rosidl_buffer_backends/cuda_buffer_backend
+      - name: Build
+        shell: bash
+        run: |
+          source /opt/ros/rolling/setup.bash
+          export PATH=/usr/local/cuda/bin:$PATH
+          # One GPU architecture instead of every major one: this job checks that the
+          # kernels compile, not what they run on.
+          colcon build --event-handlers console_direct+ \
+            --packages-up-to gz_sensors_rosidl_buffer_examples gz_sensors_rosidl_buffer_tools \
+            --cmake-args -DCMAKE_CUDA_ARCHITECTURES=89
+          # nvJPEG and the CUDA compiler are optional for CMake: here they must be found.
+          for have in CUDA_BUFFER NVJPEG CLOUDINI_GPU; do
+            grep -rqs --include=flags.make GZ_SENSORS_ROSIDL_BUFFER_HAVE_$have \
+              build/gz_sensors_rosidl_buffer || { echo "built without $have"; exit 1; }
+          done
+      - name: Test
+        shell: bash
+        run: |
+          source install/setup.bash
+          # Without a driver there is no libcuda.so.1 to load: the toolkit's stub stands
+          # in for it, and says that there is no device.
+          mkdir -p /tmp/stub
+          ln -sf /usr/local/cuda/lib64/stubs/libcuda.so /tmp/stub/libcuda.so.1
+          export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/tmp/stub
+          colcon test --event-handlers console_direct+ --packages-select \
+            gz_sensors_rosidl_buffer gz_sensors_rosidl_buffer_examples \
+            gz_sensors_rosidl_buffer_tools
+          colcon test-result --verbose --test-result-base build/gz_sensors_rosidl_buffer
+          colcon test-result --test-result-base build/gz_sensors_rosidl_buffer_examples
+          colcon test-result --test-result-base build/gz_sensors_rosidl_buffer_tools
