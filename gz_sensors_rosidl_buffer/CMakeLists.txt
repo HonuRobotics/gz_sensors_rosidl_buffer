@@ -135,6 +135,16 @@ if(BUILD_TESTING)
   target_compile_definitions(test_plugin PRIVATE
     PLUGIN_PATH="$<TARGET_FILE:${PROJECT_NAME}-system>")
   add_dependencies(test_plugin ${PROJECT_NAME}-system)
+  # The system in a running simulation (a Gazebo server in the test, headless rendering).
+  function(add_sensors_test name)
+    ament_add_gtest(${name} test/plugin/${name}.cpp TIMEOUT 300)
+    target_include_directories(${name} PRIVATE test)
+    target_link_libraries(${name} gz-sim::gz-sim rclcpp::rclcpp ${sensor_msgs_TARGETS})
+    target_compile_definitions(${name} PRIVATE
+      SYSTEM_PLUGIN_DIR="$<TARGET_FILE_DIR:${PROJECT_NAME}-system>")
+    add_dependencies(${name} ${PROJECT_NAME}-system)
+  endfunction()
+  add_sensors_test(test_sensor_setup)
   # The image encoders' messages, decoded by compressed_image_transport's subscriber if
   # image_transport is there (and the plugin installed: else that test is skipped).
   ament_add_gtest(test_compression test/compression/test_compression.cpp)

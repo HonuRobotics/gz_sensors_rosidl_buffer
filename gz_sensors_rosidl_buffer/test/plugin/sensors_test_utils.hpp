@@ -1,0 +1,131 @@
+// Copyright 2026 Honu Robotics
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// What the tests of the system in a running simulation share: a small world with the
+// Sensors system and the plugin (its elements given by the test), a Gazebo server that
+// runs it in this process with headless rendering, and a ROS 2 node to receive from.
+// They render for real (ogre2; a software GL is enough for the cpu mode).
+
+#ifndef PLUGIN__SENSORS_TEST_UTILS_HPP_
+#define PLUGIN__SENSORS_TEST_UTILS_HPP_
+
+#include <chrono>
+#include <cstdlib>
+#include <functional>
+#include <memory>
+#include <string>
+#include <thread>
+
+#include <gz/sim/Server.hh>
+#include <gz/sim/ServerConfig.hh>
+
+#include "rclcpp/rclcpp.hpp"
+
+namespace gz_sensors_rosidl_buffer_test
+{
+
+/// A world with a lit box in front of the origin, the Sensors system and the plugin with
+/// `plugin_elements` (the sensors, and anything else of its <plugin>) in the cpu mode.
+inline std::string world(const std::string & plugin_elements)
+{
+  return
+    R"(<?xml version="1.0"?>
+<sdf version="1.9">
+  <world name="test">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz_sensors_rosidl_buffer-system"
+            name="gz_sensors_rosidl_buffer::RosidlBufferSensors">
+      <mode>cpu</mode>
+      <rate>30</rate>)"
+    +
+    plugin_elements +
+    R"(
+    </plugin>
+    <light type="directional" name="sun">
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+    <model name="box">
+      <static>true</static>
+      <pose>3 0 0 0 0 0</pose>
+      <link name="link">
+        <visual name="v"><geometry><box><size>1 1 1</size></box></geometry></visual>
+      </link>
+    </model>
+  </world>
+</sdf>)";
+}
+
+/// A Gazebo server running a world (see world()) in the background, and a node.
+class Simulation
+{
+public:
+  explicit Simulation(const std::string & sdf)
+  {
+    // The system under test, from the build tree (SYSTEM_PLUGIN_DIR, set by CMake).
+    const char * path = std::getenv("GZ_SIM_SYSTEM_PLUGIN_PATH");
+    const std::string paths = std::string(SYSTEM_PLUGIN_DIR) +
+      (path ? ":" + std::string(path) : "");
+    setenv("GZ_SIM_SYSTEM_PLUGIN_PATH", paths.c_str(), 1);
+    if (!rclcpp::ok()) {
+      rclcpp::init(0, nullptr);
+    }
+    node_ = rclcpp::Node::make_shared("sensors_test");
+    executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>();
+    executor_->add_node(node_);
+    gz::sim::ServerConfig config;
+    config.SetSdfString(sdf);
+    config.SetHeadlessRendering(true);
+    server_ = std::make_unique<gz::sim::Server>(config);
+    server_->Run(false, 0, false);
+  }
+
+  ~Simulation()
+  {
+    server_->Stop();
+    server_.reset();
+    executor_.reset();
+    node_.reset();
+  }
+
+  rclcpp::Node & node() {return *node_;}
+  gz::sim::Server & server() {return *server_;}
+
+  /// Spins the node until `done` or `timeout`; whether it was done.
+  bool spin_until(
+    const std::function<bool()> & done,
+    std::chrono::seconds timeout = std::chrono::seconds(60))
+  {
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    while (!done() && std::chrono::steady_clock::now() < end) {
+      executor_->spin_some();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return done();
+  }
+
+private:
+  rclcpp::Node::SharedPtr node_;
+  std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
+  std::unique_ptr<gz::sim::Server> server_;
+};
+
+}  // namespace gz_sensors_rosidl_buffer_test
+
+#endif  // PLUGIN__SENSORS_TEST_UTILS_HPP_
