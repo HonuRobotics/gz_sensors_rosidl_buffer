@@ -567,16 +567,26 @@ public:
     pool_.reset();
     tf_static_.reset();
     node_.reset();
-    // The render objects can only be destroyed in the render thread: by the next render
-    // event of another instance (before it makes its sensors, which may have the same
-    // names). At exit there is none, and the scene, which owns them, stays with them:
-    // e.g. Ogre2WideAngleCamera's destructor destroys its Ogre workspaces, which are gone
-    // once Gazebo has shut the render engine down (a crash).
+    // The render objects, and what the gpu mode made in the render thread's GL context
+    // (which is not current here), can only be destroyed in the render thread: by the next
+    // render event of another instance (before it makes its sensors, which may have the
+    // same names). At exit there is none, and the scene, which owns the render objects,
+    // stays with them (e.g. Ogre2WideAngleCamera's destructor destroys its Ogre workspaces,
+    // which are gone once Gazebo has shut the render engine down: a crash), as the GL
+    // objects with their context.
     {
-      std::lock_guard<std::mutex> lock(orphans().mutex);
-      for (auto & s : sensors_) {
-        orphans().sensors.push_back(std::move(s));
+      Orphan gone;
+      gone.sensors = std::move(sensors_);
+      gone.packer = std::move(packer_);
+      for (const auto & [key, texture] : dmabuf_textures_) {
+        (void)key;
+        gone.textures.push_back(texture);
       }
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+      gone.stream = stream_;
+#endif
+      std::lock_guard<std::mutex> lock(orphans().mutex);
+      orphans().instances.push_back(std::move(gone));
     }
     // The context is shared by every instance (a world's, and those of models): the last
     // one shuts it down, if one of them made it.
@@ -1830,26 +1840,74 @@ private:
     s.info_pub.reset();
   }
 
-  /// Destroys a sensor's render objects, unless the scene destroyed them already (with
-  /// its link's visual). The Sensor itself is kept: what the scene destroyed is still
-  /// referenced by it.
+  /// Deletes what the gpu mode made for a sensor in the render thread's GL context, which
+  /// must be current (render thread): the textures its outputs are converted into, with
+  /// their CUDA registrations, its overlay, and what `packer` (the one that converted
+  /// them) keeps of its textures. A sensor that was not made whole, or never converted,
+  /// has none of them. The messages published do not need them: each has a buffer of its
+  /// own (cuda: a copy of the texture, in order before this; qc: the pool's block, which
+  /// a texture of the instance, not of the sensor, writes). Throws nothing.
+  static void release_gpu(Sensor & s, GlPacker & packer)
+  {
+    for (auto & o : s.outputs) {
+      // A view of the camera texture, whose GL name the next texture made can have.
+      if (o.source_id) {
+        packer.forget(o.source_id);
+        o.source_id = 0;
+      }
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+      if (o.resource) {
+        // Before its texture goes. It waits for the copies that read it.
+        const cudaError_t err = cudaGraphicsUnregisterResource(o.resource);
+        if (err != cudaSuccess) {
+          gzerr << "[gz_sensors_rosidl_buffer] " << s.cfg.name
+                << ": cudaGraphicsUnregisterResource: " << cudaGetErrorString(err) << "\n";
+        }
+        o.resource = nullptr;
+      }
+#endif
+      packer.delete_texture(o.texture);
+      o.texture = 0;
+    }
+    packer.delete_texture(s.overlay_texture);
+    s.overlay_texture = 0;
+  }
+
+  /// Destroys a sensor of this instance (see the other destroy).
   void destroy(std::unique_ptr<Sensor> s)
   {
-    // A view of the camera texture, whose GL name the next texture made can have.
-    for (const auto & o : s->outputs) {
-      if (o.source_id) {
-        packer_.forget(o.source_id);
-      }
-    }
+    destroy(std::move(s), packer_);
+  }
+
+  /// Destroys a sensor, which is unpublished (render thread): what the gpu mode made for
+  /// it with `packer`, its instance's (release_gpu), and its render objects, unless the
+  /// scene destroyed them already (with its link's visual). Of the Sensor only its
+  /// references to the render objects are kept, for good (see Remains); the rest (its
+  /// frames read back, its overlay) is freed. It can be a sensor that was not made whole.
+  void destroy(std::unique_ptr<Sensor> s, GlPacker & packer)
+  {
+    release_gpu(*s, packer);
+    // The render objects' events call into the Sensor: not after this.
+    s->c1.reset();
+    s->c2.reset();
+    Remains remains;
     const std::vector<gz::rendering::SensorPtr> objects = {s->camera, s->depth, s->wide,
       s->rays, s->thermal, s->segmentation, s->labels, s->boxes_camera};
     for (const auto & object : objects) {
-      if (object && scene_->HasSensor(object)) {
+      if (!object) {
+        continue;
+      }
+      if (scene_->HasSensor(object)) {
         scene_->DestroySensor(object);
       }
+      remains.objects.push_back(object);
     }
-    static auto * destroyed = new std::vector<std::unique_ptr<Sensor>>();
-    destroyed->push_back(std::move(s));
+    s.reset();
+    if (!remains.objects.empty()) {
+      // Never emptied nor deleted, on purpose (see Remains): one entry per sensor destroyed.
+      static auto * destroyed = new std::vector<Remains>();
+      destroyed->push_back(std::move(remains));
+    }
   }
 
   /// The pose of a sensor in its parent link, from the link's frame (its name).
@@ -1955,14 +2013,29 @@ private:
     }
     // First the sensors that are going, whose names and GL textures new ones can reuse.
     {
-      // The sensors of the instances that are gone (a model's, with the model).
-      std::vector<std::unique_ptr<Sensor>> gone;
+      // What the instances that are gone left (a model's, with the model): their sensors,
+      // then what their gpu mode made for all of them.
+      std::vector<Orphan> gone;
       {
         std::lock_guard<std::mutex> lock(orphans().mutex);
-        gone.swap(orphans().sensors);
+        gone.swap(orphans().instances);
       }
-      for (auto & s : gone) {
-        destroy(std::move(s));
+      for (auto & instance : gone) {
+        for (auto & s : instance.sensors) {
+          destroy(std::move(s), instance.packer);
+        }
+        for (const unsigned int texture : instance.textures) {
+          instance.packer.delete_texture(texture);
+        }
+        if (instance.packer.ready()) {
+          instance.packer.release();
+        }
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+        if (instance.stream) {
+          // The copies queued on it finish first (CUDA frees the stream after them).
+          cudaStreamDestroy(instance.stream);
+        }
+#endif
       }
     }
     // Those whose link is gone (its model was removed; a model spawned again since has a
@@ -2743,11 +2816,36 @@ private:
     return models;
   }
   static std::mutex & models_mutex() {static std::mutex m; return m;}
-  /// The sensors of instances destroyed, for the render thread to destroy.
+  /// What is left of a sensor destroyed: its render objects, which the scene has destroyed
+  /// (DestroySensor, or with the link's visual) and which are never let go of. Their last
+  /// reference runs gz-rendering's destructors, which destroy the Ogre objects again:
+  /// that is not safe for every kind of sensor (an Ogre2DepthCamera whose initialization
+  /// failed crashes there, in Ogre::SceneManager::destroyCamera; an Ogre2WideAngleCamera
+  /// destroys its workspaces), nor when: at exit the static objects go after the render
+  /// engine. A few shared pointers per sensor destroyed, not its frames: each entry is
+  /// small, but the list of them (see destroy) grows by one per sensor destroyed for the
+  /// life of the process, and is never emptied.
+  struct Remains
+  {
+    std::vector<gz::rendering::SensorPtr> objects;
+  };
+  /// What an instance destroyed leaves for the render thread to destroy (see the
+  /// destructor): its sensors, and what its gpu mode made in the GL context for all of
+  /// them (the packer's programs, the textures of the qc storage's dma-bufs, the CUDA
+  /// stream).
+  struct Orphan
+  {
+    std::vector<std::unique_ptr<Sensor>> sensors;
+    GlPacker packer;
+    std::vector<unsigned int> textures;
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+    cudaStream_t stream = nullptr;
+#endif
+  };
   struct Orphans
   {
     std::mutex mutex;
-    std::vector<std::unique_ptr<Sensor>> sensors;
+    std::vector<Orphan> instances;
   };
   static Orphans & orphans() {static auto * o = new Orphans(); return *o;}
   /// The render event's way to this instance, which can be destroyed while the render
