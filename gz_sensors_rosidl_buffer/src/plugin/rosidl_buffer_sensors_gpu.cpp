@@ -169,8 +169,10 @@ void RosidlBufferSensors::convert(Sensor & s, Output & o, unsigned int src, unsi
     for (bool flip : {false, true}) {
       run(flip);
       const Bytes got = GlPacker::read(dst, o.kind, o.elements, o.rows);
-      evidence[flip] = mismatches(got, expected, floats, 1e-5f);
-      differ[flip] = mismatches(got, expected, floats, 1e-5f, NotFinite::kAny);
+      evidence[flip] = mismatches(got, expected, floats, 1e-5f, NotFinite::kSame,
+          kLidarPointWords);
+      differ[flip] = mismatches(got, expected, floats, 1e-5f, NotFinite::kAny,
+          kLidarPointWords);
     }
     o.order.add(evidence[0], evidence[1], o.rows);
     std::ostringstream m;
@@ -241,7 +243,8 @@ void RosidlBufferSensors::check_message(Sensor & s, Output & o, const Bytes & go
     return;
   }
   const bool floats = o.kind == Kind::kCloudFromRays;
-  const size_t differ = mismatches(got, it->second, floats, 1e-5f, NotFinite::kAny);
+  const size_t differ = mismatches(got, it->second, floats, 1e-5f, NotFinite::kAny,
+      kLidarPointWords);
   std::ostringstream m;
   m << s.cfg.name << " kind " << o.kind << ": first message (" << to_string(storage_)
     << " storage): " << differ << of_elements(it->second.size(), floats)

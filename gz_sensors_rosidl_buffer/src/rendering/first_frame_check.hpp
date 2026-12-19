@@ -43,13 +43,29 @@ enum class NotFinite
   kAny,
 };
 
+/// Which of the 4-byte words of float data are not floats: the data is records of `step`
+/// words, and bit i of `exact` is set if word i of each record is an integer or padding,
+/// which matches only the same bits. Read as a float, a small integer is a denormal, and
+/// two of them are within any tolerance: a wrong one would not be counted.
+struct Words
+{
+  size_t step = 1;      ///< Words in a record.
+  uint32_t exact = 0;   ///< Bit i: word i is compared bit for bit.
+};
+
+/// A lidar's point (GlPacker::kCloudFromRays, 24 bytes): x, y, z and intensity are floats;
+/// the ring (uint16) with its padding, and the padding to 24 bytes, which the conversion
+/// and the cpu mode both write as zeros, are not.
+inline constexpr Words kLidarPointWords{6, 0b110000};
+
 /// Bytes that differ; for float data (`floats`), elements that differ by more than `tol`
 /// relative to the larger of 1 and |a's element| (a finite one never matches one that is
-/// not; those that are not, as `not_finite` says; bytes after the last whole float are not
-/// looked at). Buffers of different sizes differ in everything: the size of the larger.
+/// not; those that are not, as `not_finite` says; the words that `words` says are not
+/// floats, by their bits; bytes after the last whole float are not looked at). Buffers of
+/// different sizes differ in everything: the size of the larger.
 size_t mismatches(
   const std::vector<uint8_t> & a, const std::vector<uint8_t> & b, bool floats = false,
-  float tol = 0, NotFinite not_finite = NotFinite::kSame);
+  float tol = 0, NotFinite not_finite = NotFinite::kSame, Words words = {});
 
 /// The order of an output's rows in its source texture.
 enum class RowOrder

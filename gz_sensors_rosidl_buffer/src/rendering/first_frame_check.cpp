@@ -24,7 +24,7 @@ namespace gz_sensors_rosidl_buffer
 
 size_t mismatches(
   const std::vector<uint8_t> & a, const std::vector<uint8_t> & b, bool floats, float tol,
-  NotFinite not_finite)
+  NotFinite not_finite, Words words)
 {
   if (a.size() != b.size()) {
     return std::max(a.size(), b.size());
@@ -36,7 +36,13 @@ size_t mismatches(
     }
     return n;
   }
+  const size_t step = std::max<size_t>(words.step, 1);
   for (size_t i = 0; i + 4 <= a.size(); i += 4) {
+    const size_t word = (i / 4) % step;
+    if (word < 32 && (words.exact >> word & 1u)) {
+      n += std::memcmp(&a[i], &b[i], 4) != 0;
+      continue;
+    }
     float x, y;
     std::memcpy(&x, &a[i], 4);
     std::memcpy(&y, &b[i], 4);
