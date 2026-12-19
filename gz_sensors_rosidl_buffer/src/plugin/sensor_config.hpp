@@ -33,9 +33,35 @@
 #include <sdf/Element.hh>
 
 #include "compression/compression.hpp"
+#include "rclcpp/qos.hpp"
 
 namespace gz_sensors_rosidl_buffer
 {
+
+/// The QoS of a sensor's publishers (<qos>): its images, clouds, scans, boxes, CameraInfo
+/// and their compressed twins. The history is the last `depth` messages; the rest is
+/// rclcpp's default (volatile).
+struct Qos
+{
+  int depth = 3;  // <depth>, at least 1
+  bool reliable = true;  // <reliability>: reliable | best_effort
+};
+
+/// A <qos>'s values into `qos`: false, with the reason in `error` and `qos` as it was, if
+/// the depth is less than 1 or the reliability is not `reliable` or `best_effort`.
+bool qos_from(int depth, const std::string & reliability, Qos & qos, std::string & error);
+
+/// The <qos> of an element (the plugin's, or a sensor's), `defaults` for what it does not
+/// say and if it has none; false as qos_from, with `qos` then the defaults.
+bool read_qos(const sdf::Element & parent, const Qos & defaults, Qos & qos, std::string & error);
+
+/// The elements of an element's <qos> that are not known (anything but <depth> and
+/// <reliability>, e.g. a <durability>): they do nothing, which the user should be told,
+/// since a QoS that is not the one expected is hard to see from the subscriber's side.
+std::vector<std::string> unknown_qos_elements(const sdf::Element & parent);
+
+/// The rclcpp QoS of a Qos: the one place that makes it.
+rclcpp::QoS ros_qos(const Qos & qos);
 
 /// Simulation time in nanoseconds.
 int64_t to_ns(const std::chrono::steady_clock::duration & t);
@@ -108,6 +134,8 @@ struct Config
   double noise_mean = 0, noise_stddev = 0, noise_bias = 0, noise_precision = 0;
   // <compression>: the compressed twins of its image and point cloud outputs.
   compression::Settings compression;
+  // <qos> of its publishers; the plugin's by default.
+  Qos qos;
 };
 
 /// A <box_type> as gz-sensors' BoundingBoxCameraSensor reads it; false if unknown.

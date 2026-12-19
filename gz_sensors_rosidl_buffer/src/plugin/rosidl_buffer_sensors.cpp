@@ -25,6 +25,10 @@
 //     <sdf_sensors>false</sdf_sensors>  <!-- optional: also the SDF <sensor>s (see below) -->
 //     <compression>...</compression>  <!-- optional: every sensor's default (see below) -->
 //     <compression_threads>4</compression_threads>  <!-- optional: the encoders' threads -->
+//     <qos>                           <!-- optional: of every publisher; also in a sensor -->
+//       <depth>3</depth>                        <!-- the last N messages, at least 1 -->
+//       <reliability>reliable</reliability>     <!-- reliable | best_effort -->
+//     </qos>
 //     <camera name="cam0">                     <!-- sensor_msgs/Image rgb8 -->
 //       <parent>robot::base_link</parent>       <!-- optional: <model>::<link> -->
 //       <pose>0 0 0.5 0 0.1 0</pose>            <!-- in the parent link, or the world -->
@@ -111,9 +115,13 @@
 // ROS side: one node per instance of the plugin, gz_sensors_rosidl_buffer (a model's plugin:
 // gz_sensors_rosidl_buffer_<model>, its scoped name with the characters ROS does not allow
 // as `_`), made in rclcpp's default context (initialized here, without signal handlers, if
-// nothing did before). The node is never spun: it only publishes, and its parameter services
-// do not answer. Every publisher, the compressed topics' too, has the default QoS with a
-// depth of 3 (reliable, volatile); /tf_static has tf2_ros' static broadcaster's own.
+// nothing did before). The node is never spun: it only publishes, so it is made without
+// what needs an executor to answer or nobody writes to (no parameter services or events,
+// no type description service, no /rosout: the plugin logs with Gazebo's console).
+// Every publisher of a sensor, its CameraInfo and compressed topics too, has the sensor's
+// <qos>, by default the plugin's, by default the last 3 messages, reliable (volatile); a
+// <qos> that is not valid is an error (the plugin's: no sensors; a sensor's: that sensor
+// is left out). /tf_static has tf2_ros' static broadcaster's own.
 //
 // The data and message layouts are those of Gazebo's sensors and ros_gz_bridge:
 //   camera               the image of a camera.
@@ -602,6 +610,14 @@ public:
     // The plugin's <compression>: the default of every sensor (the SDF sensors take it).
     compression_ = compression::read_settings(sdf, compression::Settings(), "plugin");
     compression_threads_ = compression::read_threads(sdf);
+    // The plugin's <qos>: the default of every sensor (the SDF sensors take it).
+    std::string qos_error;
+    warn_unknown_qos(*sdf, "the plugin");
+    if (!read_qos(*sdf, Qos(), qos_, qos_error)) {
+      gzerr << "[gz_sensors_rosidl_buffer] " << qos_error << "\n";
+      failed_ = true;
+      return;
+    }
     if (mode_ != "cpu" && mode_ != "gpu") {
       gzerr << "[gz_sensors_rosidl_buffer] unknown mode [" << mode_ << "] (cpu or gpu)\n";
       failed_ = true;
@@ -681,6 +697,11 @@ public:
         }
         configure_noise(*el, c);
         c.compression = compression::read_settings(el, compression_, c.name);
+        warn_unknown_qos(*el, c.name);
+        if (!read_qos(*el, qos_, c.qos, qos_error)) {
+          gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": " << qos_error << "\n";
+          continue;
+        }
         const std::string suffix = c.type == "lidar" ? "/points" :
           c.type == "depth_camera" ? "/depth" : c.type == "segmentation_camera" ? "" : "/image";
         c.topic = el->Get<std::string>("topic", "/" + c.name + suffix).first;
@@ -714,7 +735,16 @@ public:
     }
     ++instances();
     configured_ = true;
-    node_ = rclcpp::Node::make_shared(node_name);
+    // The node only publishes and is never spun: it starts nothing that needs an executor
+    // to answer (the parameter services, the type description service) and nothing
+    // nobody writes to (the parameter events, and /rosout: the plugin logs with Gazebo's
+    // console).
+    node_ = rclcpp::Node::make_shared(
+      node_name, rclcpp::NodeOptions()
+      .start_parameter_services(false)
+      .start_parameter_event_publisher(false)
+      .enable_rosout(false)
+      .append_parameter_override("start_type_description_service", false));
     events_ = &events;
     guard_->self = this;
     render_connection_ = events.Connect<gz::sim::events::Render>(
@@ -881,6 +911,16 @@ public:
     }
   }
 
+  /// Says which elements of the <qos> of `parent` (the plugin's element or a sensor's,
+  /// `who`) do nothing (see unknown_qos_elements).
+  static void warn_unknown_qos(const sdf::Element & parent, const std::string & who)
+  {
+    for (const auto & name : unknown_qos_elements(parent)) {
+      gzwarn << "[gz_sensors_rosidl_buffer] " << who << ": <qos> has no <" << name
+             << ">, it is ignored (<depth> and <reliability> are what it has)\n";
+    }
+  }
+
   /// Whether a sensor can be made as configured (see invalid_reason); logged if not.
   bool valid(const Config & c) const
   {
@@ -1001,6 +1041,7 @@ public:
     }
     c.publish_tf = c.frame_id.empty();
     c.compression = compression_;
+    c.qos = qos_;
     // As Gazebo: 0 (SDF's default) updates at every simulation step.
     c.rate = sensor.UpdateRate();
     c.period_ns = period_of(c.rate);
@@ -1394,6 +1435,7 @@ private:
         s->link = parent;
       }
       Sensor * sp = s.get();
+      const rclcpp::QoS qos = ros_qos(c.qos);
       if (c.type == "camera") {
         s->camera = made(scene_->CreateCamera(unused("rosidl_buffer_" + c.name)), "camera");
         set_camera(*s->camera, c);
@@ -1419,9 +1461,9 @@ private:
           "rgb8"));
         const std::string & boxes = c.boxes_topic;
         if (c.box_type == gz::rendering::BoundingBoxType::BBT_BOX3D) {
-          s->boxes_pub = node_->create_publisher<vision_msgs::msg::Detection3DArray>(boxes, 3);
+          s->boxes_pub = node_->create_publisher<vision_msgs::msg::Detection3DArray>(boxes, qos);
         } else {
-          s->boxes_pub = node_->create_publisher<vision_msgs::msg::Detection2DArray>(boxes, 3);
+          s->boxes_pub = node_->create_publisher<vision_msgs::msg::Detection2DArray>(boxes, qos);
         }
       } else if (c.type == "rgbd_camera" || c.type == "depth_camera") {
         // As gz-sensors' RgbdCameraSensor and DepthCameraSensor: one depth camera gives
@@ -1464,7 +1506,7 @@ private:
             o.elements = c.width;
             o.rows = c.height;
             o.on_demand = true;
-            o.pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(c.points_topic, 3);
+            o.pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(c.points_topic, qos);
             s->outputs.push_back(o);
           }
         } else {
@@ -1478,7 +1520,7 @@ private:
             o.elements = c.width;
             o.rows = c.height;
             o.on_demand = true;
-            o.pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(c.points_topic, 3);
+            o.pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(c.points_topic, qos);
             s->outputs.push_back(o);
           }
         }
@@ -1586,7 +1628,7 @@ private:
         o.kind = Kind::kCloudFromRays;
         o.elements = static_cast<int>(s->rays->RangeCount());
         o.rows = static_cast<int>(s->rays->VerticalRangeCount());
-        o.pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(c.topic, 3);
+        o.pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(c.topic, qos);
         s->outputs.push_back(o);
         const float hstep = o.elements > 1 ?
           static_cast<float>((c.max_angle - c.min_angle) / (o.elements - 1)) : 0.f;
@@ -1605,7 +1647,7 @@ private:
                 << c.noise_bias << " m, precision " << c.noise_precision << " m\n";
         }
         if (c.laser_scan) {
-          s->scan_pub = node_->create_publisher<sensor_msgs::msg::LaserScan>(c.scan_topic, 3);
+          s->scan_pub = node_->create_publisher<sensor_msgs::msg::LaserScan>(c.scan_topic, qos);
           if (mode_ == "gpu") {
             gzmsg << "[gz_sensors_rosidl_buffer] " << c.name << ": " << c.scan_topic
                   << " (LaserScan) has no rosidl::Buffer field: in the gpu mode its ring "
@@ -1732,7 +1774,8 @@ private:
     }
     info.k = {k[0], 0, k[2], 0, k[1], k[3], 0, 0, 1};
     info.p = {p[0], 0, p[2], tx, 0, p[1], p[3], ty, 0, 0, 1, 0};
-    s.info_pub = node_->create_publisher<sensor_msgs::msg::CameraInfo>(c.info_topic, 3);
+    s.info_pub = node_->create_publisher<sensor_msgs::msg::CameraInfo>(
+      c.info_topic, ros_qos(c.qos));
   }
 
   /// The compressed twin of an output, as its sensor's <compression> asks: an encoder for
@@ -1747,7 +1790,7 @@ private:
     std::unique_ptr<compression::Encoder> encoder;
     std::unique_ptr<compression::Sink> sink;
     std::string why_not, note;
-    const rclcpp::QoS qos(3);
+    const rclcpp::QoS qos = ros_qos(s.cfg.qos);
     if (o.kind == Kind::kCloudFromRays || o.kind == Kind::kCloudFromDepth ||
       o.kind == Kind::kCloudFromDepthGray)
     {
@@ -1985,7 +2028,7 @@ private:
     o.elements = c.width;
     o.rows = c.height;
     o.encoding = encoding;
-    o.pub = node_->create_publisher<sensor_msgs::msg::Image>(topic, 3);
+    o.pub = node_->create_publisher<sensor_msgs::msg::Image>(topic, ros_qos(c.qos));
     return o;
   }
 
@@ -2869,6 +2912,7 @@ private:
   // Compression: the plugin's <compression> (every sensor's default) and the worker pool,
   // made with the first compressed output.
   compression::Settings compression_;
+  Qos qos_;  // the plugin's <qos>: the default of every sensor
   unsigned int compression_threads_ = 1;
   std::unique_ptr<compression::Pool> pool_;
   uint64_t timed_ = 0;
