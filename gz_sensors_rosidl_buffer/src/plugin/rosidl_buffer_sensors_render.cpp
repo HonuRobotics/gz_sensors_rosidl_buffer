@@ -194,8 +194,7 @@ void RosidlBufferSensors::on_render()
       }
       if (s->info_pub) {
         // The stamp of the frame's images.
-        s->info.header.stamp.sec = static_cast<int32_t>(sim_ns / 1000000000);
-        s->info.header.stamp.nanosec = static_cast<uint32_t>(sim_ns % 1000000000);
+        s->info.header.stamp = stamp_of(sim_ns);
         s->info_pub->publish(s->info);
       }
       const auto t2 = Clock::now();
@@ -272,9 +271,7 @@ void RosidlBufferSensors::publish(Sensor & s, Output & o, int64_t sim_ns)
   } else if (!fill_gpu(s, o, data)) {
     return;  // not complete in time: this frame of the output is not published
   }
-  if (o.kind == Kind::kCloudFromRays || o.kind == Kind::kCloudFromDepth ||
-    o.kind == Kind::kCloudFromDepthGray)
-  {
+  if (is_cloud(o.kind)) {
     auto msg = header<sensor_msgs::msg::PointCloud2>(s, sim_ns);
     msg->height = o.rows;
     msg->width = o.elements;
@@ -405,53 +402,59 @@ void RosidlBufferSensors::publish_scan(Sensor & s, int64_t sim_ns)
 
 void RosidlBufferSensors::publish_boxes(const Sensor & s, int64_t sim_ns)
 {
+  // A message of `msg`'s type with a detection per box, whose bbox `fill` sets.
+  auto send = [&](auto msg, auto && fill) {
+      using MsgT = typename decltype(msg)::element_type;
+      msg->detections.resize(s.boxes.size());
+      for (size_t i = 0; i < s.boxes.size(); ++i) {
+        const auto & box = s.boxes[i];
+        auto & d = msg->detections[i];
+        d.results.resize(1);
+        d.results[0].hypothesis.class_id = std::to_string(box.Label());
+        d.results[0].hypothesis.score = 1.0;
+        fill(box, d.bbox);
+      }
+      std::static_pointer_cast<rclcpp::Publisher<MsgT>>(s.boxes_pub)->publish(std::move(msg));
+    };
   if (s.cfg.box_type == gz::rendering::BoundingBoxType::BBT_BOX3D) {
-    auto msg = header<vision_msgs::msg::Detection3DArray>(s, sim_ns);
-    msg->detections.resize(s.boxes.size());
-    for (size_t i = 0; i < s.boxes.size(); ++i) {
-      const auto & box = s.boxes[i];
-      auto & d = msg->detections[i];
-      d.results.resize(1);
-      d.results[0].hypothesis.class_id = std::to_string(box.Label());
-      d.results[0].hypothesis.score = 1.0;
-      d.bbox.center.position.x = box.Center().X();
-      d.bbox.center.position.y = box.Center().Y();
-      d.bbox.center.position.z = box.Center().Z();
-      d.bbox.center.orientation.x = box.Orientation().X();
-      d.bbox.center.orientation.y = box.Orientation().Y();
-      d.bbox.center.orientation.z = box.Orientation().Z();
-      d.bbox.center.orientation.w = box.Orientation().W();
-      d.bbox.size.x = box.Size().X();
-      d.bbox.size.y = box.Size().Y();
-      d.bbox.size.z = box.Size().Z();
-    }
-    std::static_pointer_cast<rclcpp::Publisher<vision_msgs::msg::Detection3DArray>>(
-      s.boxes_pub)->publish(std::move(msg));
+    send(header<vision_msgs::msg::Detection3DArray>(s, sim_ns),
+      [](const gz::rendering::BoundingBox & box, vision_msgs::msg::BoundingBox3D & bbox) {
+        bbox.center.position.x = box.Center().X();
+        bbox.center.position.y = box.Center().Y();
+        bbox.center.position.z = box.Center().Z();
+        bbox.center.orientation.x = box.Orientation().X();
+        bbox.center.orientation.y = box.Orientation().Y();
+        bbox.center.orientation.z = box.Orientation().Z();
+        bbox.center.orientation.w = box.Orientation().W();
+        bbox.size.x = box.Size().X();
+        bbox.size.y = box.Size().Y();
+        bbox.size.z = box.Size().Z();
+      });
   } else {
-    auto msg = header<vision_msgs::msg::Detection2DArray>(s, sim_ns);
-    msg->detections.resize(s.boxes.size());
-    for (size_t i = 0; i < s.boxes.size(); ++i) {
-      const auto & box = s.boxes[i];
-      auto & d = msg->detections[i];
-      d.results.resize(1);
-      d.results[0].hypothesis.class_id = std::to_string(box.Label());
-      d.results[0].hypothesis.score = 1.0;
-      // Through the corners, as gz-sensors sends them and ros_gz_bridge takes them.
-      const auto min = box.Center() - box.Size() * 0.5;
-      const auto max = box.Center() + box.Size() * 0.5;
-      d.bbox.center.position.x = (min.X() + max.X()) / 2;
-      d.bbox.center.position.y = (min.Y() + max.Y()) / 2;
-      d.bbox.size_x = max.X() - min.X();
-      d.bbox.size_y = max.Y() - min.Y();
-    }
-    std::static_pointer_cast<rclcpp::Publisher<vision_msgs::msg::Detection2DArray>>(
-      s.boxes_pub)->publish(std::move(msg));
+    send(header<vision_msgs::msg::Detection2DArray>(s, sim_ns),
+      [](const gz::rendering::BoundingBox & box, vision_msgs::msg::BoundingBox2D & bbox) {
+        // Through the corners, as gz-sensors sends them and ros_gz_bridge takes them.
+        const auto min = box.Center() - box.Size() * 0.5;
+        const auto max = box.Center() + box.Size() * 0.5;
+        bbox.center.position.x = (min.X() + max.X()) / 2;
+        bbox.center.position.y = (min.Y() + max.Y()) / 2;
+        bbox.size_x = max.X() - min.X();
+        bbox.size_y = max.Y() - min.Y();
+      });
   }
 }
 
 void RosidlBufferSensors::fill_cpu(Sensor & s, const Output & o, uint8_t * out)
 {
   const size_t n = static_cast<size_t>(o.elements) * o.rows;
+  // The camera's image, read back here.
+  auto copy_camera = [&]() {
+      gz::rendering::PixelBuffer buffer(
+        o.elements, o.rows, gz::rendering::PF_R8G8B8, out, o.bytes());
+      if (!s.camera->CopyTo(buffer)) {
+        throw std::runtime_error("CopyTo failed");
+      }
+    };
   switch (o.kind) {
     case Kind::kRgbFromCamera: {
         if (s.wide) {
@@ -466,19 +469,11 @@ void RosidlBufferSensors::fill_cpu(Sensor & s, const Output & o, uint8_t * out)
           std::memcpy(out, s.colored_frame, o.bytes());
           break;
         }
-        gz::rendering::PixelBuffer buffer(
-          o.elements, o.rows, gz::rendering::PF_R8G8B8, out, o.bytes());
-        if (!s.camera->CopyTo(buffer)) {
-          throw std::runtime_error("CopyTo failed");
-        }
+        copy_camera();
         break;
       }
     case Kind::kRgbBoxesFromCamera: {
-        gz::rendering::PixelBuffer buffer(
-          o.elements, o.rows, gz::rendering::PF_R8G8B8, out, o.bytes());
-        if (!s.camera->CopyTo(buffer)) {
-          throw std::runtime_error("CopyTo failed");
-        }
+        copy_camera();
         // As BoundingBoxCameraSensor::Update.
         for (const auto & box : s.boxes) {
           s.boxes_camera->DrawBoundingBox(out, gz::math::Color::Green, box);

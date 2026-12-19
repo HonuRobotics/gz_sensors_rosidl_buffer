@@ -367,6 +367,19 @@ TEST(SensorConfig, BoxAndSegmentationTypes)
   EXPECT_FALSE(gz_sensors_rosidl_buffer::panoptic_of("depth", panoptic));
 }
 
+TEST(SensorConfig, TheAntiAliasingOfEachKindOfSensor)
+{
+  using gz_sensors_rosidl_buffer::default_anti_aliasing;
+  EXPECT_EQ(4, default_anti_aliasing(SensorType::kCamera));
+  EXPECT_EQ(0, default_anti_aliasing(SensorType::kBoundingBoxCamera));
+  EXPECT_EQ(2, default_anti_aliasing(SensorType::kRgbdCamera));
+  EXPECT_EQ(2, default_anti_aliasing(SensorType::kDepthCamera));
+  EXPECT_EQ(2, default_anti_aliasing(SensorType::kWideAngleCamera));
+  EXPECT_EQ(2, default_anti_aliasing(SensorType::kLidar));
+  EXPECT_EQ(2, default_anti_aliasing(SensorType::kThermalCamera));
+  EXPECT_EQ(2, default_anti_aliasing(SensorType::kSegmentationCamera));
+}
+
 TEST(SensorConfig, AmbientRangeOverTheViewAtTheFarPlane)
 {
   Config c = config(SensorType::kThermalCamera);

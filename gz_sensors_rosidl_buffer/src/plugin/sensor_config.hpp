@@ -191,6 +191,10 @@ bool box_type_of(const std::string & box, gz::rendering::BoundingBoxType & type)
 /// A <segmentation_type>: false if unknown, else whether it is panoptic (or instance).
 bool panoptic_of(std::string seg, bool & panoptic);
 
+/// The anti-aliasing of the camera of a kind of sensor when it gives none, as Gazebo's
+/// sensors have it: a camera 4, the bounding box sensor's camera none, the others 2.
+int default_anti_aliasing(SensorType type);
+
 /// The ambient temperature range of a thermal camera, as Gazebo's Sensors system computes
 /// it: the atmosphere's gradient over the height the camera sees at its far plane.
 double ambient_range_of(const Config & c, double gradient);

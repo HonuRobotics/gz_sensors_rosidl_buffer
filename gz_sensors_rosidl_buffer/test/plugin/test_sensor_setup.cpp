@@ -24,24 +24,14 @@
 #include "plugin/sensors_test_utils.hpp"
 #include "sensor_msgs/msg/image.hpp"
 
+using gz_sensors_rosidl_buffer_test::kSize;
+using gz_sensors_rosidl_buffer_test::Listener;
 using gz_sensors_rosidl_buffer_test::Simulation;
 using gz_sensors_rosidl_buffer_test::world;
 using sensor_msgs::msg::Image;
 
 namespace
 {
-
-const char * kSize = "<width>64</width><height>48</height>";
-
-/// The latest image of a topic.
-struct Listener
-{
-  Listener(rclcpp::Node & node, const std::string & topic)
-  : sub(node.create_subscription<Image>(
-        topic, 3, [this](Image::ConstSharedPtr msg) {image = std::move(msg);})) {}
-  Image::ConstSharedPtr image;
-  rclcpp::Subscription<Image>::SharedPtr sub;
-};
 
 void expect_frame(const Image & image, const std::string & encoding, size_t pixel_bytes)
 {

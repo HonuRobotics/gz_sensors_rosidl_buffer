@@ -25,6 +25,7 @@
 #include "sensor_msgs/msg/image.hpp"
 
 using gz_sensors_rosidl_buffer_test::reliability_of;
+using gz_sensors_rosidl_buffer_test::kSize;
 using gz_sensors_rosidl_buffer_test::Simulation;
 using gz_sensors_rosidl_buffer_test::world;
 using sensor_msgs::msg::Image;
@@ -33,7 +34,7 @@ using Reliability = rclcpp::ReliabilityPolicy;
 TEST(DefaultQos, EveryPublisherIsReliable)
 {
   Simulation sim(world(
-      std::string("<camera name=\"cam\"><width>64</width><height>48</height>") +
+      std::string("<camera name=\"cam\">") + kSize +
       "<compression><enabled>true</enabled></compression></camera>" +
       "<lidar name=\"scanner\"><samples>64</samples><vertical_samples>1</vertical_samples>" +
       "<laser_scan>true</laser_scan></lidar>"));

@@ -71,6 +71,13 @@ namespace gz_sensors_rosidl_buffer
 using Kind = GlPacker::Kind;
 using Bytes = std::vector<uint8_t>;
 
+/// Whether a kind of output is a point cloud (a PointCloud2); the others are images.
+inline bool is_cloud(Kind kind)
+{
+  return kind == Kind::kCloudFromRays || kind == Kind::kCloudFromDepth ||
+         kind == Kind::kCloudFromDepthGray;
+}
+
 class RosidlBufferSensors
   : public gz::sim::System,
   public gz::sim::ISystemConfigure,
@@ -104,6 +111,8 @@ public:
   static bool configure_thermal(
     const sdf::Element & el, double ambient, double gradient, Config & c);
 
+  /// An 8-bit thermal camera's resolution, at least 1 K as gz-sensors asks: 3 K, with a
+  /// warning, if it is less.
   static void check_thermal_resolution(Config & c);
 
   /// Says which elements of the <qos> of `parent` (the plugin's element or a sensor's,
@@ -114,6 +123,11 @@ public:
   bool valid(const Config & c) const;
 
   // --- SDF sensors ----------------------------------------------------------
+
+  /// The name of an entity under its world, as gz-sim scopes it (<model>::<link>::<sensor>,
+  /// with any nested models).
+  static std::string scoped_name(
+    const gz::sim::EntityComponentManager & ecm, gz::sim::Entity entity);
 
   /// Whether an entity is in the model the plugin is in (any, in a world).
   bool in_scope(const gz::sim::EntityComponentManager & ecm, gz::sim::Entity e) const;
@@ -321,6 +335,10 @@ private:
   /// the texture both modes read, so they publish the same noisy frame.
   void add_noise_pass(const gz::rendering::CameraPtr & camera, const Config & c);
 
+  /// What every kind of camera takes from its Config: the size of its image, its clip
+  /// planes, its field of view and its pose.
+  static void set_view(gz::rendering::Camera & camera, const Config & c);
+
   /// The image properties of a camera sensor.
   static void set_camera(gz::rendering::Camera & camera, const Config & c);
 
@@ -328,18 +346,30 @@ private:
     Kind kind, const Config & c, const std::string & topic,
     const std::string & encoding);
 
+  /// An output of points, `rows` of `elements`, and its publisher, with the QoS of `c`.
+  Output cloud_output(
+    Kind kind, int elements, int rows, const Config & c, const std::string & topic);
+
   // --- per frame ------------------------------------------------------------
 
   void on_render();
 
   void render(Sensor & s);
 
+  /// The stamp of a frame: its simulation time.
+  static builtin_interfaces::msg::Time stamp_of(int64_t sim_ns)
+  {
+    builtin_interfaces::msg::Time stamp;
+    stamp.sec = static_cast<int32_t>(sim_ns / 1000000000);
+    stamp.nanosec = static_cast<uint32_t>(sim_ns % 1000000000);
+    return stamp;
+  }
+
   template<typename MsgT>
   std::unique_ptr<MsgT> header(const Sensor & s, int64_t sim_ns)
   {
     auto msg = std::make_unique<MsgT>();
-    msg->header.stamp.sec = static_cast<int32_t>(sim_ns / 1000000000);
-    msg->header.stamp.nanosec = static_cast<uint32_t>(sim_ns % 1000000000);
+    msg->header.stamp = stamp_of(sim_ns);
     msg->header.frame_id = frame_of(s.cfg);
     return msg;
   }
