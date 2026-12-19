@@ -65,6 +65,12 @@ protected:
           // The scene makes no second object of a name: the first sensor keeps it.
           "<camera name=\"twin\">" + kSize + "</camera>" +
           "<depth_camera name=\"twin\">" + kSize + "</depth_camera>" +
+          // A bounding box camera's name is taken, and takes, like any other: by the
+          // name of its image camera (its own render camera has a name of the plugin's
+          // making, see setup()). The plugin makes the bounding box cameras last.
+          "<bounding_box_camera name=\"twin\">" + kSize + "</bounding_box_camera>" +
+          "<bounding_box_camera name=\"pair\">" + kSize + "</bounding_box_camera>" +
+          "<bounding_box_camera name=\"pair\">" + kSize + "</bounding_box_camera>" +
           "<depth_camera name=\"after\">" + kSize + "</depth_camera>"));
   }
 
@@ -103,6 +109,16 @@ TEST_F(SensorSetup, TheOnesThatCannotAreLeftOut)
   EXPECT_EQ(0u, sim_->node().count_publishers("/twin/depth"));
   EXPECT_EQ(0u, sim_->node().count_publishers("/twin/points"));
   EXPECT_EQ(1u, sim_->node().count_publishers("/twin/image"));
+  // The bounding box camera named as a camera is refused; of the two of one name the
+  // first stays, and the camera named as it is refused: one publisher of each topic.
+  Listener pair(sim_->node(), "/pair/image");
+  ASSERT_TRUE(sim_->spin_until([&]() {
+      return pair.image && sim_->node().count_publishers("/pair/boxes") > 0;
+    }));
+  expect_frame(*pair.image, "rgb8", 3);
+  EXPECT_EQ(0u, sim_->node().count_publishers("/twin/boxes"));
+  EXPECT_EQ(1u, sim_->node().count_publishers("/pair/boxes"));
+  EXPECT_EQ(1u, sim_->node().count_publishers("/pair/image"));
 }
 
 TEST_F(SensorSetup, TheServerGoesOn)
