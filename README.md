@@ -929,6 +929,12 @@ Sources include each other relative to `src/` (`#include "compression/compressio
   a plugin element come from its name (`/<name>/image`, ...): use a name that is a ROS name
   (letters, digits and `_`, not starting with a digit), or give its `<topic>`. Sizes and
   sample counts must be at least 1, and `0 < near < far` (a lidar's `near` can be 0).
+- **`<name>: ...; the sensor stops, the plugin's other sensors go on`** (gpu mode): what
+  the storage needs for an output of that sensor could not be made (its texture, its
+  buffer, their import or registration) or its conversion failed, with the reason before
+  the semicolon. That sensor is destroyed and its topics go; the others keep publishing.
+  A lidar of more than 5461 samples is one: its row of 24-byte points does not fit an
+  OpenGL texture of 32768 texels. It is not tried again until its model is spawned again.
 - **`storage '...' is not available for the gpu mode`** (nothing is published, RViz shows
   no images): this build has no such storage (the message lists the ones it has). Most
   often the plugin was built before the storage: set `GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA=1`

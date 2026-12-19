@@ -318,8 +318,8 @@ bool RosidlBufferSensors::fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_
       const unsigned int tex = packer_.texture_from_dmabuf(
         mapping->fd, o.kind, o.elements, o.rows, error);
       if (!tex) {
-        throw std::runtime_error(s.cfg.name + " (kind " + std::to_string(o.kind) + ", " +
-                std::to_string(o.elements) + " x " + std::to_string(o.rows) + "): " + error);
+        throw std::runtime_error("kind " + std::to_string(o.kind) + ", " +
+                std::to_string(o.elements) + " x " + std::to_string(o.rows) + ": " + error);
       }
       it = dmabuf_textures_.emplace(key, tex).first;
     }
