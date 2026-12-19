@@ -289,7 +289,8 @@ How it runs:
   encoded, queued or copied: one `get_subscription_count()` per output and frame. While
   only the compressed topic has subscribers, the raw message is not even published.
 - **Off the render thread.** The render thread hands the message it published to a pool of
-  worker threads (`<compression_threads>`, by default half the cores, at most 4) and goes
+  worker threads (`<compression_threads>`, by default half the cores, at most 4; a value
+  given is kept between 1 and the machine's hardware threads, or 4 if it has fewer) and goes
   on: per output one frame waits at most, and a newer frame replaces it (the older one is
   dropped and counted), so a slow encoder falls behind by whole frames and the messages of
   a topic stay in order. The workers encode and publish.
