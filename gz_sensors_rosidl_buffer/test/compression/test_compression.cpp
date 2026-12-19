@@ -50,6 +50,7 @@
 #include "compression/image/nvjpeg_encoder.hpp"
 
 namespace c = gz_sensors_rosidl_buffer::compression;
+using gz_sensors_rosidl_buffer::Storage;
 using Image = sensor_msgs::msg::Image;
 
 namespace
@@ -286,21 +287,21 @@ TEST(Compression, EncoderChoice)
   c::Settings s;
   std::string why, note;
   bool warn = false;
-  EXPECT_EQ(nullptr, c::make_image_encoder(s, "32FC1", false, "cpu", why, note, warn));
+  EXPECT_EQ(nullptr, c::make_image_encoder(s, "32FC1", false, Storage::kCpu, why, note, warn));
   EXPECT_NE(std::string::npos, why.find("compressedDepth"));
-  auto e = c::make_image_encoder(s, "mono16", false, "cpu", why, note, warn);
+  auto e = c::make_image_encoder(s, "mono16", false, Storage::kCpu, why, note, warn);
   ASSERT_NE(nullptr, e);
   EXPECT_NE(std::string::npos, e->describe().find("png level 3"));
   note.clear();
-  e = c::make_image_encoder(s, "rgb8", true, "cpu", why, note, warn);
+  e = c::make_image_encoder(s, "rgb8", true, Storage::kCpu, why, note, warn);
   EXPECT_NE(std::string::npos, e->describe().find("png"));
   EXPECT_FALSE(note.empty());
-  e = c::make_image_encoder(s, "rgb8", false, "cpu", why, note, warn);
+  e = c::make_image_encoder(s, "rgb8", false, Storage::kCpu, why, note, warn);
   EXPECT_NE(std::string::npos, e->describe().find("jpeg q95"));
   EXPECT_FALSE(e->device_input());
   // auto: the CPU unless the frames are cuda buffers and nvJPEG works.
   note.clear();
-  e = c::make_image_encoder(s, "rgb8", false, "cuda", why, note, warn);
+  e = c::make_image_encoder(s, "rgb8", false, Storage::kCuda, why, note, warn);
   EXPECT_FALSE(warn);
   std::string nv_why;
   const bool nvjpeg = c::make_nvjpeg_encoder(95, "rgb8", nv_why) != nullptr;
@@ -311,18 +312,18 @@ TEST(Compression, EncoderChoice)
   // gpu without nvJPEG (qc frames): the CPU, with a warning.
   s.encoder = "gpu";
   note.clear();
-  e = c::make_image_encoder(s, "rgb8", false, "qc", why, note, warn);
+  e = c::make_image_encoder(s, "rgb8", false, Storage::kQc, why, note, warn);
   EXPECT_TRUE(warn);
   EXPECT_FALSE(e->device_input());
   // gpu with PNG: the CPU, a note but no warning (there is no GPU PNG encoder).
   note.clear();
-  e = c::make_image_encoder(s, "mono16", false, "cuda", why, note, warn);
+  e = c::make_image_encoder(s, "mono16", false, Storage::kCuda, why, note, warn);
   EXPECT_FALSE(warn);
   EXPECT_FALSE(e->device_input());
   EXPECT_NE(std::string::npos, note.find("PNG has no GPU encoder"));
   // cpu: always the CPU.
   s.encoder = "cpu";
-  e = c::make_image_encoder(s, "rgb8", false, "cuda", why, note, warn);
+  e = c::make_image_encoder(s, "rgb8", false, Storage::kCuda, why, note, warn);
   EXPECT_FALSE(e->device_input());
   // nvJPEG does not do 16 bits.
   EXPECT_EQ(nullptr, c::make_nvjpeg_encoder(95, "mono16", nv_why));
@@ -381,6 +382,16 @@ TEST(Compression, PlainDecoders)
 
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
 /// The gpu mode: a CPU encoder gets the bytes of a cuda buffer, copied in its thread.
+// Where an input's data is, by the type of its buffer's backend: the names of the storages.
+TEST(Compression, AnInputOfACpuBufferIsStoredInTheCpu)
+{
+  const c::Input in{std::shared_ptr<const Image>(picture("rgb8"))};
+  EXPECT_EQ("cpu", in.backend());
+  EXPECT_TRUE(in.stored_in(Storage::kCpu));
+  EXPECT_FALSE(in.stored_in(Storage::kCuda));
+  EXPECT_FALSE(in.stored_in(Storage::kQc));
+}
+
 TEST(Compression, CudaInputToTheCpu)
 {
   if (!cuda_device()) {
@@ -399,6 +410,9 @@ TEST(Compression, CudaInputToTheCpu)
   }
   const c::Input in{std::shared_ptr<const Image>(gpu)};
   EXPECT_EQ("cuda", in.backend());
+  EXPECT_TRUE(in.stored_in(Storage::kCuda));
+  EXPECT_FALSE(in.stored_in(Storage::kCpu));
+  EXPECT_FALSE(in.stored_in(Storage::kQc));
   // In a thread of its own, as a worker: the copy is valid in that thread.
   const bool same = std::async(std::launch::async, [&in, &bytes]() {
         return std::memcmp(in.host_bytes(), bytes.data(), bytes.size()) == 0;

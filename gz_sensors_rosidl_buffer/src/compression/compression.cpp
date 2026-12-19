@@ -217,16 +217,21 @@ std::string Input::backend() const
   return data().get_backend_type();
 }
 
+bool Input::stored_in(Storage storage) const
+{
+  return data().get_backend_type() == to_string(storage);
+}
+
 const uint8_t * Input::host_bytes() const
 {
   const auto & d = data();
-  if (d.get_backend_type() == "cpu") {
+  if (stored_in(Storage::kCpu)) {
     return d.data();
   }
   if (!copied_) {
     const auto t0 = Clock::now();
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
-    if (d.get_backend_type() == "cuda") {
+    if (stored_in(Storage::kCuda)) {
       thread_local CudaStaging staging;
       host_ = staging.copy(d);
       copy_ms_ = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
@@ -289,7 +294,7 @@ bool Channel::run(const Input & in)
     stats_.bytes_out += out_bytes;
     stats_.cpu_us += thread_cpu_us() - cpu0;
     stats_.to_host += encoder_->device_input() ? encoder_->copied_to_host() :
-      (in.backend() == "cpu" ? 0 : in.size());
+      (in.stored_in(Storage::kCpu) ? 0 : in.size());
     stats_.copy_us += static_cast<uint64_t>(copy_ms * 1000.0);
     stats_.encode_us += micros(t1 - t0) - static_cast<uint64_t>(copy_ms * 1000.0);
     if (!logged_first_) {

@@ -57,13 +57,13 @@ namespace compression
 /// The encoder for images of `encoding` (rgb8, mono8, mono16) with these settings; null,
 /// with the reason in `why_not`, if there is none (32FC1 needs compressedDepth). `lossless`
 /// forces PNG (data images, e.g. a segmentation camera's labels map, whose values JPEG
-/// would change). `frames` is where the raw frames are ("cpu", "cuda", "qc": the backend of
-/// the messages' buffers), which with settings.encoder picks the CPU or the GPU encoder (see
+/// would change). `frames` is where the raw frames are (the storage of the messages'
+/// buffers), which with settings.encoder picks the CPU or the GPU encoder (see
 /// the table above). `note` says when the settings were not taken as they are; `warn`
 /// that settings.encoder asked for the GPU and did not get it.
 std::unique_ptr<Encoder> make_image_encoder(
   const Settings & settings, const std::string & encoding, bool lossless,
-  const std::string & frames, std::string & why_not, std::string & note, bool & warn);
+  Storage frames, std::string & why_not, std::string & note, bool & warn);
 
 /// The CPU encoders themselves (for the tests; make_image_encoder picks one).
 std::unique_ptr<Encoder> make_jpeg_encoder(int quality, bool turbojpeg);
