@@ -33,6 +33,7 @@
 #include <utility>
 #include <vector>
 
+#include "rendering/first_frame_check.hpp"
 #include "rendering/gl_packer.hpp"
 #include "rendering/gl_test_context.hpp"
 #include "rendering/range_noise.hpp"
@@ -380,6 +381,12 @@ TEST_F(GlPackerTest, CloudFromRays)
     for (bool flip : {false, true}) {
       const Bytes got = convert(GlPacker::kCloudFromRays, src, w, h, flip, rays);
       ASSERT_EQ(static_cast<size_t>(w * h * 24), got.size());
+      // The layout the gpu mode's check takes a lidar's point to have (kLidarPointWords)
+      // is the one read here: six words, the last two of them (the ring and the padding,
+      // below) no floats. A conversion with another layout fails this test, and with it
+      // tells that the constant is to change.
+      ASSERT_EQ(24u, gz_sensors_rosidl_buffer::kLidarPointWords.step * 4);
+      ASSERT_EQ(0b110000u, gz_sensors_rosidl_buffer::kLidarPointWords.exact);
       for (int j = 0; j < h; ++j) {
         for (int i = 0; i < w; ++i) {
           const std::string where = "noise " + std::to_string(noise) + " flip " +

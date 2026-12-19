@@ -144,6 +144,63 @@ TEST(Mismatches, ComputedFromANotFiniteValueAnyNotFiniteFloatIsTheSame)
   EXPECT_EQ(1u, mismatches(floats({kInf}), floats({-kInf}), false, 0, NotFinite::kAny));
 }
 
+// A lidar's point: four floats, then the ring and padding, which are not floats. Read as
+// floats, two rings are denormals (3 is 4.2e-45) within any tolerance of each other.
+TEST(Mismatches, WordsThatAreNotFloatsMatchOnlyTheSameBits)
+{
+  using gz_sensors_rosidl_buffer::kLidarPointWords;
+  using gz_sensors_rosidl_buffer::NotFinite;
+  using gz_sensors_rosidl_buffer::Words;
+  const float tol = 1e-5f;
+  auto points = [](const std::vector<uint32_t> & rings, float x = 1.0f, uint32_t pad = 0) {
+      Bytes out;
+      for (const uint32_t ring : rings) {
+        const Bytes xyzi = floats({x, 2.0f, 3.0f, 0.5f});
+        out.insert(out.end(), xyzi.begin(), xyzi.end());
+        const uint32_t tail[2] = {ring, pad};
+        const uint8_t * t = reinterpret_cast<const uint8_t *>(tail);
+        out.insert(out.end(), t, t + 8);
+      }
+      return out;
+    };
+  const Bytes right = points({0, 1, 2, 3}), off_by_one = points({1, 2, 3, 4});
+  // What the check did: no ring is counted, whatever it is.
+  EXPECT_EQ(0u, mismatches(right, off_by_one, true, tol));
+  EXPECT_EQ(0u, mismatches(right, points({3, 2, 1, 0}), true, tol));
+  EXPECT_EQ(0u, mismatches(right, points({0, 1, 2, 3}, 1.0f, 7), true, tol));
+  // With the words of a point: every ring that differs, and the padding.
+  for (const NotFinite rule : {NotFinite::kSame, NotFinite::kAny}) {
+    EXPECT_EQ(0u, mismatches(right, right, true, tol, rule, kLidarPointWords));
+    EXPECT_EQ(4u, mismatches(right, off_by_one, true, tol, rule, kLidarPointWords));
+    EXPECT_EQ(4u, mismatches(right, points({3, 2, 1, 0}), true, tol, rule, kLidarPointWords));
+    EXPECT_EQ(
+      4u, mismatches(right, points({0, 1, 2, 3}, 1.0f, 7), true, tol, rule, kLidarPointWords));
+    // The floats keep their tolerance.
+    EXPECT_EQ(
+      0u, mismatches(right, points({0, 1, 2, 3}, 1.000001f), true, tol, rule, kLidarPointWords));
+    EXPECT_EQ(
+      4u, mismatches(right, points({0, 1, 2, 3}, 1.1f), true, tol, rule, kLidarPointWords));
+  }
+  // And their rules for what is not finite: an exact word has none (0x7f800000 is a ring).
+  const Words second{2, 0b10};
+  const Bytes inf = floats({kInf, kInf}), minus = floats({-kInf, -kInf});
+  EXPECT_EQ(2u, mismatches(inf, minus, true, tol, NotFinite::kSame, second));
+  EXPECT_EQ(1u, mismatches(inf, minus, true, tol, NotFinite::kAny, second));
+  EXPECT_EQ(0u, mismatches(inf, inf, true, tol, NotFinite::kAny, second));
+  EXPECT_EQ(0u, mismatches(floats({0.0f, 1.0f}), floats({-0.0f, 1.0f}), true, tol,
+    NotFinite::kSame, second));
+  EXPECT_EQ(1u, mismatches(floats({1.0f, 0.0f}), floats({1.0f, -0.0f}), true, tol,
+    NotFinite::kSame, second));
+  // Data that ends within a record: its whole words, each as its place says.
+  Bytes cut = right, cut_wrong = off_by_one;
+  cut.resize(24 + 20 + 2);
+  cut_wrong.resize(24 + 20 + 2);
+  EXPECT_EQ(2u, mismatches(cut, cut_wrong, true, tol, NotFinite::kSame, kLidarPointWords));
+  // Bytes have no words; no step is a step of one.
+  EXPECT_EQ(1u, mismatches(points({0}), points({1}), false, 0, NotFinite::kSame, kLidarPointWords));
+  EXPECT_EQ(0u, mismatches(right, off_by_one, true, tol, NotFinite::kSame, Words{0, 0}));
+}
+
 TEST(Mismatches, BytesAfterTheLastWholeFloatAreNotCompared)
 {
   Bytes a = floats({1.0f}), b = floats({1.0f});
