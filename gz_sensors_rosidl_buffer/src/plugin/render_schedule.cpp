@@ -26,6 +26,9 @@ namespace gz_sensors_rosidl_buffer
 void RenderSchedule::add(int64_t period)
 {
   std::lock_guard<std::mutex> lock(mutex_);
+  if (stopped_) {
+    return;
+  }
   periods_.insert(std::upper_bound(periods_.begin(), periods_.end(), period), period);
   requested_ = true;
 }
@@ -34,7 +37,7 @@ void RenderSchedule::set(std::vector<int64_t> periods)
 {
   std::sort(periods.begin(), periods.end());
   std::lock_guard<std::mutex> lock(mutex_);
-  if (periods != periods_) {
+  if (!stopped_ && periods != periods_) {
     periods_ = std::move(periods);
     changed_ = true;
   }
@@ -43,7 +46,15 @@ void RenderSchedule::set(std::vector<int64_t> periods)
 void RenderSchedule::request()
 {
   std::lock_guard<std::mutex> lock(mutex_);
-  requested_ = true;
+  requested_ = !stopped_;
+}
+
+void RenderSchedule::stop()
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  stopped_ = true;
+  periods_.clear();
+  requested_ = false;
 }
 
 bool RenderSchedule::due(int64_t now, int64_t origin)

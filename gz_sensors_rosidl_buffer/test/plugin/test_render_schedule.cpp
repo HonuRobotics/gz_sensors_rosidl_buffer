@@ -217,6 +217,24 @@ TEST(RenderSchedule, AResetStartsThePeriodsAtItsTime)
   EXPECT_EQ((Times{0, 100 * kMs, 200 * kMs}), frames(schedule, 0, 300 * kMs));
 }
 
+TEST(RenderSchedule, StoppedItAsksForNoFrameAgain)
+{
+  RenderSchedule schedule;
+  schedule.add(100000000);
+  EXPECT_TRUE(schedule.due(0, 0));
+  schedule.stop();
+  EXPECT_TRUE(schedule.periods().empty());
+  // The sensors of a model spawned later are still queued, resets still happen and the
+  // render thread may still tell its set: none of them brings the frames back.
+  schedule.add(33333333);
+  schedule.request();
+  schedule.set({200000000});
+  EXPECT_TRUE(schedule.periods().empty());
+  for (int64_t t = 1000000; t < 2000000000; t += 1000000) {
+    ASSERT_FALSE(schedule.due(t, 0)) << t;
+  }
+}
+
 TEST(RenderSchedule, ItsThreads)
 {
   // The simulation thread asks, a worker of it queues and the render thread reports.

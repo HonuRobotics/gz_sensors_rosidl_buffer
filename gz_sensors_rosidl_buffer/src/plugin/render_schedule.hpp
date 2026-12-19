@@ -54,6 +54,10 @@ public:
   /// first step after it).
   void request();
 
+  /// For good: no sensors and no frames from now on, whatever is added, set or requested
+  /// later (the system failed and publishes nothing any more).
+  void stop();
+
   /// Whether a frame is needed at the step of sim time `now`, with the sensors' periods
   /// counted from `origin` (0, or the time of the latest reset): at the first step at or
   /// after the start of a period of any sensor (as slot_of: one frame per sensor and
@@ -68,6 +72,7 @@ private:
   mutable std::mutex mutex_;
   std::vector<int64_t> periods_;  // sorted
   bool requested_ = false;  // a frame at the next step
+  bool stopped_ = false;  // stop(): nothing is due any more
   bool changed_ = false;  // periods_ since next_ was worked out
   /// The first time a sensor is due after the last frame asked for.
   int64_t next_ = std::numeric_limits<int64_t>::max();

@@ -2058,8 +2058,9 @@ private:
     } catch (const std::exception & e) {
       gzerr << "[gz_sensors_rosidl_buffer] " << e.what() << "\n";
       failed_ = true;
-      // Nothing is published from here on: no frame is asked for either.
-      schedule_.set({});
+      // Nothing is published from here on: no frame is asked for either, also for the
+      // sensors of a model spawned later, which are still queued (PostUpdate).
+      schedule_.stop();
     }
   }
 
