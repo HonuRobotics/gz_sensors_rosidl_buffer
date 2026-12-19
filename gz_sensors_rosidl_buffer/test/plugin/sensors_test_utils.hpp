@@ -94,6 +94,8 @@ inline std::string world(const std::string & plugin_elements)
 /// A Gazebo server running a world (see world()) in the background, and a node.
 /// One per process: a second server in a process loads the render engine again, which
 /// is not reliable (a test with several cases shares one, made in SetUpTestSuite).
+/// It must be destroyed before main() returns (in TearDownTestSuite, or as a local of
+/// the test), after every subscription made with its node: see its destructor.
 class Simulation
 {
 public:
@@ -106,6 +108,7 @@ public:
     setenv("GZ_SIM_SYSTEM_PLUGIN_PATH", paths.c_str(), 1);
     if (!rclcpp::ok()) {
       rclcpp::init(0, nullptr);
+      owns_context_ = true;
     }
     node_ = rclcpp::Node::make_shared("sensors_test");
     executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>();
@@ -117,12 +120,22 @@ public:
     server_->Run(false, 0, false);
   }
 
+  /// Nothing of ROS is left for exit(): the server first (the plugin's destructor lets
+  /// its publishers and node go, and the plugin does not shut down a context that is not
+  /// its own), then the executor and the node, then the context. A context still up at
+  /// exit() is shut down by rclcpp from an exit handler, among the destructors of the
+  /// other libraries' statics, in an order that is not this program's to choose: the
+  /// rosidl::Buffer backends, which the middleware loaded for this context, may be
+  /// unloaded before it (class_loader warns, and the heap is corrupted).
   ~Simulation()
   {
     server_->Stop();
     server_.reset();
     executor_.reset();
     node_.reset();
+    if (owns_context_ && rclcpp::ok()) {
+      rclcpp::shutdown();
+    }
   }
 
   rclcpp::Node & node() {return *node_;}
@@ -145,6 +158,7 @@ private:
   rclcpp::Node::SharedPtr node_;
   std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
   std::unique_ptr<gz::sim::Server> server_;
+  bool owns_context_ = false;  // rclcpp::init was this object's: so is the shutdown
 };
 
 }  // namespace gz_sensors_rosidl_buffer_test
