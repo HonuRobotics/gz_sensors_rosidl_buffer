@@ -1478,11 +1478,14 @@ private:
         // Ogre2BoundingBoxCamera leaves the compositor node definition of its workspace
         // (named after a hash of the camera's name) when it is destroyed, and a second
         // camera of that name makes Ogre throw in the scene's PreRender, which nothing
-        // catches: a model spawned again would end the server.
+        // catches: a model spawned again would end the server. It does not start as the
+        // name of a sensor in the scene does ("rosidl_buffer_"), so it is that of no
+        // sensor, whatever a sensor is called.
         static std::atomic<uint64_t> made_so_far{0};
         const std::string base = unused("rosidl_buffer_" + c.name);
         s->boxes_camera = made(scene_->CreateBoundingBoxCamera(
-              unused(base + "_boxes_" + std::to_string(made_so_far++))), "bounding box camera");
+              unused("rosidl_buffer#boxes" + std::to_string(made_so_far++) + "_" + c.name)),
+            "bounding box camera");
         set_camera(*s->boxes_camera, c);
         s->boxes_camera->SetBoundingBoxType(c.box_type);
         parent->AddChild(s->boxes_camera);

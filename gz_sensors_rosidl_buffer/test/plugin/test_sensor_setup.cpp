@@ -116,8 +116,6 @@ TEST_F(SensorSetup, TheOnesThatCannotAreLeftOut)
       return pair.image && sim_->node().count_publishers("/pair/boxes") > 0;
     }));
   expect_frame(*pair.image, "rgb8", 3);
-  // The bounding box camera named as a camera is refused; of the two of one name the
-  // first stays: one publisher of each of its topics.
   EXPECT_EQ(0u, sim_->node().count_publishers("/twin/boxes"));
   EXPECT_EQ(1u, sim_->node().count_publishers("/pair/boxes"));
   EXPECT_EQ(1u, sim_->node().count_publishers("/pair/image"));
