@@ -28,31 +28,40 @@
 
 using gz_sensors_rosidl_buffer::Config;
 using gz_sensors_rosidl_buffer::invalid_reason;
+using gz_sensors_rosidl_buffer::kSensorTypes;
 using gz_sensors_rosidl_buffer::link_frame;
+using gz_sensors_rosidl_buffer::Mode;
+using gz_sensors_rosidl_buffer::mode_of;
 using gz_sensors_rosidl_buffer::next_due;
 using gz_sensors_rosidl_buffer::period_of;
 using gz_sensors_rosidl_buffer::ros_topic;
+using gz_sensors_rosidl_buffer::sensor_type_of;
+using gz_sensors_rosidl_buffer::SensorType;
 using gz_sensors_rosidl_buffer::slot_of;
+using gz_sensors_rosidl_buffer::Storage;
+using gz_sensors_rosidl_buffer::storage_of;
+using gz_sensors_rosidl_buffer::to_string;
 using gz_sensors_rosidl_buffer::topics_of;
 
 namespace
 {
 
 /// A sensor of `type` as the plugin fills in the topics of its element <type name="s">.
-Config config(const std::string & type, const std::string & name = "s")
+Config config(SensorType type, const std::string & name = "s")
 {
   Config c;
   c.type = type;
   c.name = name;
   const std::string base = "/" + name;
-  c.topic = base + (type == "lidar" ? "/points" : type == "depth_camera" ? "/depth" :
-    type == "segmentation_camera" ? "" : "/image");
+  c.topic = base + (type == SensorType::kLidar ? "/points" :
+    type == SensorType::kDepthCamera ? "/depth" :
+    type == SensorType::kSegmentationCamera ? "" : "/image");
   c.image_topic = base + "/image";
   c.depth_topic = base + "/depth";
   c.points_topic = base + "/points";
   c.boxes_topic = base + "/boxes";
   c.scan_topic = base + "/scan";
-  if (type != "lidar") {
+  if (type != SensorType::kLidar) {
     c.info_topic = gz_sensors_rosidl_buffer::default_info_topic(c);
   }
   return c;
@@ -136,10 +145,10 @@ TEST(SensorConfig, GazeboTopicsAsRosNames)
   EXPECT_EQ("/world/w/model/_2wd/link/l", ros_topic("/world/w/model/2wd/link/l"));
   EXPECT_EQ("/", ros_topic(""));
   for (const char * topic : {"/my-robot/front.cam", "world/1/2x", "/a b/c~d", "/x/9"}) {
-    Config c = config("camera");
+    Config c = config(SensorType::kCamera);
     c.topic = ros_topic(topic);
     c.info_topic = gz_sensors_rosidl_buffer::default_info_topic(c);
-    EXPECT_EQ("", invalid_reason(c, false, "cpu")) << topic;
+    EXPECT_EQ("", invalid_reason(c, Mode::kCpu, Storage::kCpu)) << topic;
   }
 }
 
@@ -155,16 +164,16 @@ TEST(SensorConfig, TheLinkFrameIsTheLastPartOfTheScopedName)
 
 TEST(SensorConfig, FrameAndDefaultInfoTopic)
 {
-  Config c = config("camera", "cam0");
+  Config c = config(SensorType::kCamera, "cam0");
   EXPECT_EQ("cam0", gz_sensors_rosidl_buffer::frame_of(c));
   c.frame_id = "optical";
   EXPECT_EQ("optical", gz_sensors_rosidl_buffer::frame_of(c));
   EXPECT_EQ("/cam0/camera_info", c.info_topic);
   c.topic = "/front/left/image_raw";
   EXPECT_EQ("/front/left/camera_info", gz_sensors_rosidl_buffer::default_info_topic(c));
-  EXPECT_EQ("/r/camera_info", config("rgbd_camera", "r").info_topic);
-  EXPECT_EQ("/b/camera_info", config("bounding_box_camera", "b").info_topic);
-  Config seg = config("segmentation_camera", "seg");
+  EXPECT_EQ("/r/camera_info", config(SensorType::kRgbdCamera, "r").info_topic);
+  EXPECT_EQ("/b/camera_info", config(SensorType::kBoundingBoxCamera, "b").info_topic);
+  Config seg = config(SensorType::kSegmentationCamera, "seg");
   seg.topic = "/perception/seg";
   EXPECT_EQ("/perception/seg/camera_info", gz_sensors_rosidl_buffer::default_info_topic(seg));
 }
@@ -172,21 +181,22 @@ TEST(SensorConfig, FrameAndDefaultInfoTopic)
 TEST(SensorConfig, TopicsOfEachKindOfSensor)
 {
   using Topics = std::vector<std::string>;
-  EXPECT_EQ((Topics{"/s/image", "/s/camera_info"}), topics_of(config("camera")));
-  EXPECT_EQ((Topics{"/s/image", "/s/camera_info"}), topics_of(config("wide_angle_camera")));
-  EXPECT_EQ((Topics{"/s/image", "/s/camera_info"}), topics_of(config("thermal_camera")));
+  EXPECT_EQ((Topics{"/s/image", "/s/camera_info"}), topics_of(config(SensorType::kCamera)));
+  EXPECT_EQ((Topics{"/s/image", "/s/camera_info"}),
+    topics_of(config(SensorType::kWideAngleCamera)));
+  EXPECT_EQ((Topics{"/s/image", "/s/camera_info"}), topics_of(config(SensorType::kThermalCamera)));
   EXPECT_EQ((Topics{"/s/image", "/s/depth", "/s/points", "/s/camera_info"}),
-    topics_of(config("rgbd_camera")));
+    topics_of(config(SensorType::kRgbdCamera)));
   EXPECT_EQ((Topics{"/s/depth", "/s/points", "/s/camera_info"}),
-    topics_of(config("depth_camera")));
+    topics_of(config(SensorType::kDepthCamera)));
   EXPECT_EQ((Topics{"/s/colored_map", "/s/labels_map", "/s/camera_info"}),
-    topics_of(config("segmentation_camera")));
+    topics_of(config(SensorType::kSegmentationCamera)));
   EXPECT_EQ((Topics{"/s/image", "/s/boxes", "/s/camera_info"}),
-    topics_of(config("bounding_box_camera")));
-  Config depth = config("depth_camera");
+    topics_of(config(SensorType::kBoundingBoxCamera)));
+  Config depth = config(SensorType::kDepthCamera);
   depth.points = false;
   EXPECT_EQ((Topics{"/s/depth", "/s/camera_info"}), topics_of(depth));
-  Config lidar = config("lidar");
+  Config lidar = config(SensorType::kLidar);
   EXPECT_EQ((Topics{"/s/points"}), topics_of(lidar));
   lidar.laser_scan = true;
   EXPECT_EQ((Topics{"/s/points", "/s/scan"}), topics_of(lidar));
@@ -194,44 +204,44 @@ TEST(SensorConfig, TopicsOfEachKindOfSensor)
 
 TEST(SensorConfig, EveryKindIsValidWithItsDefaults)
 {
-  for (const char * type : {"camera", "rgbd_camera", "depth_camera", "wide_angle_camera",
-      "lidar", "thermal_camera", "segmentation_camera", "bounding_box_camera"})
-  {
-    EXPECT_EQ("", invalid_reason(config(type), false, "cpu")) << type;
-    EXPECT_EQ("", invalid_reason(config(type), true, "cuda")) << type;
+  for (const SensorType type : kSensorTypes) {
+    EXPECT_EQ("", invalid_reason(config(type), Mode::kCpu, Storage::kCpu)) << to_string(type);
+    EXPECT_EQ("", invalid_reason(config(type), Mode::kGpu, Storage::kCuda)) << to_string(type);
   }
 }
 
 TEST(SensorConfig, ASensorNeedsANameAndRosTopics)
 {
-  EXPECT_TRUE(has(invalid_reason(config("camera", ""), false, "cpu"), "name"));
+  EXPECT_TRUE(has(invalid_reason(config(SensorType::kCamera, ""), Mode::kCpu, Storage::kCpu),
+    "name"));
   // As the plugin makes the topics of <camera name="front-cam">.
-  const std::string reason = invalid_reason(config("camera", "front-cam"), false, "cpu");
+  const std::string reason = invalid_reason(config(SensorType::kCamera, "front-cam"), Mode::kCpu,
+    Storage::kCpu);
   EXPECT_TRUE(has(reason, "/front-cam/image")) << reason;
   EXPECT_TRUE(has(reason, "not a ROS topic name")) << reason;
   // Only the topics the sensor publishes on are looked at.
-  Config lidar = config("lidar");
+  Config lidar = config(SensorType::kLidar);
   lidar.scan_topic = "/not a name";
-  EXPECT_EQ("", invalid_reason(lidar, false, "cpu"));
+  EXPECT_EQ("", invalid_reason(lidar, Mode::kCpu, Storage::kCpu));
   lidar.laser_scan = true;
-  EXPECT_TRUE(has(invalid_reason(lidar, false, "cpu"), "/not a name"));
-  Config rgbd = config("rgbd_camera");
+  EXPECT_TRUE(has(invalid_reason(lidar, Mode::kCpu, Storage::kCpu), "/not a name"));
+  Config rgbd = config(SensorType::kRgbdCamera);
   rgbd.points_topic = "/9points";
-  EXPECT_TRUE(has(invalid_reason(rgbd, false, "cpu"), "/9points"));
+  EXPECT_TRUE(has(invalid_reason(rgbd, Mode::kCpu, Storage::kCpu), "/9points"));
   rgbd.points = false;
-  EXPECT_EQ("", invalid_reason(rgbd, false, "cpu"));
-  Config camera = config("camera");
+  EXPECT_EQ("", invalid_reason(rgbd, Mode::kCpu, Storage::kCpu));
+  Config camera = config(SensorType::kCamera);
   camera.info_topic = "/camera info";
-  EXPECT_TRUE(has(invalid_reason(camera, false, "cpu"), "/camera info"));
+  EXPECT_TRUE(has(invalid_reason(camera, Mode::kCpu, Storage::kCpu), "/camera info"));
 }
 
 TEST(SensorConfig, SizesAndRangesMustBePositive)
 {
   const double nan = std::nan(""), inf = std::numeric_limits<double>::infinity();
   auto camera = [](void (* change)(Config &)) {
-      Config c = config("camera");
+      Config c = config(SensorType::kCamera);
       change(c);
-      return invalid_reason(c, false, "cpu");
+      return invalid_reason(c, Mode::kCpu, Storage::kCpu);
     };
   EXPECT_TRUE(has(camera([](Config & c) {c.width = 0;}), "width"));
   EXPECT_TRUE(has(camera([](Config & c) {c.height = 0;}), "height"));
@@ -240,98 +250,100 @@ TEST(SensorConfig, SizesAndRangesMustBePositive)
   EXPECT_TRUE(has(camera([](Config & c) {c.far = c.near;}), "far"));
   EXPECT_TRUE(has(camera([](Config & c) {c.far = 0.01;}), "far"));
   EXPECT_TRUE(has(camera([](Config & c) {c.hfov = 0;}), "horizontal_fov"));
-  Config c = config("camera");
+  Config c = config(SensorType::kCamera);
   c.near = nan;
-  EXPECT_NE("", invalid_reason(c, false, "cpu"));
-  c = config("camera");
+  EXPECT_NE("", invalid_reason(c, Mode::kCpu, Storage::kCpu));
+  c = config(SensorType::kCamera);
   c.far = inf;
-  EXPECT_NE("", invalid_reason(c, false, "cpu"));
-  c = config("camera");
+  EXPECT_NE("", invalid_reason(c, Mode::kCpu, Storage::kCpu));
+  c = config(SensorType::kCamera);
   c.hfov = nan;
-  EXPECT_NE("", invalid_reason(c, false, "cpu"));
+  EXPECT_NE("", invalid_reason(c, Mode::kCpu, Storage::kCpu));
 
-  Config lidar = config("lidar");
+  Config lidar = config(SensorType::kLidar);
   lidar.samples = 0;
-  EXPECT_TRUE(has(invalid_reason(lidar, false, "cpu"), "samples"));
-  lidar = config("lidar");
+  EXPECT_TRUE(has(invalid_reason(lidar, Mode::kCpu, Storage::kCpu), "samples"));
+  lidar = config(SensorType::kLidar);
   lidar.vertical_samples = 0;
-  EXPECT_TRUE(has(invalid_reason(lidar, false, "cpu"), "vertical_samples"));
-  lidar = config("lidar");
+  EXPECT_TRUE(has(invalid_reason(lidar, Mode::kCpu, Storage::kCpu), "vertical_samples"));
+  lidar = config(SensorType::kLidar);
   lidar.near = 0;  // a lidar can start at 0, as SDF's <range><min>
-  EXPECT_EQ("", invalid_reason(lidar, false, "cpu"));
+  EXPECT_EQ("", invalid_reason(lidar, Mode::kCpu, Storage::kCpu));
   lidar.far = 0;
-  EXPECT_TRUE(has(invalid_reason(lidar, false, "cpu"), "near < far"));
+  EXPECT_TRUE(has(invalid_reason(lidar, Mode::kCpu, Storage::kCpu), "near < far"));
   // A lidar has no image: its (unused) camera fields are not looked at.
-  lidar = config("lidar");
+  lidar = config(SensorType::kLidar);
   lidar.width = 0;
   lidar.hfov = 0;
-  EXPECT_EQ("", invalid_reason(lidar, false, "cpu"));
+  EXPECT_EQ("", invalid_reason(lidar, Mode::kCpu, Storage::kCpu));
 
-  Config thermal = config("thermal_camera");
+  Config thermal = config(SensorType::kThermalCamera);
   thermal.resolution = 0;
-  EXPECT_TRUE(has(invalid_reason(thermal, false, "cpu"), "resolution"));
-  Config wide = config("wide_angle_camera");
+  EXPECT_TRUE(has(invalid_reason(thermal, Mode::kCpu, Storage::kCpu), "resolution"));
+  Config wide = config(SensorType::kWideAngleCamera);
   wide.env_texture_size = 0;
-  EXPECT_TRUE(has(invalid_reason(wide, false, "cpu"), "env_texture_size"));
-  wide = config("wide_angle_camera");
+  EXPECT_TRUE(has(invalid_reason(wide, Mode::kCpu, Storage::kCpu), "env_texture_size"));
+  wide = config(SensorType::kWideAngleCamera);
   wide.hfov = 3.4;  // over pi: what a wide angle camera is for
-  EXPECT_EQ("", invalid_reason(wide, false, "cpu"));
+  EXPECT_EQ("", invalid_reason(wide, Mode::kCpu, Storage::kCpu));
   // The others are pinhole cameras: less than pi.
-  for (const char * type : {"camera", "rgbd_camera", "depth_camera", "thermal_camera",
-      "segmentation_camera", "bounding_box_camera"})
+  for (const SensorType type : {SensorType::kCamera, SensorType::kRgbdCamera,
+      SensorType::kDepthCamera, SensorType::kThermalCamera, SensorType::kSegmentationCamera,
+      SensorType::kBoundingBoxCamera})
   {
+    const std::string name = to_string(type);
     Config pinhole = config(type);
     pinhole.hfov = 3.4;
-    EXPECT_TRUE(has(invalid_reason(pinhole, false, "cpu"), "less than pi")) << type;
+    EXPECT_TRUE(has(invalid_reason(pinhole, Mode::kCpu, Storage::kCpu), "less than pi")) << name;
     pinhole.hfov = M_PI;
-    EXPECT_TRUE(has(invalid_reason(pinhole, false, "cpu"), "less than pi")) << type;
+    EXPECT_TRUE(has(invalid_reason(pinhole, Mode::kCpu, Storage::kCpu), "less than pi")) << name;
     pinhole.hfov = 3.1;
-    EXPECT_EQ("", invalid_reason(pinhole, false, "cpu")) << type;
+    EXPECT_EQ("", invalid_reason(pinhole, Mode::kCpu, Storage::kCpu)) << name;
   }
 }
 
 TEST(SensorConfig, RowsTheGpuConversionCanWrite)
 {
   // rgb8 rows of 4 bytes at a time: widths that are multiples of 4, in the gpu mode only.
-  Config camera = config("camera");
+  Config camera = config(SensorType::kCamera);
   camera.width = 1278;
-  EXPECT_EQ("", invalid_reason(camera, false, "cpu"));
-  EXPECT_TRUE(has(invalid_reason(camera, true, "cuda"), "multiple of 4"));
-  Config depth = config("depth_camera");
+  EXPECT_EQ("", invalid_reason(camera, Mode::kCpu, Storage::kCpu));
+  EXPECT_TRUE(has(invalid_reason(camera, Mode::kGpu, Storage::kCuda), "multiple of 4"));
+  Config depth = config(SensorType::kDepthCamera);
   depth.width = 641;  // 4 bytes a pixel: any width
-  EXPECT_EQ("", invalid_reason(depth, true, "cuda"));
-  Config thermal = config("thermal_camera");
+  EXPECT_EQ("", invalid_reason(depth, Mode::kGpu, Storage::kCuda));
+  Config thermal = config(SensorType::kThermalCamera);
   thermal.width = 322;  // mono16: even widths
-  EXPECT_EQ("", invalid_reason(thermal, true, "cuda"));
+  EXPECT_EQ("", invalid_reason(thermal, Mode::kGpu, Storage::kCuda));
   thermal.eight_bit = true;
-  EXPECT_TRUE(has(invalid_reason(thermal, true, "cuda"), "multiple of 4"));
+  EXPECT_TRUE(has(invalid_reason(thermal, Mode::kGpu, Storage::kCuda), "multiple of 4"));
   // An RGB-D camera's rgb8 rows decide.
-  Config rgbd = config("rgbd_camera");
+  Config rgbd = config(SensorType::kRgbdCamera);
   rgbd.width = 642;
-  EXPECT_TRUE(has(invalid_reason(rgbd, true, "cuda"), "multiple of 4"));
+  EXPECT_TRUE(has(invalid_reason(rgbd, Mode::kGpu, Storage::kCuda), "multiple of 4"));
 
   // qc: rows of a multiple of 64 bytes.
-  camera = config("camera");
+  camera = config(SensorType::kCamera);
   camera.width = 1280;
-  EXPECT_EQ("", invalid_reason(camera, true, "qc"));
+  EXPECT_EQ("", invalid_reason(camera, Mode::kGpu, Storage::kQc));
   camera.width = 1000;
-  EXPECT_EQ("", invalid_reason(camera, true, "cuda"));
-  EXPECT_TRUE(has(invalid_reason(camera, true, "qc"), "multiple of 64 pixels"));
+  EXPECT_EQ("", invalid_reason(camera, Mode::kGpu, Storage::kCuda));
+  EXPECT_TRUE(has(invalid_reason(camera, Mode::kGpu, Storage::kQc), "multiple of 64 pixels"));
   depth.width = 632;
-  EXPECT_TRUE(has(invalid_reason(depth, true, "qc"), "multiple of 16 pixels"));
+  EXPECT_TRUE(has(invalid_reason(depth, Mode::kGpu, Storage::kQc), "multiple of 16 pixels"));
   depth.width = 640;
-  EXPECT_EQ("", invalid_reason(depth, true, "qc"));
-  thermal = config("thermal_camera");
+  EXPECT_EQ("", invalid_reason(depth, Mode::kGpu, Storage::kQc));
+  thermal = config(SensorType::kThermalCamera);
   thermal.width = 320;
-  EXPECT_EQ("", invalid_reason(thermal, true, "qc"));
+  EXPECT_EQ("", invalid_reason(thermal, Mode::kGpu, Storage::kQc));
   thermal.width = 336;
-  EXPECT_TRUE(has(invalid_reason(thermal, true, "qc"), "multiple of 32 pixels"));
-  Config lidar = config("lidar");
+  EXPECT_TRUE(has(invalid_reason(thermal, Mode::kGpu, Storage::kQc), "multiple of 32 pixels"));
+  Config lidar = config(SensorType::kLidar);
   lidar.samples = 1800;
-  EXPECT_EQ("", invalid_reason(lidar, true, "qc"));
+  EXPECT_EQ("", invalid_reason(lidar, Mode::kGpu, Storage::kQc));
   lidar.samples = 1801;
-  EXPECT_EQ("", invalid_reason(lidar, true, "cuda"));
-  EXPECT_TRUE(has(invalid_reason(lidar, true, "qc"), "8 lidar samples"));
+  EXPECT_EQ("", invalid_reason(lidar, Mode::kGpu, Storage::kCuda));
+  EXPECT_TRUE(has(invalid_reason(lidar, Mode::kGpu, Storage::kQc), "8 lidar samples"));
 }
 
 TEST(SensorConfig, BoxAndSegmentationTypes)
@@ -357,7 +369,7 @@ TEST(SensorConfig, BoxAndSegmentationTypes)
 
 TEST(SensorConfig, AmbientRangeOverTheViewAtTheFarPlane)
 {
-  Config c = config("thermal_camera");
+  Config c = config(SensorType::kThermalCamera);
   c.width = 320;
   c.height = 240;
   c.hfov = 1.2;
@@ -425,10 +437,10 @@ TEST(SensorConfig, QosOfTheSensorsPublishers)
   EXPECT_TRUE(qos.reliable);
 
   // A sensor's is checked with the rest of it.
-  Config c = config("camera");
+  Config c = config(SensorType::kCamera);
   EXPECT_EQ(3, c.qos.depth);
   c.qos.depth = 0;
-  EXPECT_TRUE(has(invalid_reason(c, false, "cpu"), "<depth>"));
+  EXPECT_TRUE(has(invalid_reason(c, Mode::kCpu, Storage::kCpu), "<depth>"));
 }
 
 TEST(SensorConfig, QosOfAnElement)
@@ -496,4 +508,66 @@ TEST(SensorConfig, WhatAQosDoesNotHave)
   }
   parent->InsertElement(qos);
   EXPECT_EQ((std::vector<std::string>{"durability", "history"}), unknown_qos_elements(*parent));
+}
+
+TEST(SensorConfig, EverySensorTypeHasOneName)
+{
+  // The elements of the plugin, in the order it reads them.
+  const std::vector<std::string> names = {"camera", "rgbd_camera", "depth_camera",
+    "wide_angle_camera", "lidar", "thermal_camera", "segmentation_camera",
+    "bounding_box_camera"};
+  ASSERT_EQ(names.size(), kSensorTypes.size());
+  for (size_t i = 0; i < names.size(); ++i) {
+    EXPECT_EQ(names[i], to_string(kSensorTypes[i]));
+    // Another kind than the one asked for, so that a parse that writes nothing is seen.
+    SensorType type = kSensorTypes[(i + 1) % names.size()];
+    EXPECT_TRUE(sensor_type_of(names[i], type)) << names[i];
+    EXPECT_EQ(kSensorTypes[i], type) << names[i];
+  }
+}
+
+TEST(SensorConfig, AnUnknownSensorTypeIsRefusedAndLeavesTheValue)
+{
+  for (const char * name : {"", "Camera", "LIDAR", "camera ", " camera", "gpu_lidar",
+      "rgbd", "cameras", "cpu"})
+  {
+    SensorType type = SensorType::kThermalCamera;
+    EXPECT_FALSE(sensor_type_of(name, type)) << "[" << name << "]";
+    EXPECT_EQ(SensorType::kThermalCamera, type) << "[" << name << "]";
+  }
+}
+
+TEST(SensorConfig, ModesByName)
+{
+  EXPECT_STREQ("cpu", to_string(Mode::kCpu));
+  EXPECT_STREQ("gpu", to_string(Mode::kGpu));
+  Mode mode = Mode::kGpu;
+  EXPECT_TRUE(mode_of("cpu", mode));
+  EXPECT_EQ(Mode::kCpu, mode);
+  EXPECT_TRUE(mode_of("gpu", mode));
+  EXPECT_EQ(Mode::kGpu, mode);
+  // Case sensitive, nothing trimmed, and a storage is not a mode.
+  for (const char * name : {"", "GPU", "Gpu", "gpu ", "cuda", "auto"}) {
+    EXPECT_FALSE(mode_of(name, mode)) << "[" << name << "]";
+    EXPECT_EQ(Mode::kGpu, mode) << "[" << name << "]";
+  }
+}
+
+TEST(SensorConfig, StoragesByName)
+{
+  EXPECT_STREQ("cpu", to_string(Storage::kCpu));
+  EXPECT_STREQ("cuda", to_string(Storage::kCuda));
+  EXPECT_STREQ("qc", to_string(Storage::kQc));
+  Storage storage = Storage::kQc;
+  EXPECT_TRUE(storage_of("cpu", storage));
+  EXPECT_EQ(Storage::kCpu, storage);
+  EXPECT_TRUE(storage_of("cuda", storage));
+  EXPECT_EQ(Storage::kCuda, storage);
+  EXPECT_TRUE(storage_of("qc", storage));
+  EXPECT_EQ(Storage::kQc, storage);
+  // Case sensitive, nothing trimmed, and a mode is not a storage.
+  for (const char * name : {"", "CUDA", "Qc", "cuda ", "gpu", "cuda_buffer", "qc_buffer"}) {
+    EXPECT_FALSE(storage_of(name, storage)) << "[" << name << "]";
+    EXPECT_EQ(Storage::kQc, storage) << "[" << name << "]";
+  }
 }

@@ -26,6 +26,86 @@
 namespace gz_sensors_rosidl_buffer
 {
 
+const char * to_string(SensorType type)
+{
+  switch (type) {
+    case SensorType::kCamera:
+      return "camera";
+    case SensorType::kRgbdCamera:
+      return "rgbd_camera";
+    case SensorType::kDepthCamera:
+      return "depth_camera";
+    case SensorType::kWideAngleCamera:
+      return "wide_angle_camera";
+    case SensorType::kLidar:
+      return "lidar";
+    case SensorType::kThermalCamera:
+      return "thermal_camera";
+    case SensorType::kSegmentationCamera:
+      return "segmentation_camera";
+    case SensorType::kBoundingBoxCamera:
+      return "bounding_box_camera";
+  }
+  return "";
+}
+
+const char * to_string(Mode mode)
+{
+  switch (mode) {
+    case Mode::kCpu:
+      return "cpu";
+    case Mode::kGpu:
+      return "gpu";
+  }
+  return "";
+}
+
+const char * to_string(Storage storage)
+{
+  switch (storage) {
+    case Storage::kCpu:
+      return "cpu";
+    case Storage::kCuda:
+      return "cuda";
+    case Storage::kQc:
+      return "qc";
+  }
+  return "";
+}
+
+bool sensor_type_of(const std::string & name, SensorType & type)
+{
+  for (const SensorType t : kSensorTypes) {
+    if (name == to_string(t)) {
+      type = t;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool mode_of(const std::string & name, Mode & mode)
+{
+  for (const Mode m : {Mode::kCpu, Mode::kGpu}) {
+    if (name == to_string(m)) {
+      mode = m;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool storage_of(const std::string & name, Storage & storage)
+{
+  for (const Storage s : {Storage::kCpu, Storage::kCuda, Storage::kQc}) {
+    if (name == to_string(s)) {
+      storage = s;
+      return true;
+    }
+  }
+  return false;
+}
+
 bool qos_from(int depth, const std::string & reliability, Qos & qos, std::string & error)
 {
   if (depth < 1) {
@@ -147,9 +227,9 @@ std::string ros_topic(const std::string & topic)
 std::string default_info_topic(const Config & c)
 {
   std::string base;
-  if (c.type == "segmentation_camera") {
+  if (c.type == SensorType::kSegmentationCamera) {
     base = c.topic;
-  } else if (c.type == "rgbd_camera" || c.type == "bounding_box_camera") {
+  } else if (c.type == SensorType::kRgbdCamera || c.type == SensorType::kBoundingBoxCamera) {
     base = "/" + c.name;  // their outputs are /<name>/...
   } else {
     base = c.topic.substr(0, c.topic.rfind('/'));
@@ -189,30 +269,39 @@ std::string link_frame(const std::string & parent)
 std::vector<std::string> topics_of(const Config & c)
 {
   std::vector<std::string> topics;
-  if (c.type == "lidar") {
+  if (c.type == SensorType::kLidar) {
     topics.push_back(c.topic);
     if (c.laser_scan) {
       topics.push_back(c.scan_topic);
     }
     return topics;
   }
-  if (c.type == "rgbd_camera") {
-    topics = {c.image_topic, c.depth_topic};
-  } else if (c.type == "bounding_box_camera") {
-    topics = {c.image_topic, c.boxes_topic};
-  } else if (c.type == "segmentation_camera") {
-    topics = {c.topic + "/colored_map", c.topic + "/labels_map"};
-  } else {
-    topics = {c.topic};
+  switch (c.type) {
+    case SensorType::kRgbdCamera:
+      topics = {c.image_topic, c.depth_topic};
+      break;
+    case SensorType::kBoundingBoxCamera:
+      topics = {c.image_topic, c.boxes_topic};
+      break;
+    case SensorType::kSegmentationCamera:
+      topics = {c.topic + "/colored_map", c.topic + "/labels_map"};
+      break;
+    case SensorType::kCamera:
+    case SensorType::kDepthCamera:
+    case SensorType::kWideAngleCamera:
+    case SensorType::kThermalCamera:
+    case SensorType::kLidar:  // returned above
+      topics = {c.topic};
+      break;
   }
-  if (c.points && (c.type == "rgbd_camera" || c.type == "depth_camera")) {
+  if (c.points && (c.type == SensorType::kRgbdCamera || c.type == SensorType::kDepthCamera)) {
     topics.push_back(c.points_topic);
   }
   topics.push_back(c.info_topic);
   return topics;
 }
 
-std::string invalid_reason(const Config & c, bool gpu, const std::string & storage)
+std::string invalid_reason(const Config & c, Mode mode, Storage storage)
 {
   if (c.name.empty()) {
     return "a sensor needs a name";
@@ -220,7 +309,7 @@ std::string invalid_reason(const Config & c, bool gpu, const std::string & stora
   if (c.qos.depth < 1) {
     return "the <depth> of <qos> must be at least 1 (" + std::to_string(c.qos.depth) + ")";
   }
-  const bool lidar = c.type == "lidar";
+  const bool lidar = c.type == SensorType::kLidar;
   // The comparisons are false for NaN too.
   if (lidar) {
     if (c.samples < 1 || c.vertical_samples < 1) {
@@ -245,14 +334,14 @@ std::string invalid_reason(const Config & c, bool gpu, const std::string & stora
     }
     // A pinhole projection has no field of view of 180 degrees or more (its focal length
     // is width / (2 tan(hfov / 2))); a wide angle camera's lens does.
-    if (c.type != "wide_angle_camera" && !(c.hfov < M_PI)) {
+    if (c.type != SensorType::kWideAngleCamera && !(c.hfov < M_PI)) {
       return "horizontal_fov must be less than pi (" + std::to_string(c.hfov) +
              "): a wide_angle_camera has more";
     }
-    if (c.type == "thermal_camera" && !(c.resolution > 0.0)) {
+    if (c.type == SensorType::kThermalCamera && !(c.resolution > 0.0)) {
       return "resolution must be positive (" + std::to_string(c.resolution) + ")";
     }
-    if (c.type == "wide_angle_camera" && c.env_texture_size < 1) {
+    if (c.type == SensorType::kWideAngleCamera && c.env_texture_size < 1) {
       return "env_texture_size must be at least 1 (" + std::to_string(c.env_texture_size) + ")";
     }
   }
@@ -264,19 +353,19 @@ std::string invalid_reason(const Config & c, bool gpu, const std::string & stora
       return "[" + topic + "] is not a ROS topic name (" + e.what() + ")";
     }
   }
-  if (!gpu) {
+  if (mode != Mode::kGpu) {
     return "";
   }
   // Bytes per pixel of a camera's narrowest output: an rgbd_camera's rgb8 rows decide over
   // its depth and points rows (4 and 16 bytes a pixel).
-  const int pixel_bytes = c.type == "thermal_camera" ? (c.eight_bit ? 1 : 2) :
-    c.type == "depth_camera" ? 4 : 3;
+  const int pixel_bytes = c.type == SensorType::kThermalCamera ? (c.eight_bit ? 1 : 2) :
+    c.type == SensorType::kDepthCamera ? 4 : 3;
   if (!lidar && (c.width * pixel_bytes) % 4 != 0) {
     return "in the gpu mode width * " + std::to_string(pixel_bytes) +
            " (bytes per pixel) must be a multiple of 4";
   }
   const int row_bytes = lidar ? c.samples * 24 : c.width * pixel_bytes;
-  if (storage == "qc" && row_bytes % 64 != 0) {
+  if (storage == Storage::kQc && row_bytes % 64 != 0) {
     return "with qc storage a row must be a multiple of 64 bytes (" +
            std::to_string(row_bytes) + "): use a width that is a multiple of " +
            std::to_string(64 / std::gcd(64, pixel_bytes)) +

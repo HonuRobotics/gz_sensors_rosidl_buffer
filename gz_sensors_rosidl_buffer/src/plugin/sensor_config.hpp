@@ -20,6 +20,7 @@
 #ifndef PLUGIN__SENSOR_CONFIG_HPP_
 #define PLUGIN__SENSOR_CONFIG_HPP_
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -37,6 +38,53 @@
 
 namespace gz_sensors_rosidl_buffer
 {
+
+/// The kinds of sensor: the names of their elements in the plugin's (see to_string).
+enum class SensorType
+{
+  kCamera,
+  kRgbdCamera,
+  kDepthCamera,
+  kWideAngleCamera,
+  kLidar,
+  kThermalCamera,
+  kSegmentationCamera,
+  kBoundingBoxCamera,
+};
+
+/// Every kind, in the order the plugin reads their elements (and so makes their sensors).
+inline constexpr std::array<SensorType, 8> kSensorTypes = {
+  SensorType::kCamera, SensorType::kRgbdCamera, SensorType::kDepthCamera,
+  SensorType::kWideAngleCamera, SensorType::kLidar, SensorType::kThermalCamera,
+  SensorType::kSegmentationCamera, SensorType::kBoundingBoxCamera};
+
+/// <mode>: where a message's data is when it is published.
+enum class Mode
+{
+  kCpu,  ///< Read back to CPU memory.
+  kGpu,  ///< Converted on the GPU into accelerator memory (see Storage).
+};
+
+/// <storage>: the memory of the messages. In the gpu mode it must be an accelerator's.
+enum class Storage
+{
+  kCpu,   ///< CPU memory: the cpu mode's (and the element's default).
+  kCuda,  ///< cuda_buffer.
+  kQc,    ///< qc_buffer.
+};
+
+/// The name of a kind of sensor as its element, the logs and the messages spell it
+/// ("rgbd_camera"), of a mode ("cpu", "gpu") and of a storage ("cpu", "cuda", "qc"): the
+/// one place that spells them.
+const char * to_string(SensorType type);
+const char * to_string(Mode mode);
+const char * to_string(Storage storage);
+
+/// The kind, mode or storage of a name as to_string spells it (case sensitive); false,
+/// and the value left as it was, if there is none.
+bool sensor_type_of(const std::string & name, SensorType & type);
+bool mode_of(const std::string & name, Mode & mode);
+bool storage_of(const std::string & name, Storage & storage);
 
 /// The QoS of a sensor's publishers (<qos>): its images, clouds, scans, boxes, CameraInfo
 /// and their compressed twins. The history is the last `depth` messages; the rest is
@@ -85,8 +133,7 @@ int64_t next_due(int64_t t, int64_t origin, int64_t period);
 /// A sensor as configured: by an element of the plugin, or by an SDF <sensor>.
 struct Config
 {
-  std::string type;  // camera | rgbd_camera | depth_camera | wide_angle_camera | lidar |
-  // thermal_camera | segmentation_camera | bounding_box_camera
+  SensorType type = SensorType::kCamera;
   std::string name;
   std::string parent;  // <model>::<link>, empty: the world
   gz::math::Pose3d pose;
@@ -176,10 +223,10 @@ std::vector<std::string> topics_of(const Config & c);
 
 /// Why a sensor cannot be made as configured, empty if it can: no name; a size, range or
 /// count that is not positive; a topic that is not a ROS name (as the node that would
-/// publish it checks it); and, in the gpu mode (`gpu`, with its `storage`), rows the GPU
+/// publish it checks it); and, in the gpu mode (with its `storage`), rows the GPU
 /// conversion cannot write: it writes 4 bytes at a time, and qc storage is imported into GL
 /// as a dma-buf, which takes rows of a multiple of 64 bytes.
-std::string invalid_reason(const Config & c, bool gpu, const std::string & storage);
+std::string invalid_reason(const Config & c, Mode mode, Storage storage);
 
 }  // namespace gz_sensors_rosidl_buffer
 
