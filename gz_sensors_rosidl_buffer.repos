@@ -4,4 +4,5 @@ repositories:
   rosidl_buffer_backends:
     type: git
     url: https://github.com/ros2/rosidl_buffer_backends.git
-    version: main
+    # A commit of main, the one the CI builds the cuda storage with: move it on purpose.
+    version: 0142d6fe8f6898b0286199de930cc33bae5cbc52
