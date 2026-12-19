@@ -289,15 +289,12 @@ bool Channel::run(const Input & in)
   const uint64_t cpu0 = thread_cpu_us();
   std::string error;
   try {
-    // The message takes the payload's memory, so each frame's is new: with the room of
-    // the last one, for an encoder that appends not to grow it again and again.
+    // The message takes the payload's memory, so each frame's is new.
     std::vector<uint8_t> payload;
-    payload.reserve(payload_bytes_);
     std::string format;
     encoder_->encode(in, payload, format);
     const auto t1 = Clock::now();
     const size_t out_bytes = payload.size();
-    payload_bytes_ = out_bytes;
     sink_->publish(in, std::move(payload), format);
     const double copy_ms = in.copy_ms();
     stats_.published++;
@@ -344,13 +341,19 @@ std::string Channel::report()
   const uint64_t posted = stats_.posted;
   const uint64_t bytes[3] = {stats_.bytes_in, stats_.bytes_out, stats_.to_host};
   const uint64_t n = now[0] - reported_[0];
-  if (n == 0 && now[1] == reported_[1]) {
+  const uint64_t failed = stats_.failed;
+  if (n == 0 && now[1] == reported_[1] && failed == reported_failed_) {
     return "";
   }
   std::ostringstream m;
   m.precision(3);
   m << name_ << " " << sink_->topic() << ": " << n << " published, " << now[1] - reported_[1]
     << " dropped";
+  if (failed != reported_failed_) {
+    // Every frame posted is published, dropped or failed.
+    m << ", " << failed - reported_failed_ << " failed";
+  }
+  reported_failed_ = failed;
   if (n > 0) {
     m << ", encode " << (now[2] - reported_[2]) / 1000.0 / n << " ms";
     if (now[3] != reported_[3]) {

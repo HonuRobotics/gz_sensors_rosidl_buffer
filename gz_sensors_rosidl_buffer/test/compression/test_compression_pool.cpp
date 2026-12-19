@@ -282,8 +282,24 @@ TEST(CompressionPool, AnEncoderThatThrowsLosesItsFrameOnly)
   EXPECT_EQ(2u, channel->stats().failed.load());
   EXPECT_EQ(1u, channel->stats().published.load());
   EXPECT_EQ(0u, channel->stats().dropped.load());
-  // The latency is of the frames published.
   EXPECT_EQ((std::vector<int32_t>{2}), probe->stamps);
+  // The report says so, and only once.
+  const std::string report = channel->report();
+  EXPECT_NE(std::string::npos, report.find("1 published, 0 dropped, 2 failed")) << report;
+  EXPECT_EQ("", channel->report());
+  pool.close(*channel);
+}
+
+TEST(CompressionPool, AChannelWhoseEveryFrameFailsReportsIt)
+{
+  auto probe = std::make_shared<Probe>();
+  probe->on_encode = [](int) {throw std::runtime_error("no");};
+  auto channel = channel_of(probe);
+  c::Pool pool(1);
+  pool.post(channel, c::Input(frame(0)));
+  ASSERT_TRUE(eventually([&]() {return finished(*channel) == 1;}));
+  const std::string report = channel->report();
+  EXPECT_NE(std::string::npos, report.find("0 published, 0 dropped, 1 failed")) << report;
   pool.close(*channel);
 }
 
@@ -402,23 +418,6 @@ TEST(CompressionPool, ManyChannelsOnFewThreads)
   for (const auto & probe : probes) {
     EXPECT_EQ(std::this_thread::get_id(), probe->sink_died_in.load());
   }
-}
-
-TEST(CompressionPool, ThePayloadStartsWithTheRoomOfTheLastOne)
-{
-  auto probe = std::make_shared<Probe>();
-  auto channel = channel_of(probe);
-  c::Pool pool(1);
-  const size_t sizes[] = {1000, 4000, 10};
-  for (int i = 0; i < 3; ++i) {
-    pool.post(channel, c::Input(frame(i, sizes[i])));
-    ASSERT_TRUE(eventually([&]() {return finished(*channel) == static_cast<uint64_t>(i + 1);}));
-  }
-  pool.close(*channel);
-  ASSERT_EQ(3u, probe->rooms.size());
-  EXPECT_GE(probe->rooms[1], 1000u);
-  EXPECT_GE(probe->rooms[2], 4000u);
-  EXPECT_EQ(5010u, channel->stats().bytes_out.load());
 }
 
 TEST(CompressionPool, ThreadsWithinWhatTheMachineHas)

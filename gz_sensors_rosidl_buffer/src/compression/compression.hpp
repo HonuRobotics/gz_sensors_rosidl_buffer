@@ -61,6 +61,8 @@
 //             replaces a pending one (the older is dropped and counted), so a slow encoder
 //             falls behind by whole frames instead of queueing them. post() never blocks
 //             on an encode (a mutex and a notify).
+//   Settings  The <compression> element of a sensor (or the plugin's defaults), see
+//             read_settings().
 //
 // Threads and lifetimes
 //   The pool's mutex guards the mailboxes and the queue of channels with a frame, nothing
@@ -72,8 +74,6 @@
 //   channel, so the channel, its encoder and its sink die where the owner drops them (the
 //   render thread, as they were made). A channel dropped without close() dies, if a frame
 //   of it is in flight, in that worker's thread when the frame is done.
-//   Settings  The <compression> element of a sensor (or the plugin's defaults), see
-//             read_settings().
 
 #ifndef COMPRESSION__COMPRESSION_HPP_
 #define COMPRESSION__COMPRESSION_HPP_
@@ -262,7 +262,6 @@ private:
   std::unique_ptr<Encoder> encoder_;
   std::unique_ptr<Sink> sink_;
   Stats stats_;
-  size_t payload_bytes_ = 0;  // of the last frame: the room the next one starts with
   // Mailbox, under the pool's mutex.
   bool has_pending_ = false, busy_ = false, closed_ = false;
   Input pending_;
@@ -272,6 +271,7 @@ private:
   uint64_t reported_[7] = {0, 0, 0, 0, 0, 0, 0};
   uint64_t reported_bytes_[3] = {0, 0, 0};  // in, out, to host
   uint64_t reported_posted_ = 0;
+  uint64_t reported_failed_ = 0;
 };
 
 /// The worker threads. See "Threads and lifetimes" above.
