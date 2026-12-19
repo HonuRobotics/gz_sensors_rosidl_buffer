@@ -2105,8 +2105,8 @@ private:
       data = rosidl::Buffer<uint8_t>();
       data.resize(o.bytes());
       fill_cpu(s, o, data.data());
-    } else {
-      fill_gpu(s, o, data);
+    } else if (!fill_gpu(s, o, data)) {
+      return;  // not complete in time: this frame of the output is not published
     }
     if (o.kind == Kind::kCloudFromRays || o.kind == Kind::kCloudFromDepth ||
       o.kind == Kind::kCloudFromDepthGray)
@@ -2600,7 +2600,11 @@ private:
     s.checked = all;
   }
 
-  void fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_t> & data)
+  /// Returns false if the data could not be completed in time (qc storage: the GPU did not
+  /// finish, see GlPacker::finish): the message is then not to be published. That passes
+  /// (a GPU stalled under load, a suspend), so the sensors go on; what cannot be recovered
+  /// from throws.
+  bool fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_t> & data)
   {
     ensure_gpu();
     const unsigned int src = source(s, o);
@@ -2641,7 +2645,7 @@ private:
         cuda_check(cudaStreamSynchronize(stream_), "check sync");
         check_message(s, o, got);
       }
-      return;
+      return true;
     }
 #endif
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER
@@ -2667,13 +2671,27 @@ private:
       }
       convert(s, o, src, it->second);
       // The HTP does not wait for GPU fences: the data must be complete before
-      // anyone can read the message.
-      packer_.finish();
+      // anyone can read the message, so an incomplete one is not published.
+      std::string wait_error;
+      if (!packer_.finish(wait_error)) {
+        // Logged the first time and every 100th: a stalled GPU fails every frame.
+        if (incomplete_frames_++ % 100 == 0) {
+          gzwarn << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": a frame is not published, "
+                 << "its qc buffer is not complete: " << wait_error << " (" << incomplete_frames_
+                 << " so far)\n";
+        }
+        if (reference_.erase(&o)) {
+          // Its first frame: the check against the CPU readback is made again, whole,
+          // with the next one (the reference is this frame's).
+          o.flip.reset();
+        }
+        return false;
+      }
       if (reference_.count(&o)) {
         const uint8_t * p = qc_buffer_backend::get_data_ptr(data);
         check_message(s, o, Bytes(p, p + bytes));
       }
-      return;
+      return true;
     }
 #endif
     (void)src;
@@ -2689,6 +2707,7 @@ private:
   std::atomic<int64_t> origin_ns_{0};
   std::atomic<uint64_t> resets_{0};
   uint64_t seen_resets_ = 0;  // render thread only
+  uint64_t incomplete_frames_ = 0;  // qc storage: not published (fill_gpu); render thread only
   // When a sensor is next due: PreUpdate asks for a frame then (simulation thread only).
   int64_t next_due_ns_ = std::numeric_limits<int64_t>::min();
   uint64_t render_events_ = 0;  // render thread only
