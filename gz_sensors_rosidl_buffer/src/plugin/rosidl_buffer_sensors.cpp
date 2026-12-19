@@ -361,6 +361,7 @@
 
 #include "compression/cloudini/cloudini_output.hpp"
 #include "compression/compression.hpp"
+#include "rendering/first_frame_check.hpp"
 #include "rendering/gl_packer.hpp"
 #include "compression/image/image_encoders.hpp"
 #include "plugin/sensor_config.hpp"
@@ -461,33 +462,6 @@ unsigned int ogre_texture(const std::string & name, std::string & error)
   unsigned int id = 0;
   tex->getCustomAttribute("msFinalTextureBuffer", &id);
   return id;
-}
-
-/// Bytes that differ; for float data (`floats`), elements that differ by more
-/// than `tol` relative (NaN and Inf must match exactly).
-size_t mismatches(const Bytes & a, const Bytes & b, bool floats = false, float tol = 0)
-{
-  if (a.size() != b.size()) {
-    return std::max(a.size(), b.size());
-  }
-  size_t n = 0;
-  if (!floats) {
-    for (size_t i = 0; i < a.size(); ++i) {
-      n += a[i] != b[i];
-    }
-    return n;
-  }
-  for (size_t i = 0; i + 4 <= a.size(); i += 4) {
-    float x, y;
-    std::memcpy(&x, &a[i], 4);
-    std::memcpy(&y, &b[i], 4);
-    if (std::isfinite(x) && std::isfinite(y)) {
-      n += std::fabs(x - y) > tol * std::max(1.0f, std::fabs(x));
-    } else {
-      n += std::memcmp(&a[i], &b[i], 4) != 0 && !(std::isnan(x) && std::isnan(y));
-    }
-  }
-  return n;
 }
 
 /// Sets the size of a wide angle camera's cube map faces. The abstract
@@ -1278,7 +1252,8 @@ private:
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
     cudaGraphicsResource_t resource = nullptr;
 #endif
-    std::optional<bool> flip;
+    // gpu mode: the order of its rows in the source texture, found on its first frames.
+    RowOrderCheck order;
     size_t bytes() const
     {
       return static_cast<size_t>(elements) * GlPacker::element_bytes(kind) *
@@ -2219,8 +2194,9 @@ private:
     if (mode_ == "cpu") {
       rays = from_readback();
     } else {
-      // The point cloud's conversion found the row order on the first frame.
-      const int row = cloud.flip.value_or(false) ? cloud.rows - 1 - ring : ring;
+      // The point cloud's conversion finds the row order on its first frames (until then
+      // the frames are the same with their rows reversed).
+      const int row = cloud.order.flipped() ? cloud.rows - 1 - ring : ring;
       rays = GlPacker::read_rays_row(source(s, cloud), row, count);
       if (rays.empty()) {
         throw std::runtime_error(s.cfg.name + ": cannot read the lidar texture back");
@@ -2262,17 +2238,22 @@ private:
       msg->ranges[i] = static_cast<float>(r);
       msg->intensities[i] = rays[i * 2 + 1];
     }
-    if (mode_ == "gpu" && !s.scan_checked) {
-      // This frame was also read back (PostRender): compare the ring with it.
+    if (mode_ == "gpu" && !s.scan_checked && cloud.order.decided()) {
+      // Once the point cloud knows its row order, in the frame that told it, which was
+      // also read back (PostRender, as every frame until the sensor is checked): compare
+      // the ring with it.
       std::vector<float> expected = from_readback();
       add_noise(expected);
       Bytes a(rays.size() * 4), b(expected.size() * 4);
       std::memcpy(a.data(), rays.data(), a.size());
       std::memcpy(b.data(), expected.data(), b.size());
-      gzmsg << "[gz_sensors_rosidl_buffer] " << c.name << " LaserScan ring " << ring
-            << " (row " << (cloud.flip.value_or(false) ? cloud.rows - 1 - ring : ring)
-            << " of the texture): first message: " << mismatches(a, b, true, 1e-5f) << " of "
-            << rays.size() << " floats differ from the CPU readback\n";
+      const size_t differ = mismatches(a, b, true, 1e-5f);
+      std::ostringstream m;
+      m << c.name << " LaserScan ring " << ring << " (row "
+        << (cloud.order.flipped() ? cloud.rows - 1 - ring : ring)
+        << " of the texture): first message: " << differ << " of " << rays.size()
+        << " floats differ from the CPU readback";
+      report_check(differ > 0, m.str());
       s.scan_checked = true;
     }
     s.scan_pub->publish(std::move(msg));
@@ -2492,40 +2473,70 @@ private:
     return id;
   }
 
-  /// Convert into `dst`; on a sensor's first frame, find the row order that
-  /// matches the CPU readback.
+  /// A line of the gpu mode's checks against the CPU readback: a warning when they differ.
+  static void report_check(bool differ, const std::string & text)
+  {
+    if (differ) {
+      gzwarn << "[gz_sensors_rosidl_buffer] " << text << "\n";
+    } else {
+      gzmsg << "[gz_sensors_rosidl_buffer] " << text << "\n";
+    }
+  }
+
+  /// Convert into `dst`. On an output's first frames, find the row order that matches the
+  /// CPU readback (first_frame_check.hpp): both orders are compared with it, frame after
+  /// frame until one tells them apart (a frame that is the same upside down does not, and
+  /// is the same message either way), at most RowOrderCheck::kMaxFrames. The sensor is
+  /// read back to the CPU meanwhile (it is not `checked`), and the frame that decides is
+  /// the one whose message is checked (check_message).
   void convert(Sensor & s, Output & o, unsigned int src, unsigned int dst)
   {
-    std::string error;
-    if (!o.flip) {
-      Bytes expected(o.bytes());
-      fill_cpu(s, o, expected.data());
-      const bool floats = o.kind == Kind::kCloudFromRays;
-      size_t best = SIZE_MAX;
-      for (bool f : {false, true}) {
-        if (!packer_.convert(o.kind, src, o.elements, o.rows, f, dst, error, s.geometry,
+    auto run = [&](bool flip) {
+        std::string error;
+        if (!packer_.convert(o.kind, src, o.elements, o.rows, flip, dst, error, s.geometry,
           s.overlay_texture))
         {
           throw std::runtime_error(error);
         }
-        const Bytes got = GlPacker::read(dst, o.kind, o.elements, o.rows);
-        const size_t n = mismatches(got, expected, floats, 1e-5f);
-        gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind
-              << " (" << packer_.source_info(o.kind) << ") flip=" << f << ": " << n << " of "
-              << expected.size() / (floats ? 4 : 1)
-              << (floats ? " floats" : " bytes") << " differ from the CPU readback\n";
-        if (n < best) {
-          best = n;
-          o.flip = f;
-        }
+      };
+    if (!o.order.decided()) {
+      Bytes expected(o.bytes());
+      fill_cpu(s, o, expected.data());
+      const bool floats = o.kind == Kind::kCloudFromRays;
+      size_t differ[2];  // rows as in the texture, reversed
+      for (bool flip : {false, true}) {
+        run(flip);
+        differ[flip] = mismatches(GlPacker::read(dst, o.kind, o.elements, o.rows), expected,
+            floats, 1e-5f);
       }
-      reference_[&o] = std::move(expected);
+      o.order.add(differ[0], differ[1], o.rows);
+      std::ostringstream m;
+      m << s.cfg.name << " kind " << o.kind << " (" << packer_.source_info(o.kind) << "), ";
+      const std::string of = " of " + std::to_string(expected.size() / (floats ? 4 : 1)) +
+        (floats ? " floats" : " bytes");
+      if (o.order.without_evidence()) {
+        m << "no frame in " << o.order.frames() << " told the order of its rows (" << differ[0]
+          << of << " differ from the CPU readback, in the texture's order and reversed): "
+          << "taking the texture's, and the CPU readback stops";
+        report_check(true, m.str());
+      } else if (o.order.decided()) {
+        m << "frame " << o.order.frames() << ": rows "
+          << (o.order.flipped() ? "reversed" : "as in the texture") << ", "
+          << o.order.mismatches() << of << " differ from the CPU readback ("
+          << differ[!o.order.flipped()] << " in the other order)";
+        report_check(o.order.mismatches() > 0, m.str());
+      } else if (o.order.frames() == 1) {
+        m << "its first frame does not tell the order of its rows (" << differ[0] << of
+          << " differ from the CPU readback, in the texture's order and reversed): waiting "
+          << "for a frame that does, with the CPU readback, for " << RowOrderCheck::kMaxFrames
+          << " frames at most";
+        report_check(differ[0] > 0, m.str());
+      }
+      if (o.order.decided()) {
+        reference_[&o] = std::move(expected);
+      }
     }
-    if (!packer_.convert(o.kind, src, o.elements, o.rows, *o.flip, dst, error, s.geometry,
-      s.overlay_texture))
-    {
-      throw std::runtime_error(error);
-    }
+    run(o.order.flipped());
   }
 
   /// The overlay of a bounding_box_camera's image: its boxes drawn by gz-rendering, as
@@ -2565,7 +2576,9 @@ private:
     }
   }
 
-  /// Check the first message's bytes against the CPU readback, once.
+  /// Check the bytes of the first message with its rows in order (the frame that told the
+  /// order, see convert) against the CPU readback, once. The sensor is `checked`, and no
+  /// longer read back to the CPU, when every output's was.
   void check_message(Sensor & s, Output & o, const Bytes & got)
   {
     auto it = reference_.find(&o);
@@ -2573,15 +2586,16 @@ private:
       return;
     }
     const bool floats = o.kind == Kind::kCloudFromRays;
-    gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind
-          << ": first message (" << storage_ << " storage): " << mismatches(got, it->second, floats,
-        1e-5f) << " of "
-          << it->second.size() / (floats ? 4 : 1) << (floats ? " floats" : " bytes")
-          << " differ from the CPU readback\n";
+    const size_t differ = mismatches(got, it->second, floats, 1e-5f);
+    std::ostringstream m;
+    m << s.cfg.name << " kind " << o.kind << ": first message (" << storage_ << " storage): "
+      << differ << " of " << it->second.size() / (floats ? 4 : 1)
+      << (floats ? " floats" : " bytes") << " differ from the CPU readback";
+    report_check(differ > 0, m.str());
     reference_.erase(it);
     bool all = true;
     for (const auto & out : s.outputs) {
-      all = all && reference_.count(&out) == 0 && out.flip.has_value();
+      all = all && reference_.count(&out) == 0 && out.order.decided();
     }
     s.checked = all;
   }
