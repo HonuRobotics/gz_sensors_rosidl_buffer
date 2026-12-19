@@ -17,6 +17,52 @@
 
 #include "plugin/rosidl_buffer_sensors.hpp"
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <gz/common/Console.hh>
+#include <gz/math/Color.hh>
+#include <gz/rendering/BoundingBoxCamera.hh>
+#include <gz/rendering/Camera.hh>
+#include <gz/rendering/DepthCamera.hh>
+#include <gz/rendering/GpuRays.hh>
+#include <gz/rendering/PixelBuffer.hh>
+#include <gz/rendering/RenderEngine.hh>
+#include <gz/rendering/RenderingIface.hh>
+#include <gz/rendering/Scene.hh>
+#include <gz/rendering/SegmentationCamera.hh>
+#include <gz/rendering/ThermalCamera.hh>
+#include <gz/rendering/WideAngleCamera.hh>
+
+#include "compression/compression.hpp"
+#include "plugin/sensor_config.hpp"
+#include "rclcpp/rclcpp.hpp"
+#include "rendering/first_frame_check.hpp"
+#include "rendering/gl_packer.hpp"
+#include "rosidl_buffer/buffer.hpp"
+#include "sensor_msgs/msg/image.hpp"
+#include "sensor_msgs/msg/laser_scan.hpp"
+#include "sensor_msgs/msg/point_cloud2.hpp"
+#include "sensor_msgs/msg/point_field.hpp"
+#include "vision_msgs/msg/detection2_d_array.hpp"
+#include "vision_msgs/msg/detection3_d_array.hpp"
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+#include <cuda_runtime.h>
+#endif
+
 namespace gz_sensors_rosidl_buffer
 {
 

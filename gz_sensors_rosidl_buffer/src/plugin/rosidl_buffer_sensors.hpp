@@ -19,112 +19,51 @@
 #ifndef PLUGIN__ROSIDL_BUFFER_SENSORS_HPP_
 #define PLUGIN__ROSIDL_BUFFER_SENSORS_HPP_
 
-#define GL_GLEXT_PROTOTYPES 1
-#include <GL/gl.h>
-#include <GL/glext.h>
-#include <dlfcn.h>
-
 #include <algorithm>
 #include <atomic>
-#include <chrono>
-#include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <limits>
-#include <numeric>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <tuple>
-#include <typeinfo>
 #include <utility>
 #include <vector>
 
-#include <OgreRenderSystem.h>
-#include <OgreResourceTransition.h>
-#include <OgreRoot.h>
-#include <OgreTextureGpu.h>
-#include <OgreTextureGpuManager.h>
-
-#include <gz/common/Console.hh>
-#include <gz/math/Color.hh>
-#include <gz/math/Helpers.hh>
-#include <gz/math/Matrix3.hh>
-#include <gz/math/Matrix4.hh>
-#include <gz/math/Pose3.hh>
-#include <gz/math/Rand.hh>
-#include <gz/rendering/BoundingBoxCamera.hh>
-#include <gz/rendering/Camera.hh>
-#include <gz/rendering/DepthCamera.hh>
-#include <gz/rendering/GaussianNoisePass.hh>
-#include <gz/rendering/GpuRays.hh>
-#include <gz/rendering/PixelBuffer.hh>
-#include <gz/rendering/RenderEngine.hh>
-#include <gz/rendering/RenderPassSystem.hh>
-#include <gz/rendering/RenderingIface.hh>
-#include <gz/rendering/Scene.hh>
-#include <gz/rendering/WideAngleCamera.hh>
-#include <gz/rendering/ThermalCamera.hh>
-#include <gz/rendering/SegmentationCamera.hh>
-#include <gz/rendering/Utils.hh>
-#include <gz/sim/EventManager.hh>
-#include <gz/sim/Util.hh>
-#include <gz/sim/components/Atmosphere.hh>
-#include <gz/sim/components/BoundingBoxCamera.hh>
-#include <gz/sim/components/Camera.hh>
-#include <gz/sim/components/DepthCamera.hh>
-#include <gz/sim/components/GpuLidar.hh>
-#include <gz/sim/components/Model.hh>
-#include <gz/sim/components/Name.hh>
-#include <gz/sim/components/ParentEntity.hh>
-#include <gz/sim/components/Pose.hh>
-#include <gz/sim/components/RgbdCamera.hh>
-#include <gz/sim/components/SegmentationCamera.hh>
-#include <gz/sim/components/ThermalCamera.hh>
-#include <gz/sim/components/WideAngleCamera.hh>
-#include <gz/sim/components/World.hh>
+#include <gz/common/Event.hh>
+#include <gz/rendering/BoundingBox.hh>
+#include <gz/rendering/RenderTypes.hh>
+#include <gz/sim/Entity.hh>
+#include <gz/sim/EntityComponentManager.hh>
 #include <gz/sim/System.hh>
-#include <gz/sim/rendering/Events.hh>
-#include <sdf/Camera.hh>
+#include <gz/sim/components/ParentEntity.hh>
 #include <sdf/Element.hh>
-#include <sdf/Lidar.hh>
 #include <sdf/Sensor.hh>
 
-#include "plugin/render_schedule.hpp"
-#include "plugin/stereo_baselines.hpp"
-#include "compression/cuda_utils.hpp"
-#include "compression/cloudini/cloudini_output.hpp"
 #include "compression/compression.hpp"
+#include "geometry_msgs/msg/transform_stamped.hpp"
+#include "plugin/render_schedule.hpp"
+#include "plugin/sensor_config.hpp"
+#include "plugin/stereo_baselines.hpp"
+#include "rclcpp/rclcpp.hpp"
 #include "rendering/first_frame_check.hpp"
 #include "rendering/gl_packer.hpp"
-#include "compression/image/image_encoders.hpp"
-#include "plugin/sensor_config.hpp"
-#include "rclcpp/rclcpp.hpp"
+#include "rosidl_buffer/buffer.hpp"
 #include "sensor_msgs/msg/camera_info.hpp"
-#include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
-#include "sensor_msgs/msg/point_cloud2.hpp"
-#include "sensor_msgs/msg/point_field.hpp"
-#include "geometry_msgs/msg/transform_stamped.hpp"
-#include "tf2_ros/static_transform_broadcaster.hpp"
-#include "vision_msgs/msg/detection2_d_array.hpp"
-#include "vision_msgs/msg/detection3_d_array.hpp"
 
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
-#include <cuda_gl_interop.h>
 #include <cuda_runtime.h>
-#include "cuda_buffer/cuda_buffer_api.hpp"
 #endif
-#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER
-#include "qc_buffer/qc_buffer_api.hpp"
-#endif
+
+namespace tf2_ros
+{
+class StaticTransformBroadcaster;
+}  // namespace tf2_ros
 
 namespace gz_sensors_rosidl_buffer
 {

@@ -290,7 +290,40 @@
 
 #include "plugin/rosidl_buffer_sensors.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <gz/common/Console.hh>
+#include <gz/math/Pose3.hh>
+#include <gz/math/Rand.hh>
 #include <gz/plugin/Register.hh>
+#include <gz/sim/EventManager.hh>
+#include <gz/sim/Util.hh>
+#include <gz/sim/components/Atmosphere.hh>
+#include <gz/sim/components/BoundingBoxCamera.hh>
+#include <gz/sim/components/Camera.hh>
+#include <gz/sim/components/DepthCamera.hh>
+#include <gz/sim/components/GpuLidar.hh>
+#include <gz/sim/components/Model.hh>
+#include <gz/sim/components/RgbdCamera.hh>
+#include <gz/sim/components/SegmentationCamera.hh>
+#include <gz/sim/components/ThermalCamera.hh>
+#include <gz/sim/components/WideAngleCamera.hh>
+#include <gz/sim/components/World.hh>
+#include <gz/sim/rendering/Events.hh>
+#include <sdf/Element.hh>
+
+#include "compression/compression.hpp"
+#include "plugin/sensor_config.hpp"
+#include "rclcpp/rclcpp.hpp"
+#include "tf2_ros/static_transform_broadcaster.hpp"
 
 namespace gz_sensors_rosidl_buffer
 {

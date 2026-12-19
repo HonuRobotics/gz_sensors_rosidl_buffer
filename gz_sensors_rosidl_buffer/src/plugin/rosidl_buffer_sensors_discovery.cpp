@@ -17,6 +17,25 @@
 
 #include "plugin/rosidl_buffer_sensors.hpp"
 
+#include <cstddef>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <gz/common/Console.hh>
+#include <gz/sim/Util.hh>
+#include <gz/sim/components/ParentEntity.hh>
+#include <gz/sim/components/Pose.hh>
+#include <sdf/Camera.hh>
+#include <sdf/Element.hh>
+#include <sdf/Lidar.hh>
+#include <sdf/Sensor.hh>
+
+#include "plugin/sensor_config.hpp"
+#include "plugin/stereo_baselines.hpp"
+
 namespace gz_sensors_rosidl_buffer
 {
 
