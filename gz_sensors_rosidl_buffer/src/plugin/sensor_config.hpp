@@ -144,9 +144,9 @@ struct Config
   bool publish_tf = true;
   double rate = 30.0;  // <update_rate>, Hz; the plugin's <rate> by default
   int64_t period_ns = 0;  // of `rate`, see period_of
-  int width = 1280, height = 720;
-  double hfov = 1.5, near = 0.1, far = 30.0;
-  int anti_aliasing = 4;
+  int width = 1280, height = 720;  // pixels (cameras)
+  double hfov = 1.5, near = 0.1, far = 30.0;  // radians; meters (a lidar's range too)
+  int anti_aliasing = 4;  // samples; see default_anti_aliasing
   bool points = true;  // rgbd_camera, depth_camera: also publish the point cloud
   // camera, depth_camera, wide_angle_camera, thermal_camera: the image; lidar: the points;
   // segmentation_camera: the base of its two topics.
@@ -163,7 +163,7 @@ struct Config
   gz::rendering::BoundingBoxType box_type = gz::rendering::BoundingBoxType::BBT_VISIBLEBOX2D;
   // lidar
   int samples = 1800, vertical_samples = 1;
-  double min_angle = -M_PI, max_angle = M_PI, vertical_min = 0, vertical_max = 0;
+  double min_angle = -M_PI, max_angle = M_PI, vertical_min = 0, vertical_max = 0;  // radians
   bool laser_scan = false;
   std::string scan_topic;
   // Cameras: the <lens> element (wide_angle_camera: its mapping; the others: <intrinsics>
@@ -172,7 +172,7 @@ struct Config
   int env_texture_size = 512;
   // thermal_camera
   bool eight_bit = false;  // L8, else L16
-  double resolution = 0.01, ambient = 288.15, ambient_range = 0;
+  double resolution = 0.01, ambient = 288.15, ambient_range = 0;  // Kelvin (per unit)
   double min_temp = -std::numeric_limits<double>::infinity();
   double max_temp = std::numeric_limits<double>::infinity();
   // <noise>, Gaussian: camera, rgbd_camera, depth_camera (a render pass), lidar (ranges;
@@ -225,8 +225,9 @@ std::string link_frame(const std::string & parent);
 /// The topics a sensor publishes on (not the compressed twins, which are under these).
 std::vector<std::string> topics_of(const Config & c);
 
-/// Why a sensor cannot be made as configured, empty if it can: no name; a size, range or
-/// count that is not positive; a topic that is not a ROS name (as the node that would
+/// Why a sensor cannot be made as configured, empty if it can: no name; a <qos> depth
+/// under 1; a size, range or count that is not positive; a field of view of pi or more
+/// (but a wide angle camera's); a topic that is not a ROS name (as the node that would
 /// publish it checks it); and, in the gpu mode (with its `storage`), rows the GPU
 /// conversion cannot write: it writes 4 bytes at a time, and qc storage is imported into GL
 /// as a dma-buf, which takes rows of a multiple of 64 bytes.

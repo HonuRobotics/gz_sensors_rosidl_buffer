@@ -40,6 +40,7 @@
 namespace gz_sensors_rosidl_buffer
 {
 
+/// What <compression> sets of the cloudini encoders (CPU and GPU).
 struct CloudiniSettings
 {
   float resolution = 0.001f;   // m, of x, y, z and the other FLOAT32 fields (but colors)
@@ -52,9 +53,11 @@ struct CloudiniSettings
 bool parse_cloudini_compression(const std::string & value, CloudiniSettings & settings);
 bool parse_cloudini_nonfinite(const std::string & value, CloudiniSettings & settings);
 
+/// The CPU cloudini encoder: cloudini_lib's, with the transport plugin's settings.
 class CloudiniEncoder
 {
 public:
+  /// An encoder with these settings.
   explicit CloudiniEncoder(const CloudiniSettings & settings = {});
 
   /// Encodes `data`, raw.width * raw.height points of raw.point_step bytes laid out as
@@ -81,6 +84,7 @@ public:
   /// E.g. "cloudini v6 zstd 0.001 m, nonfinite keep".
   std::string describe() const;
 
+  /// The settings it was made with.
   const CloudiniSettings & settings() const {return settings_;}
   /// The EncodingInfo of the last encode() (resolutions after RefineResolutionsToData).
   const Cloudini::EncodingInfo & last_info() const {return info_;}

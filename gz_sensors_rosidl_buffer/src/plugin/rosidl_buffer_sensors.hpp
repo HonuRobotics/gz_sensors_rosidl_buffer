@@ -68,7 +68,9 @@ class StaticTransformBroadcaster;
 namespace gz_sensors_rosidl_buffer
 {
 
+/// What an output is converted from and into (see GlPacker::Kind).
 using Kind = GlPacker::Kind;
+/// The bytes of a message's data, or of a readback.
 using Bytes = std::vector<uint8_t>;
 
 /// Whether a kind of output is a point cloud (a PointCloud2); the others are images.
@@ -78,6 +80,12 @@ inline bool is_cloud(Kind kind)
          kind == Kind::kCloudFromDepthGray;
 }
 
+/// The plugin's system (see rosidl_buffer_sensors.cpp for what it does and its SDF). Three
+/// threads run it: gz-sim's simulation thread (Configure, Reset, PreUpdate and the
+/// destructor), the thread gz-sim runs its PostUpdate in (one of its workers, when the
+/// world has several systems with one) and Gazebo's render thread (on_render, from the
+/// Sensors system's events::Render, and all it calls). Each member says which one uses it
+/// when it is not the render thread only.
 class RosidlBufferSensors
   : public gz::sim::System,
   public gz::sim::ISystemConfigure,
@@ -86,14 +94,18 @@ class RosidlBufferSensors
   public gz::sim::ISystemPostUpdate
 {
 public:
+  /// Stops the publishers and leaves the sensors, and what the gpu mode made in the GL
+  /// context, to the render thread (see Orphan). Simulation thread.
   ~RosidlBufferSensors() override;
 
+  /// Reads the plugin's element, makes the node and queues the sensors of its elements;
+  /// with an error in it (logged) the plugin makes no sensor. Simulation thread.
   void Configure(
     const gz::sim::Entity & entity, const std::shared_ptr<const sdf::Element> & sdf,
     gz::sim::EntityComponentManager & ecm, gz::sim::EventManager & events) override;
 
   /// Hands sensors to the render thread to make, and their rates to PreUpdate's frame
-  /// requests (simulation thread).
+  /// requests (Configure's thread or PostUpdate's).
   void queue(std::vector<Config> configs);
 
   /// Tells PreUpdate's frame requests which sensors there are now: those that exist and
@@ -177,17 +189,18 @@ public:
   /// sensors in it, is not recreated.)
   /// The sensors' periods start again at the reset time, as gz-sensors' sensors do
   /// (the Sensors system sets their next update time to it): every sensor renders at
-  /// the first frame after the reset.
+  /// the first frame after the reset. Simulation thread.
   void Reset(const gz::sim::UpdateInfo & info, gz::sim::EntityComponentManager &) override;
 
   /// On demand, a frame at the first step of any sensor's period: the next one is the
   /// earliest of the sensors' next periods, so the steps in between render nothing
-  /// (RenderSchedule).
+  /// (RenderSchedule). Simulation thread.
   void PreUpdate(const gz::sim::UpdateInfo & info, gz::sim::EntityComponentManager &) override;
 
   /// Finds the SDF sensors (<sdf_sensors>): those of the world or the model at the first
   /// update, then those of each model spawned. After the step, so that every entity made
-  /// in it is there; they are created in the render thread.
+  /// in it is there; they are created in the render thread. Called in a thread of
+  /// gz-sim's, not always the simulation's.
   void PostUpdate(const gz::sim::UpdateInfo &, const gz::sim::EntityComponentManager & ecm)
   override;
 
@@ -196,12 +209,13 @@ private:
   struct Output
   {
     Kind kind;
+    // The message's size: the pixels or points of a row, and the rows.
     int elements = 0, rows = 0;
     std::string encoding;  // images
     bool on_demand = false;  // only converted and published while subscribed
     std::string source_texture;  // Ogre texture name, when not the sensor's
     unsigned int source_id = 0;  // GL name of the texture last converted
-    rclcpp::PublisherBase::SharedPtr pub;
+    rclcpp::PublisherBase::SharedPtr pub;  // of Image or PointCloud2, as is_cloud(kind)
     // Its compressed twin (<compression>), if any: encoded in the worker pool.
     std::shared_ptr<compression::Channel> compressed;
     unsigned int texture = 0;  // CUDA path: converted image, copied to the buffer
@@ -210,6 +224,7 @@ private:
 #endif
     // gpu mode: the order of its rows in the source texture, found on its first frames.
     RowOrderCheck order;
+    /// The size of the message's data, in bytes.
     size_t bytes() const
     {
       return static_cast<size_t>(elements) * GlPacker::element_bytes(kind) *
@@ -217,6 +232,8 @@ private:
     }
   };
 
+  /// A sensor made: its render objects (those of its kind; the others are null), its
+  /// outputs and other publishers, and its latest frame.
   struct Sensor
   {
     Config cfg;
@@ -239,7 +256,8 @@ private:
     int overlay_first = 0, overlay_end = 0;
     std::vector<Output> outputs;
     std::string source_texture;  // Ogre texture name (depth, wide angle, lidar, thermal)
-    GlPacker::Rays geometry;
+    GlPacker::Rays geometry;  // lidar: the angles of its rays and its range noise
+    // gz-rendering's new frame events, which fill the readbacks below and the boxes.
     gz::common::ConnectionPtr c1, c2;
     // Latest CPU readback (depth frame, rgb point cloud, lidar frame, wide angle image).
     std::vector<float> depth_frame, cloud_frame, rays_frame;
@@ -247,10 +265,11 @@ private:
     std::vector<uint16_t> thermal_frame;  // also L8, a value per uint16_t
     // The segmentation camera's own buffer of its latest colored map readback.
     const uint8_t * colored_frame = nullptr;
+    // gpu mode: every output's first message was checked; no more CPU readback.
     bool checked = false;
     // LaserScan of a lidar (<laser_scan>): not a rosidl::Buffer, so not an Output.
     rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr scan_pub;
-    bool scan_checked = false;
+    bool scan_checked = false;  // gpu mode: its first LaserScan was checked
     // Cameras: their CameraInfo (no rosidl::Buffer), the same every frame but the stamp.
     rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr info_pub;
     sensor_msgs::msg::CameraInfo info;
@@ -325,6 +344,8 @@ private:
   /// The pose of a sensor in its parent link, from the link's frame (its name).
   static geometry_msgs::msg::TransformStamped transform(const Config & c);
 
+  /// A segmentation camera of `c` under `parent`, for the colored map or (not `colored`)
+  /// the labels map; throws as unused and made.
   gz::rendering::SegmentationCameraPtr segmentation_camera(
     const std::string & name, const Config & c, bool colored,
     const gz::rendering::VisualPtr & parent);
@@ -342,6 +363,7 @@ private:
   /// The image properties of a camera sensor.
   static void set_camera(gz::rendering::Camera & camera, const Config & c);
 
+  /// An output of an image of the size of `c`, and its publisher, with the QoS of `c`.
   Output image_output(
     Kind kind, const Config & c, const std::string & topic,
     const std::string & encoding);
@@ -352,8 +374,14 @@ private:
 
   // --- per frame ------------------------------------------------------------
 
+  /// The render event (render thread, inside the frame's scene PreRender/PostRender):
+  /// destroys the sensors that are gone, makes the queued ones, and renders and publishes
+  /// those whose period starts at this frame's simulation time. Nothing leaves it: what a
+  /// sensor throws is logged and stops the plugin's sensors (`failed_`).
   void on_render();
 
+  /// Renders a sensor (its camera, or gz-rendering's sensor, which reads the frame back
+  /// to the CPU unless the gpu mode has checked it).
   void render(Sensor & s);
 
   /// The stamp of a frame: its simulation time.
@@ -365,6 +393,7 @@ private:
     return stamp;
   }
 
+  /// A new message of a sensor's frame, with its stamp and frame_id.
   template<typename MsgT>
   std::unique_ptr<MsgT> header(const Sensor & s, int64_t sim_ns)
   {
@@ -374,6 +403,9 @@ private:
     return msg;
   }
 
+  /// Publishes an output's message of the frame: its data from the CPU readback
+  /// (fill_cpu) or, in the gpu mode, converted on the GPU into the storage's buffer
+  /// (fill_gpu).
   void publish(Sensor & s, Output & o, int64_t sim_ns);
 
   /// Publishes an output's message and, while its compressed topic has subscribers, hands
@@ -405,8 +437,13 @@ private:
   /// The message bytes from the CPU readback (camera: read back here).
   void fill_cpu(Sensor & s, const Output & o, uint8_t * out);
 
+  /// The gpu mode's GL programs (and the cuda storage's stream), made at the first
+  /// conversion, with the render thread's GL context current. Returns true; throws if
+  /// they cannot be made (an OpenGL older than 4.5, CUDA).
   bool ensure_gpu();
 
+  /// The GL name of the texture an output is converted from: the camera's render texture,
+  /// or the Ogre texture of the output or of its sensor. Throws if there is none.
   unsigned int source(Sensor & s, const Output & o);
 
   /// A line of the gpu mode's checks against the CPU readback: a warning when they differ.
@@ -415,9 +452,11 @@ private:
   /// Convert into `dst`. On an output's first frames, find the row order that matches the
   /// CPU readback (first_frame_check.hpp): both orders are compared with it, frame after
   /// frame until one tells them apart (a frame that is the same upside down does not, and
-  /// is the same message either way), at most RowOrderCheck::kMaxFrames. The sensor is
-  /// read back to the CPU meanwhile (it is not `checked`), and the frame that decides is
-  /// the one whose message is checked (check_message).
+  /// is the same message either way), at most RowOrderCheck::kMaxFrames. A cloud's order
+  /// is told with an infinity as itself; what is said of the frame takes any float that
+  /// is not finite as another (NotFinite). The sensor is read back to the CPU meanwhile
+  /// (it is not `checked`), and the frame that decides is the one whose message is
+  /// checked (check_message). Throws if the conversion fails.
   void convert(Sensor & s, Output & o, unsigned int src, unsigned int dst);
 
   /// The overlay of a bounding_box_camera's image: its boxes drawn by gz-rendering, as
@@ -427,8 +466,9 @@ private:
   void update_overlay(Sensor & s, const Output & o);
 
   /// Check the bytes of the first message with its rows in order (the frame that told the
-  /// order, see convert) against the CPU readback, once. The sensor is `checked`, and no
-  /// longer read back to the CPU, when every output's was.
+  /// order, see convert) against the CPU readback, once (a cloud's floats that are not
+  /// finite as NotFinite::kAny). The sensor is `checked`, and no longer read back to the
+  /// CPU, when every output's was.
   void check_message(Sensor & s, Output & o, const Bytes & got);
 
   /// Returns false if the data could not be completed in time (qc storage: the GPU did not
@@ -437,14 +477,15 @@ private:
   /// from throws.
   bool fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_t> & data);
 
+  // <mode> and <storage>, set by Configure. The storage is only read in the gpu mode.
   Mode mode_ = Mode::kCpu;
   Storage storage_ = Storage::kCpu;
   std::string storage_name_;  // <storage> as written: the cpu mode logs it, whatever it is
-  gz::sim::EventManager * events_ = nullptr;
+  gz::sim::EventManager * events_ = nullptr;  // gz-sim's, for PreUpdate's ForceRender
   // Where the sensors' periods start: 0, or the time of the latest reset. Set by Reset
   // (simulation thread) before it counts the reset, for the render thread.
   std::atomic<int64_t> origin_ns_{0};
-  std::atomic<uint64_t> resets_{0};
+  std::atomic<uint64_t> resets_{0};  // counted by Reset, seen by the render thread
   uint64_t seen_resets_ = 0;  // render thread only
   uint64_t incomplete_frames_ = 0;  // qc storage: not published (fill_gpu); render thread only
   // When the sensors are due: PreUpdate asks for a frame then.
@@ -454,11 +495,11 @@ private:
   // SDF sensors: whether the plugin takes them, and the model it is in (a world: none).
   bool sdf_sensors_ = false;
   gz::sim::Entity scope_ = gz::sim::kNullEntity;
-  std::string scope_name_;
-  bool scanned_ = false;  // simulation thread only
-  // SDF cameras: the first one of each link, for stereo baselines (simulation thread only).
+  std::string scope_name_;  // that model's scoped name
+  bool scanned_ = false;  // the first PostUpdate looked for sensors; PostUpdate's thread only
+  // SDF cameras: the first one of each link, for stereo baselines (PostUpdate's thread only).
   StereoBaselines stereo_;
-  std::set<gz::sim::Entity> known_;  // simulation thread only
+  std::set<gz::sim::Entity> known_;  // the SDF sensors seen; PostUpdate's thread only
   // A world's plugin: the SDF sensors found in the last step (see PostUpdate).
   std::vector<std::pair<gz::sim::Entity, Config>> candidates_;
   /// The models whose own plugin takes their SDF sensors (Configure and the destructor
@@ -468,6 +509,7 @@ private:
     static std::set<gz::sim::Entity> models;
     return models;
   }
+  /// Guards own_models().
   static std::mutex & models_mutex() {static std::mutex m; return m;}
   /// What is left of a sensor destroyed: its render objects, which the scene has destroyed
   /// (DestroySensor, or with the link's visual) and which are never let go of. Their last
@@ -495,11 +537,13 @@ private:
     cudaStream_t stream = nullptr;
 #endif
   };
+  /// The instances destroyed whose remains wait for a render event, of any instance.
   struct Orphans
   {
     std::mutex mutex;
     std::vector<Orphan> instances;
   };
+  /// Never deleted: a destructor at exit must find it.
   static Orphans & orphans() {static auto * o = new Orphans(); return *o;}
   /// The render event's way to this instance, which can be destroyed while the render
   /// thread runs (a model's plugin, with the model).
@@ -513,19 +557,29 @@ private:
   // sensors found by PostUpdate.
   std::mutex pending_mutex_;
   std::vector<Config> pending_;
+  // The sensors made (render thread; the destructor hands them over).
   std::vector<std::unique_ptr<Sensor>> sensors_;
-  gz::rendering::ScenePtr scene_;
-  std::set<std::string> waiting_logged_;
+  gz::rendering::ScenePtr scene_;  // the render scene, from the first render event
+  std::set<std::string> waiting_logged_;  // the parent links a wait was logged for
 
+  // The sensors' poses in their links, on /tf_static (made with the first one).
   std::unique_ptr<tf2_ros::StaticTransformBroadcaster> tf_static_;
-  GlPacker packer_;
-  bool packer_ready_ = false;
+  GlPacker packer_;  // gpu mode: the conversions
+  bool packer_ready_ = false;  // ensure_gpu made them
+  // An error stopped the plugin's sensors: set by Configure, before the render event is
+  // connected, then by the render thread only.
   bool failed_ = false;
+  // gpu mode: the CPU readback of the frame that told an output's row order, which its
+  // first message is checked against (check_message).
   std::map<const Output *, Bytes> reference_;
+  // qc storage: the GL texture of each dma-buf (a block of the buffers' pool, for a kind
+  // and size of output) the conversions write into.
   std::map<std::tuple<uint64_t, uint64_t, int, int, int, int>, unsigned int> dmabuf_textures_;
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
-  cudaStream_t stream_ = nullptr;
+  cudaStream_t stream_ = nullptr;  // cuda storage: the copies from the textures
 #endif
+  // <log_timing>: the milliseconds spent rendering, and converting and publishing, over
+  // `timed_` sensor frames.
   double timing_[2] = {0, 0};
   // Compression: the plugin's <compression> (every sensor's default) and the worker pool,
   // made with the first compressed output.
@@ -534,18 +588,19 @@ private:
   unsigned int compression_threads_ = 1;
   std::unique_ptr<compression::Pool> pool_;
   uint64_t timed_ = 0;
-  rclcpp::Node::SharedPtr node_;
-  bool configured_ = false;
+  rclcpp::Node::SharedPtr node_;  // never spun: it only publishes
+  bool configured_ = false;  // Configure counted this instance (see instances)
   /// The instances configured (the world's and the models'), and whether one of them
   /// initialized rclcpp. Systems are made and destroyed in the simulation thread.
   static int & instances() {static int n = 0; return n;}
   static bool & owns_context() {static bool owns = false; return owns;}
 
-  gz::common::ConnectionPtr render_connection_;
+  gz::common::ConnectionPtr render_connection_;  // events::Render: on_render
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
+  // events::OnDemandRenderConnections: frames only when PreUpdate asks for one.
   gz::common::ConnectionPtr on_demand_connection_;
 #endif
-  bool log_timing_ = false;
+  bool log_timing_ = false;  // <log_timing>
 };
 
 }  // namespace gz_sensors_rosidl_buffer

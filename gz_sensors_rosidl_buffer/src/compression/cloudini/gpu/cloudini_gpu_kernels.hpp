@@ -41,9 +41,10 @@ enum class Kind : uint8_t
   kInteger,      // INT16 to UINT64: a V5 DeltaVarint section
 };
 
+/// A field of the points as the kernels encode it.
 struct Field
 {
-  uint32_t offset = 0;
+  uint32_t offset = 0;      // bytes, in the point
   Kind kind = Kind::kCopy;
   uint8_t size = 4;         // bytes
   bool is_signed = false;   // integers

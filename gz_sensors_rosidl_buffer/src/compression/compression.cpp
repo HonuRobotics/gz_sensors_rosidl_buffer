@@ -46,6 +46,7 @@ namespace
 
 using Clock = std::chrono::steady_clock;
 
+// A duration in whole microseconds.
 uint64_t micros(Clock::duration d)
 {
   return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(d).count());
@@ -78,6 +79,8 @@ public:
     }
   }
 
+  /// The bytes of a cuda buffer in this thread's pinned buffer, valid until the next
+  /// copy. Throws (cuda_check) if the stream, the memory or the copy fail.
   const uint8_t * copy(const rosidl::Buffer<uint8_t> & data)
   {
     if (!done_) {

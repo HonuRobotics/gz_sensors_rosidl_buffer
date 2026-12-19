@@ -496,7 +496,7 @@ workstation:
   `rosidl::Buffer`s.
 - `gpu`: each frame is converted on the GPU into `cuda_buffer` or `qc_buffer` storage
   (`<storage>`); what has no `rosidl::Buffer` (a LaserScan, the boxes) comes from the CPU.
-  The first frame of each sensor is checked against a CPU read back. The conversion writes 4
+  The first frames of each sensor are checked against a CPU read back. The conversion writes 4
   bytes of a row at a time, so a row of an image must be a multiple of 4 bytes: `rgb8` and
   `mono8` widths that are multiples of 4 pixels, even `mono16` widths (the `cpu` mode takes
   any width). With `qc_buffer` each
@@ -903,9 +903,10 @@ gz_sensors_rosidl_buffer/
 │   │   ├── sensor_config.{hpp,cpp}         a sensor's configuration, topics and QoS
 │   │   ├── render_schedule.{hpp,cpp}       when the sensors are due
 │   │   └── stereo_baselines.{hpp,cpp}      the SDF cameras' stereo baselines
-│   ├── rendering/                         GPU conversion of the render textures
-│   │   ├── gl_packer.{hpp,cpp}             (texture -> message bytes) and the lidar noise
-│   │   └── range_noise.hpp
+│   ├── rendering/
+│   │   ├── gl_packer.{hpp,cpp}             GPU conversion: render texture -> message bytes
+│   │   ├── range_noise.hpp                 the lidar's range noise, the same in both modes
+│   │   └── first_frame_check.{hpp,cpp}     the gpu mode's check against the CPU readback
 │   └── compression/                       the compressed outputs (own CMakeLists.txt)
 │       ├── compression.{hpp,cpp}           settings, encoder interface, worker pool
 │       ├── image/                          JPEG/PNG on the CPU, nvJPEG on the GPU

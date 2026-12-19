@@ -75,6 +75,7 @@ public:
   size_t links() const {return firsts_.size();}
 
 private:
+  /// The first camera of a link: its Y in the link (meters) and its image topic.
   struct First
   {
     double y;

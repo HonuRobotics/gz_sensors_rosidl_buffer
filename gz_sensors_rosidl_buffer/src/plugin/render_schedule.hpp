@@ -30,9 +30,10 @@ namespace gz_sensors_rosidl_buffer
 /// The frames the sensors need, for the simulation thread to ask for them (PreUpdate).
 ///
 /// It knows the periods (nanoseconds; 0: every step) of the sensors there are: add() when
-/// one is queued (simulation thread), set() with those that exist or still wait to be
-/// created, from the render thread, which alone knows the ones that went (their model was
-/// removed) or could not be created. So a sensor that is gone asks for no more frames.
+/// one is queued (the thread that queues it: Configure's or PostUpdate's), set() with
+/// those that exist or still wait to be created, from the render thread, which alone
+/// knows the ones that went (their model was removed) or could not be created. So a
+/// sensor that is gone asks for no more frames.
 ///
 /// The two threads must agree on which sensors a set() counts: the caller holds one lock of
 /// its own around add() with the queueing of the sensor, and around set() with the reading

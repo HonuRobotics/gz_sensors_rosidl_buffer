@@ -12,8 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// RosidlBufferSensors (rosidl_buffer_sensors.hpp): the SDF <sensor>s of the world or of a
-// model, which of them the plugin takes and their configuration.
+// RosidlBufferSensors (rosidl_buffer_sensors.hpp; described in rosidl_buffer_sensors.cpp):
+// the SDF <sensor>s of the world or of a model, which of them the plugin takes and their
+// configuration.
 
 #include "plugin/rosidl_buffer_sensors.hpp"
 

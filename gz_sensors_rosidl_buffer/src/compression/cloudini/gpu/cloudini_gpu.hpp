@@ -68,6 +68,8 @@
 namespace gz_sensors_rosidl_buffer
 {
 
+/// The GPU cloudini encoder: stage 1 in CUDA kernels that read the cloud in device memory,
+/// stage 2 (ZSTD or LZ4) on the CPU; the format and the decoded values of CloudiniEncoder.
 class CloudiniGpuEncoder
 {
 public:
@@ -105,6 +107,7 @@ public:
 
   /// E.g. "cloudini v6 zstd 0.001 m, nonfinite keep".
   std::string describe() const;
+  /// The settings it was made with.
   const CloudiniSettings & settings() const {return settings_;}
   /// The EncodingInfo of the last encode() (resolutions refined to the data).
   const Cloudini::EncodingInfo & last_info() const {return info_;}
@@ -115,8 +118,11 @@ private:
   // Kernels up to stage 1, waits for the resolutions and the chunks' sizes (into info_ and
   // sizes_), queues the copies of the chunks to the host (wait_chunk, chunk); returns sizes_.
   const std::vector<uint32_t> & run(const sensor_msgs::msg::PointCloud2 & raw, const void * dev);
+  // Waits for the kernels (done_); throws if the wait fails.
   void wait();
+  // Waits for chunk `c` to be in host memory (nothing to wait for with mapped_).
   void wait_chunk(size_t c);
+  // Stage 1's bytes of chunk `c`, in host memory, after wait_chunk(c).
   const uint8_t * chunk(size_t c) const;
   /// (Re)allocates room_ for `chunks` chunks of `capacity` bytes. If it cannot (thrown),
   /// room_ is left empty: of no chunks.
@@ -153,6 +159,7 @@ private:
   cuda::HostBuffer host_;        // pinned: the chunks, packed (not with mapped_)
   std::vector<uint32_t> sizes_;
   std::vector<size_t> offsets_;  // of each chunk in host_
+  /// Frees the ZSTD_CCtx (declared void here to keep zstd.h out of the header).
   struct FreeZstd
   {
     void operator()(void * context) const;

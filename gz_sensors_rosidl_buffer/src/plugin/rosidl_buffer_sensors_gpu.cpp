@@ -12,8 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// RosidlBufferSensors (rosidl_buffer_sensors.hpp): the gpu mode, the render textures
-// converted on the GPU into the storage's buffers and checked against the CPU readback.
+// RosidlBufferSensors (rosidl_buffer_sensors.hpp; described in rosidl_buffer_sensors.cpp):
+// the gpu mode, the render textures converted on the GPU into the storage's buffers and
+// checked against the CPU readback.
 
 #include "plugin/rosidl_buffer_sensors.hpp"
 

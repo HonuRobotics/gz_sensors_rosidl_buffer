@@ -35,6 +35,7 @@ namespace
 
 using cloudini_gpu::Kind;
 
+// Whether a PointField datatype is an integer of 2 bytes or more (a DeltaVarint section).
 bool is_integer(uint8_t type)
 {
   using sensor_msgs::msg::PointField;
@@ -43,6 +44,7 @@ bool is_integer(uint8_t type)
          type == 9 || type == 10;  // INT64, UINT64 (newer PointField constants)
 }
 
+// The bytes of a PointField datatype.
 uint8_t size_of(uint8_t type)
 {
   using sensor_msgs::msg::PointField;
@@ -60,6 +62,7 @@ bool v6_resolution(const std::optional<float> & r)
   return r && *r > 0.0f && *r < 1e18f;
 }
 
+// A field's resolution, with the inverses the kernels multiply by.
 void set_resolution(cloudini_gpu::Field & f, float res)
 {
   f.resolution = res;

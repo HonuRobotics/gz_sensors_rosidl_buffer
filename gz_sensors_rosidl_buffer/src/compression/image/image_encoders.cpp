@@ -50,6 +50,7 @@ cv::Mat mat_of(const Input & in, int type)
            const_cast<uint8_t *>(in.host_bytes()), img.step);
 }
 
+// Throws if the input is not an image.
 void check_image(const Input & in)
 {
   if (!in.image) {

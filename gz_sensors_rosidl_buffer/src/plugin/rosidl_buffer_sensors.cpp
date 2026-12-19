@@ -107,7 +107,10 @@
 //         publishes it in CPU rosidl::Buffers;
 //   gpu   converts each sensor's data into message bytes on the GPU, into
 //         accelerator storage (cuda_buffer or qc_buffer): it never goes through the
-//         CPU. The first frame of each sensor is checked against a CPU readback.
+//         CPU. On its first frames each output is checked against a CPU readback, which
+//         also tells the order of the rows of its texture (first_frame_check.hpp): until
+//         a frame that is not the same upside down, 300 frames at most. A warning says
+//         what differs; floats of a cloud that are not finite (no return) are the same.
 // <mode> defaults to cpu. <storage> must be given in the gpu mode, as one this build has:
 // without it (or with another value) the plugin logs an error with the storages it was
 // built with and makes no sensor.
@@ -121,7 +124,8 @@
 // Every publisher of a sensor, its CameraInfo and compressed topics too, has the sensor's
 // <qos>, by default the plugin's, by default the last 3 messages, reliable (volatile); a
 // <qos> that is not valid is an error (the plugin's: no sensors; a sensor's: that sensor
-// is left out). /tf_static has tf2_ros' static broadcaster's own.
+// is left out), an element it does not have (a <durability>) a warning. /tf_static has
+// tf2_ros' static broadcaster's own.
 //
 // The data and message layouts are those of Gazebo's sensors and ros_gz_bridge:
 //   camera               the image of a camera.
@@ -196,14 +200,16 @@
 //                        hash of the ray and the frame (range_noise.hpp), computed by the
 //                        conversion shader in the gpu mode and on the CPU in the cpu mode.
 // The render passes noise the texture itself, so both modes publish the same frame, and
-// the gpu mode's first frame check compares like with like. The other sensors have no
+// the gpu mode's check of the first frames compares like with like. The other sensors have no
 // noise in Gazebo; their <noise> is ignored, with a warning.
 //
 // A sensor with a <parent> link moves with it (it is a child of the link's visual in
 // the render scene, as Gazebo's sensors are) and the plugin publishes its pose in
 // /tf_static, from the link frame (the link name) to the sensor frame (its name,
 // the frame_id of its messages; x forward, as Gazebo's sensors). Each sensor is
-// created once its parent link is in the render scene.
+// created once its parent link is in the render scene, and destroyed when that link
+// leaves it (its model was removed); a model spawned again gets new ones. Of two sensors
+// with one name the second is not made (an error), in one instance of the plugin or two.
 //
 // SDF sensors: with <sdf_sensors>true</sdf_sensors> the plugin also makes the standard SDF
 // <sensor>s of the world (on links, in models included or spawned later, and those of a URDF
@@ -344,6 +350,7 @@ std::string built_storages()
   return out;
 }
 
+/// Whether a <storage>, as written, is one of them.
 bool storage_built(const std::string & storage)
 {
   return (" " + built_storages() + " ").find(" " + storage + " ") != std::string::npos;

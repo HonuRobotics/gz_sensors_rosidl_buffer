@@ -154,12 +154,15 @@ class Input
 {
 public:
   Input() = default;
+  /// Of an image, or of a cloud: the message published, shared with its subscribers.
   explicit Input(std::shared_ptr<const sensor_msgs::msg::Image> image);
   explicit Input(std::shared_ptr<const sensor_msgs::msg::PointCloud2> cloud);
 
+  // The one it was made of; the other is null (both, if default constructed).
   std::shared_ptr<const sensor_msgs::msg::Image> image;
   std::shared_ptr<const sensor_msgs::msg::PointCloud2> cloud;
 
+  /// The header and the data of the message there is (not of a default constructed one).
   const std_msgs::msg::Header & header() const;
   const rosidl::Buffer<uint8_t> & data() const;
   /// "cpu", "cuda", "qc": where data() is.
@@ -169,6 +172,7 @@ public:
   /// thread's pinned staging buffer, valid until the thread copies its next frame (that is,
   /// during the encode).
   const uint8_t * host_bytes() const;
+  /// The size of data(), in bytes.
   size_t size() const {return data().size();}
   /// Milliseconds the copy of host_bytes() took (0 for a cpu buffer).
   double copy_ms() const {return copy_ms_;}
@@ -203,7 +207,9 @@ class Sink
 {
 public:
   virtual ~Sink() = default;
+  /// The compressed topic, as resolved by the node.
   virtual std::string topic() const = 0;
+  /// Its subscribers now: frames are only encoded while there are some.
   virtual size_t subscribers() const = 0;
   /// Worker thread; rclcpp publishers are thread-safe.
   virtual void publish(
@@ -216,8 +222,11 @@ public:
 class CompressedImageSink : public Sink
 {
 public:
+  /// Publishes on <raw_topic>/compressed with `qos`.
   CompressedImageSink(rclcpp::Node & node, const std::string & raw_topic, const rclcpp::QoS & qos);
+  /// See Sink.
   std::string topic() const override {return pub_->get_topic_name();}
+  /// See Sink.
   size_t subscribers() const override {return pub_->get_subscription_count();}
   void publish(const Input & in, std::vector<uint8_t> && payload, const std::string & format)
   override;
@@ -241,9 +250,11 @@ struct Stats
 class Channel
 {
 public:
+  /// `name` is for the logs: the output's.
   Channel(std::string name, std::unique_ptr<Encoder> encoder, std::unique_ptr<Sink> sink);
   /// Whether this frame should be encoded: someone subscribes to the compressed topic.
   bool wanted() const {return sink_->subscribers() > 0;}
+  /// What it was made with, and its counters.
   const std::string & name() const {return name_;}
   Encoder & encoder() {return *encoder_;}
   Sink & sink() {return *sink_;}
@@ -292,9 +303,11 @@ public:
   void close(Channel & channel);
   /// Stops the threads: pending frames are dropped (and counted), those in flight finish.
   void stop();
+  /// The worker threads it has.
   unsigned int threads() const {return static_cast<unsigned int>(threads_.size());}
 
 private:
+  /// A worker thread's loop: takes the channels that have a frame, one at a time each.
   void work(size_t worker);
 
   std::mutex mutex_;
