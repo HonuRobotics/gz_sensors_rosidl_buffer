@@ -28,6 +28,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <span>  // NOLINT(build/include_order): C++20, unknown to cpplint
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -514,7 +515,7 @@ private:
   /// order, see convert) against the CPU readback, once (a cloud's floats that are not
   /// finite as NotFinite::kAny). The sensor is `checked`, and no longer read back to the
   /// CPU, when every output's was.
-  void check_message(Sensor & s, Output & o, const Bytes & got);
+  void check_message(Sensor & s, Output & o, std::span<const uint8_t> got);
 
   /// Returns false if the data could not be completed in time (qc storage: the GPU did not
   /// finish, see GlPacker::finish): the message is then not to be published. That passes

@@ -222,11 +222,11 @@ bool Input::stored_in(Storage storage) const
   return data().get_backend_type() == to_string(storage);
 }
 
-const uint8_t * Input::host_bytes() const
+std::span<const uint8_t> Input::host_bytes() const
 {
   const auto & d = data();
   if (stored_in(Storage::kCpu)) {
-    return d.data();
+    return {d.data(), d.size()};
   }
   if (!copied_) {
     const auto t0 = Clock::now();
@@ -236,7 +236,7 @@ const uint8_t * Input::host_bytes() const
       host_ = staging.copy(d);
       copy_ms_ = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
       copied_ = true;
-      return host_;
+      return {host_, d.size()};
     }
 #endif
     // Through the backend (qc: from the mapped dma-buf).
@@ -245,7 +245,7 @@ const uint8_t * Input::host_bytes() const
     copy_ms_ = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     copied_ = true;
   }
-  return host_;
+  return {host_, d.size()};
 }
 
 // --- CompressedImageSink -------------------------------------------------------
@@ -380,8 +380,8 @@ Pool::Pool(unsigned int threads)
       threads_.emplace_back([this, i]() {work(i);});
     }
   } catch (...) {
-    // The system gave no more threads: those made are joined (a joinable std::thread
-    // that is destroyed ends the program) and the caller is told.
+    // The system gave no more threads: those made are stopped and joined, and the caller
+    // is told.
     stop();
     throw;
   }
@@ -417,9 +417,8 @@ void Pool::stop()
   dropped.clear();
   ready.clear();
   cv_.notify_all();
-  for (auto & t : threads_) {
-    t.join();
-  }
+  // The frames in flight are finished when this returns: the workers are joined here.
+  threads_.clear();
 }
 
 void Pool::post(const std::shared_ptr<Channel> & channel, Input in)

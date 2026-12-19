@@ -24,6 +24,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>  // NOLINT(build/include_order): C++20, unknown to cpplint
 #include <vector>
 
 namespace gz_sensors_rosidl_buffer
@@ -64,7 +65,7 @@ inline constexpr Words kLidarPointWords{6, 0b110000};
 /// floats, by their bits; bytes after the last whole float are not looked at). Buffers of
 /// different sizes differ in everything: the size of the larger.
 size_t mismatches(
-  const std::vector<uint8_t> & a, const std::vector<uint8_t> & b, bool floats = false,
+  std::span<const uint8_t> a, std::span<const uint8_t> b, bool floats = false,
   float tol = 0, NotFinite not_finite = NotFinite::kSame, Words words = {});
 
 /// The order of an output's rows in its source texture.

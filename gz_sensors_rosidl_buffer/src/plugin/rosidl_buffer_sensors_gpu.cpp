@@ -331,7 +331,7 @@ void RosidlBufferSensors::update_overlay(Sensor & s, const Output & o)
   }
 }
 
-void RosidlBufferSensors::check_message(Sensor & s, Output & o, const Bytes & got)
+void RosidlBufferSensors::check_message(Sensor & s, Output & o, std::span<const uint8_t> got)
 {
   auto it = reference_.find(&o);
   if (it == reference_.end()) {
@@ -457,7 +457,7 @@ bool RosidlBufferSensors::fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_
         }
       }
       if (reference_.count(&o)) {
-        check_message(s, o, Bytes(p, p + bytes));
+        check_message(s, o, {p, bytes});
       }
       return true;
     }
@@ -497,7 +497,7 @@ bool RosidlBufferSensors::fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_
     }
     if (reference_.count(&o)) {
       const uint8_t * p = qc_buffer_backend::get_data_ptr(data);
-      check_message(s, o, Bytes(p, p + bytes));
+      check_message(s, o, {p, bytes});  // where it is: no copy
     }
     return true;
   }

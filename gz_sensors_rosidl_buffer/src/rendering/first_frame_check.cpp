@@ -23,7 +23,7 @@ namespace gz_sensors_rosidl_buffer
 {
 
 size_t mismatches(
-  const std::vector<uint8_t> & a, const std::vector<uint8_t> & b, bool floats, float tol,
+  std::span<const uint8_t> a, std::span<const uint8_t> b, bool floats, float tol,
   NotFinite not_finite, Words words)
 {
   if (a.size() != b.size()) {

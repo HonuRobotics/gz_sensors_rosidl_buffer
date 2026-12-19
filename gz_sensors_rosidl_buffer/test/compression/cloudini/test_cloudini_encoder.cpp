@@ -37,6 +37,7 @@
 #include <iterator>
 #include <limits>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -56,7 +57,7 @@ size_t roundtrip(const Cloud & c, const CloudiniSettings & settings)
 {
   CloudiniEncoder encoder(settings);
   CompressedPointCloud2 msg;
-  encoder.encode(c.meta, c.data.data(), msg);
+  encoder.encode(c.meta, c.data, msg);
   EXPECT_EQ(msg.format, "cloudini");
   EXPECT_EQ(msg.header, c.meta.header);
   EXPECT_EQ(msg.width, c.meta.width);
@@ -113,7 +114,7 @@ TEST(CloudiniEncoder, Lidar)
   // As the official plugin: Gazebo's integer intensities are stored exactly (resolution 1).
   CloudiniEncoder encoder;
   CompressedPointCloud2 msg;
-  encoder.encode(c.meta, c.data.data(), msg);
+  encoder.encode(c.meta, c.data, msg);
   ASSERT_EQ(encoder.last_info().fields.size(), 5u);
   EXPECT_FLOAT_EQ(*encoder.last_info().fields[0].resolution, 0.001f);
   EXPECT_FLOAT_EQ(*encoder.last_info().fields[3].resolution, 1.f);
@@ -169,7 +170,7 @@ TEST(CloudiniEncoder, AStreamOfClouds)
       std::memcpy(c.data.data() + i * 24, &x, 4);
     }
     CompressedPointCloud2 msg;
-    encoder.encode(c.meta, c.data.data(), msg);
+    encoder.encode(c.meta, c.data, msg);
     const Decoded d = decode(msg);
     EXPECT_EQ(compare(c, encoder.last_info(), d.lib.data(), d.lib.size(), false), "") << frame;
   }
@@ -184,8 +185,21 @@ TEST(CloudiniEncoder, LeavesTheInputAlone)
   s.nonfinite_nan = true;
   CloudiniEncoder encoder(s);
   CompressedPointCloud2 msg;
-  encoder.encode(c.meta, copy.data(), msg);
+  encoder.encode(c.meta, copy, msg);
   EXPECT_EQ(copy, c.data);
+}
+
+TEST(CloudiniEncoder, DataSmallerThanTheCloudIsRefused)
+{
+  // The cloud says 200 x 4 points of 24 bytes; one byte less is not read past its end.
+  const Cloud c = lidar(200, 4);
+  const std::vector<uint8_t> short_data(c.data.begin(), c.data.end() - 1);
+  CloudiniEncoder encoder;
+  CompressedPointCloud2 msg;
+  EXPECT_THROW(encoder.encode(c.meta, short_data, msg), std::invalid_argument);
+  // The encoder is still good for the next cloud, the whole one.
+  EXPECT_NO_THROW(encoder.encode(c.meta, c.data, msg));
+  EXPECT_FALSE(msg.compressed_data.empty());
 }
 
 TEST(CloudiniEncoder, RealFrames)
@@ -212,11 +226,11 @@ TEST(CloudiniEncoder, RealFrames)
     for (const auto & s : all_settings()) {
       CloudiniEncoder encoder(s);
       CompressedPointCloud2 msg;
-      encoder.encode(c.meta, c.data.data(), msg);  // the first one probes (V6)
+      encoder.encode(c.meta, c.data, msg);  // the first one probes (V6)
       std::vector<double> ms;
       for (int k = 0; k < 15; ++k) {
         const auto t0 = std::chrono::steady_clock::now();
-        encoder.encode(c.meta, c.data.data(), msg);
+        encoder.encode(c.meta, c.data, msg);
         ms.push_back(
           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
       }

@@ -47,7 +47,7 @@ cv::Mat mat_of(const Input & in, int type)
     throw std::runtime_error("image data smaller than step * height");
   }
   return cv::Mat(static_cast<int>(img.height), static_cast<int>(img.width), type,
-           const_cast<uint8_t *>(in.host_bytes()), img.step);
+           const_cast<uint8_t *>(in.host_bytes().data()), img.step);
 }
 
 // Throws if the input is not an image.
@@ -149,7 +149,8 @@ public:
       capacity_ = worst;
     }
     unsigned long size = capacity_;  // NOLINT(runtime/int)
-    if (tjCompress2(handle_, in.host_bytes(), w, static_cast<int>(img.step), h, pf, &buf_, &size,
+    const uint8_t * pixels = in.host_bytes().data();
+    if (tjCompress2(handle_, pixels, w, static_cast<int>(img.step), h, pf, &buf_, &size,
       samp, quality_, TJFLAG_NOREALLOC) != 0)
     {
       throw std::runtime_error(std::string("tjCompress2: ") + tjGetErrorStr2(handle_));

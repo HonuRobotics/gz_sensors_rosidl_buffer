@@ -15,9 +15,11 @@
 #include "compression/cloudini/cloudini_encoder.hpp"
 
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -94,7 +96,7 @@ Cloudini::EncodingInfo CloudiniEncoder::encoding_info(
 }
 
 void CloudiniEncoder::encode(
-  const sensor_msgs::msg::PointCloud2 & raw, const uint8_t * data,
+  const sensor_msgs::msg::PointCloud2 & raw, std::span<const uint8_t> data,
   point_cloud_interfaces::msg::CompressedPointCloud2 & out)
 {
   fill(raw, out);
@@ -104,14 +106,19 @@ void CloudiniEncoder::encode(
 }
 
 void CloudiniEncoder::encode(
-  const sensor_msgs::msg::PointCloud2 & raw, const uint8_t * data, std::vector<uint8_t> & out)
+  const sensor_msgs::msg::PointCloud2 & raw, std::span<const uint8_t> data,
+  std::vector<uint8_t> & out)
 {
   const size_t size = size_t(raw.point_step) * raw.width * raw.height;
+  if (data.size() < size) {
+    throw std::invalid_argument("cloudini: " + std::to_string(data.size()) +
+            " bytes of data for a cloud of " + std::to_string(size));
+  }
   Cloudini::EncodingInfo info = encoding_info(raw, settings_);
   if (settings_.nonfinite_nan) {
     // +-inf -> NaN in the lossy float fields, on a copy (the raw message may be published
     // with these same bytes). Packed colors are bits, not numbers: left alone.
-    nan_copy_.assign(data, data + size);
+    nan_copy_.assign(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(size));
     for (const auto & field : info.fields) {
       if (field.type != Cloudini::FieldType::FLOAT32 || !field.resolution) {
         continue;
@@ -125,10 +132,10 @@ void CloudiniEncoder::encode(
         }
       }
     }
-    data = nan_copy_.data();
+    data = nan_copy_;
   }
 
-  const Cloudini::ConstBufferView view(data, size);
+  const Cloudini::ConstBufferView view(data.data(), size);
   Cloudini::RefineResolutionsToData(info, view);
   info_ = info;
   // Sizes `out` to what it writes.

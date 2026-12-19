@@ -27,6 +27,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <span>  // NOLINT(build/include_order): C++20, unknown to cpplint
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -74,12 +75,13 @@ namespace
 void put_u32(uint8_t * dst, uint32_t v) {std::memcpy(dst, &v, 4);}
 void put_f32(uint8_t * dst, float v) {std::memcpy(dst, &v, 4);}
 
-/// Whether the x, y, z (first three floats) of every point are finite.
-bool all_finite(const uint8_t * points, size_t count, size_t step)
+/// Whether the x, y, z (first three floats) of every whole point of `step` bytes in
+/// `points` are finite.
+bool all_finite(std::span<const uint8_t> points, size_t step)
 {
-  for (size_t i = 0; i < count; ++i) {
+  for (size_t at = 0; step >= 12 && at + step <= points.size(); at += step) {
     float xyz[3];
-    std::memcpy(xyz, points + i * step, 12);
+    std::memcpy(xyz, points.data() + at, 12);
     if (!std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) || !std::isfinite(xyz[2])) {
       return false;
     }
@@ -333,7 +335,7 @@ void RosidlBufferSensors::publish(Sensor & s, Output & o, int64_t sim_ns)
       // Gazebo sets it when every point is finite. The gpu mode does not look at
       // the points (that would be a reduction per frame): false, which is always
       // correct. In practice the sky (+inf) makes it false anyway.
-      msg->is_dense = mode_ == Mode::kCpu && all_finite(data.data(), o.bytes() / step, step);
+      msg->is_dense = mode_ == Mode::kCpu && all_finite({data.data(), o.bytes()}, step);
     }
     msg->is_bigendian = false;
     msg->point_step = step;
