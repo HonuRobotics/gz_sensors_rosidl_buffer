@@ -275,6 +275,18 @@ TEST(SensorConfig, SizesAndRangesMustBePositive)
   wide = config("wide_angle_camera");
   wide.hfov = 3.4;  // over pi: what a wide angle camera is for
   EXPECT_EQ("", invalid_reason(wide, false, "cpu"));
+  // The others are pinhole cameras: less than pi.
+  for (const char * type : {"camera", "rgbd_camera", "depth_camera", "thermal_camera",
+      "segmentation_camera", "bounding_box_camera"})
+  {
+    Config pinhole = config(type);
+    pinhole.hfov = 3.4;
+    EXPECT_TRUE(has(invalid_reason(pinhole, false, "cpu"), "less than pi")) << type;
+    pinhole.hfov = M_PI;
+    EXPECT_TRUE(has(invalid_reason(pinhole, false, "cpu"), "less than pi")) << type;
+    pinhole.hfov = 3.1;
+    EXPECT_EQ("", invalid_reason(pinhole, false, "cpu")) << type;
+  }
 }
 
 TEST(SensorConfig, RowsTheGpuConversionCanWrite)

@@ -1612,10 +1612,9 @@ private:
     } catch (const std::exception & e) {
       gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": cannot create the sensor: "
             << e.what() << "\n";
-      if (s) {
-        unpublish(*s);
-        destroy(std::move(s));
-      }
+      // `s` is only moved from on success: what was made of the sensor is still in it.
+      unpublish(*s);
+      destroy(std::move(s));
       return false;
     }
     return true;

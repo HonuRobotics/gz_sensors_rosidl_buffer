@@ -95,7 +95,7 @@ add_library(${PROJECT_NAME}-config STATIC src/plugin/sensor_config.cpp)
 set_target_properties(${PROJECT_NAME}-config PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(${PROJECT_NAME}-config PUBLIC src)
 target_link_libraries(${PROJECT_NAME}-config PUBLIC
-  gz-rendering::gz-rendering ${PROJECT_NAME}-compression)
+  gz-rendering::gz-rendering rclcpp::rclcpp ${PROJECT_NAME}-compression)
 
 add_library(${PROJECT_NAME}-system SHARED src/plugin/rosidl_buffer_sensors.cpp
   src/rendering/gl_packer.cpp)
