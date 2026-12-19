@@ -63,6 +63,7 @@
 
 #include "compression/cloudini/cloudini_encoder.hpp"
 #include "compression/cloudini/gpu/cloudini_gpu_kernels.hpp"
+#include "compression/cuda_utils.hpp"
 
 namespace gz_sensors_rosidl_buffer
 {
@@ -78,6 +79,7 @@ public:
   explicit CloudiniGpuEncoder(
     const CloudiniSettings & settings = {},
     Output output = Output::kAuto);
+  /// Waits for its stream; its memory, events and stream go with the members.
   ~CloudiniGpuEncoder();
   CloudiniGpuEncoder(const CloudiniGpuEncoder &) = delete;
   CloudiniGpuEncoder & operator=(const CloudiniGpuEncoder &) = delete;
@@ -88,7 +90,7 @@ public:
   /// The stream its work runs on. The caller makes the cloud's memory valid on it (e.g. a
   /// cuda_buffer ReadHandle taken on this stream waits on the producer's event) and keeps
   /// it valid until encode() returns.
-  cudaStream_t stream() const {return stream_;}
+  cudaStream_t stream() const {return stream_.get();}
 
   /// Encodes the cloud at `device` (raw.point_step * raw.width * raw.height bytes of device
   /// memory laid out as raw.fields; raw.data not read) into `out`, the payload of
@@ -116,31 +118,46 @@ private:
   void wait();
   void wait_chunk(size_t c);
   const uint8_t * chunk(size_t c) const;
-  void reserve(uint32_t chunks);
+  /// (Re)allocates room_ for `chunks` chunks of `capacity` bytes. If it cannot (thrown),
+  /// room_ is left empty: of no chunks.
+  void reserve(size_t capacity, uint32_t chunks);
+
+  /// The memory of a cloud's chunks: all of it or none.
+  struct Room
+  {
+    size_t capacity = 0;  ///< Bytes per chunk.
+    uint32_t chunks = 0;  ///< Room for this many chunks.
+    /// Device memory: the resolutions, then the chunks' sizes.
+    cuda::DeviceMemory<> meta;
+    /// Pinned host memory: the copy of `meta`.
+    cuda::HostMemory<> host_meta;
+    /// Device memory: stage 1's scratch.
+    cuda::DeviceMemory<> scratch;
+    /// The chunks, capacity bytes each: device memory or, with mapped_, host memory that
+    /// the device addresses too. `out` is the device's address of the one there is.
+    cuda::DeviceMemory<> out_device;
+    cuda::HostMemory<> out_mapped;
+    uint8_t * out = nullptr;
+  };
 
   CloudiniSettings settings_;
   Cloudini::EncodingInfo info_;
   size_t copied_ = 0;
   bool mapped_ = false;          // integrated GPU: stage 1 written in mapped host memory
-  cudaStream_t stream_ = nullptr;
-  cudaEvent_t done_ = nullptr;
-  std::vector<cudaEvent_t> chunk_done_;  // each chunk's copy to host_
-  size_t capacity_ = 0;          // bytes per chunk
-  uint32_t chunks_ = 0;          // room for this many chunks
-  // Device memory: the statistics; the resolutions then the chunks' sizes; the scratch; the
-  // chunks (in mapped host memory with mapped_: out_host_).
-  cloudini_gpu::FieldStats * dev_stats_ = nullptr;
-  uint8_t * dev_meta_ = nullptr;
-  uint8_t * dev_scratch_ = nullptr;
-  uint8_t * dev_out_ = nullptr;
-  // Pinned host memory: dev_meta_'s copy; the chunks, packed (copied) or not (mapped).
-  uint8_t * host_meta_ = nullptr;
-  uint8_t * out_host_ = nullptr;
-  uint8_t * host_ = nullptr;
-  size_t host_size_ = 0;
+  // The stream first: it goes last, after what it works on.
+  cuda::Stream stream_;
+  cuda::Event done_;
+  std::vector<cuda::Event> chunk_done_;  // each chunk's copy to host_
+  cuda::DeviceMemory<cloudini_gpu::FieldStats> dev_stats_;  // the fields' statistics
+  Room room_;
+  cuda::HostBuffer host_;        // pinned: the chunks, packed (not with mapped_)
   std::vector<uint32_t> sizes_;
   std::vector<size_t> offsets_;  // of each chunk in host_
-  void * zstd_ = nullptr;        // ZSTD_CCtx
+  struct FreeZstd
+  {
+    void operator()(void * context) const;
+  };
+  std::unique_ptr<void, FreeZstd> zstd_;  // ZSTD_CCtx
 };
 
 }  // namespace gz_sensors_rosidl_buffer

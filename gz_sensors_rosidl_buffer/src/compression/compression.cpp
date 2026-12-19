@@ -30,8 +30,9 @@
 
 #include <gz/common/Console.hh>
 
+#include "compression/cuda_utils.hpp"
+
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
-#include <cuda_runtime.h>
 #include "cuda_buffer/cuda_buffer_api.hpp"
 #endif
 
@@ -60,67 +61,50 @@ uint64_t thread_cpu_us()
 }
 
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
-void cuda_check(cudaError_t err, const char * what)
-{
-  if (err != cudaSuccess) {
-    throw std::runtime_error(std::string(what) + ": " + cudaGetErrorString(err));
-  }
-}
-
 /// A worker thread's way to copy cuda buffers to the CPU: its own stream, a pinned buffer
 /// (a DMA copy, which does not hold up the render thread's CUDA calls as a copy to pageable
 /// memory does) and an event to wait on without spinning a core.
 class CudaStaging
 {
 public:
+  CudaStaging() = default;
+  CudaStaging(const CudaStaging &) = delete;
+  CudaStaging & operator=(const CudaStaging &) = delete;
   ~CudaStaging()
   {
-    if (done_) {
-      cudaEventDestroy(done_);
-    }
+    // A copy whose wait failed may still be queued: not into memory that is freed.
     if (stream_) {
-      cudaStreamDestroy(stream_);
+      cudaStreamSynchronize(stream_.get());
     }
   }
 
   const uint8_t * copy(const rosidl::Buffer<uint8_t> & data)
   {
-    if (!stream_) {
-      cuda_check(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking), "stream");
-      cuda_check(cudaEventCreateWithFlags(&done_, cudaEventBlockingSync |
-        cudaEventDisableTiming), "event");
+    if (!done_) {
+      // Both or none: the event is the last one made.
+      auto stream = cuda::make_stream("stream");
+      done_ = cuda::make_event("event");
+      stream_ = std::move(stream);
     }
-    if (data.size() > capacity_) {
-      // Nothing of the old buffer is kept: it goes first, and with it its capacity, so a
-      // failed allocation leaves no size without memory behind for the next frame.
-      host_.reset();
-      capacity_ = 0;
-      void * host = nullptr;
-      cuda_check(cudaMallocHost(&host, data.size()), "cudaMallocHost");
-      host_.reset(host);
-      capacity_ = data.size();
+    if (data.size() > host_.capacity()) {
+      host_.reallocate(data.size());
     }
     {
       // Waits (on the GPU) for the producer's writes; the read ends with the copy.
-      auto rh = cuda_buffer_backend::from_input_buffer(data, stream_);
+      auto rh = cuda_buffer_backend::from_input_buffer(data, stream_.get());
       cuda_check(cudaMemcpyAsync(host_.get(), rh.get_ptr(), data.size(), cudaMemcpyDeviceToHost,
-        stream_), "copy to the CPU");
+        stream_.get()), "copy to the CPU");
     }
-    cuda_check(cudaEventRecord(done_, stream_), "record");
-    cuda_check(cudaEventSynchronize(done_), "wait");
-    return static_cast<const uint8_t *>(host_.get());
+    cuda_check(cudaEventRecord(done_.get(), stream_.get()), "record");
+    cuda_check(cudaEventSynchronize(done_.get()), "wait");
+    return host_.get();
   }
 
 private:
-  struct FreeHost
-  {
-    void operator()(void * host) const {cudaFreeHost(host);}
-  };
-
-  cudaStream_t stream_ = nullptr;
-  cudaEvent_t done_ = nullptr;
-  std::unique_ptr<void, FreeHost> host_;  // pinned
-  size_t capacity_ = 0;  // of host_
+  // In this order: the buffer goes before the stream that copies into it.
+  cuda::Stream stream_;
+  cuda::Event done_;
+  cuda::HostBuffer host_;  // pinned
 };
 #endif
 

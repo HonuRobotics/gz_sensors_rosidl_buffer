@@ -24,6 +24,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gz_sensors_rosidl_buffer
@@ -33,27 +34,6 @@ namespace
 {
 
 using cloudini_gpu::Kind;
-
-void check(cudaError_t e, const char * what)
-{
-  if (e != cudaSuccess) {
-    throw std::runtime_error(std::string("cloudini gpu: ") + what + ": " + cudaGetErrorString(e));
-  }
-}
-
-template<typename T>
-void grow_host(T * & ptr, size_t & capacity, size_t count)
-{
-  if (count <= capacity) {
-    return;
-  }
-  if (ptr) {
-    cudaFreeHost(ptr);
-    ptr = nullptr;
-  }
-  capacity = count + count / 4;
-  check(cudaMallocHost(reinterpret_cast<void **>(&ptr), capacity * sizeof(T)), "cudaMallocHost");
-}
 
 bool is_integer(uint8_t type)
 {
@@ -94,44 +74,31 @@ CloudiniGpuEncoder::CloudiniGpuEncoder(const CloudiniSettings & settings, Output
 {
   int device = 0;
   cudaDeviceProp prop{};
-  check(cudaGetDevice(&device), "cudaGetDevice");
-  check(cudaGetDeviceProperties(&prop, device), "cudaGetDeviceProperties");
+  cuda_check(cudaGetDevice(&device), "cloudini gpu: cudaGetDevice");
+  cuda_check(cudaGetDeviceProperties(&prop, device), "cloudini gpu: cudaGetDeviceProperties");
   // An integrated GPU shares the memory: it writes stage 1 where the CPU reads it.
   mapped_ = prop.canMapHostMemory &&
     (output == Output::kMapped || (output == Output::kAuto && prop.integrated));
-  check(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking), "cudaStreamCreate");
+  stream_ = cuda::make_stream("cloudini gpu: cudaStreamCreate");
   // Waited on by the worker thread: blocking, so that the wait is not CPU time.
-  check(cudaEventCreateWithFlags(&done_, cudaEventBlockingSync | cudaEventDisableTiming),
-    "cudaEventCreate");
-  check(cudaMalloc(&dev_stats_, sizeof(cloudini_gpu::FieldStats) * cloudini_gpu::kMaxFields),
-    "cudaMalloc");
-  zstd_ = ZSTD_createCCtx();
+  done_ = cuda::make_event("cloudini gpu: cudaEventCreate");
+  dev_stats_ = cuda::device_memory<cloudini_gpu::FieldStats>(
+    sizeof(cloudini_gpu::FieldStats) * cloudini_gpu::kMaxFields, "cloudini gpu: cudaMalloc");
+  zstd_.reset(ZSTD_createCCtx());
+  if (!zstd_) {
+    throw std::runtime_error("cloudini gpu: ZSTD_createCCtx failed (out of memory)");
+  }
 }
 
 CloudiniGpuEncoder::~CloudiniGpuEncoder()
 {
-  if (stream_) {
-    cudaStreamSynchronize(stream_);
-  }
-  cudaFree(dev_stats_);
-  cudaFree(dev_meta_);
-  cudaFree(dev_scratch_);
-  if (!mapped_) {
-    cudaFree(dev_out_);  // else out_host_'s device address
-  }
-  cudaFreeHost(host_meta_);
-  cudaFreeHost(out_host_);
-  cudaFreeHost(host_);
-  if (done_) {
-    cudaEventDestroy(done_);
-  }
-  for (cudaEvent_t e : chunk_done_) {
-    cudaEventDestroy(e);
-  }
-  if (stream_) {
-    cudaStreamDestroy(stream_);
-  }
-  ZSTD_freeCCtx(static_cast<ZSTD_CCtx *>(zstd_));
+  // Work that an encode which threw left queued does not outlive its memory.
+  cudaStreamSynchronize(stream_.get());
+}
+
+void CloudiniGpuEncoder::FreeZstd::operator()(void * context) const
+{
+  ZSTD_freeCCtx(static_cast<ZSTD_CCtx *>(context));
 }
 
 std::string CloudiniGpuEncoder::describe() const
@@ -181,47 +148,48 @@ bool CloudiniGpuEncoder::supports(const sensor_msgs::msg::PointCloud2 & raw, std
 
 void CloudiniGpuEncoder::wait()
 {
-  check(cudaEventRecord(done_, stream_), "cudaEventRecord");
-  check(cudaEventSynchronize(done_), "cudaEventSynchronize");
+  cuda_check(cudaEventRecord(done_.get(), stream_.get()), "cloudini gpu: cudaEventRecord");
+  cuda_check(cudaEventSynchronize(done_.get()), "cloudini gpu: cudaEventSynchronize");
 }
 
 void CloudiniGpuEncoder::wait_chunk(size_t c)
 {
   if (!mapped_) {
-    check(cudaEventSynchronize(chunk_done_[c]), "cudaEventSynchronize");
+    cuda_check(cudaEventSynchronize(chunk_done_[c].get()), "cloudini gpu: cudaEventSynchronize");
   }
 }
 
 const uint8_t * CloudiniGpuEncoder::chunk(size_t c) const
 {
-  return mapped_ ? out_host_ + c * capacity_ : host_ + offsets_[c];
+  return mapped_ ? room_.out_mapped.get() + c * room_.capacity : host_.get() + offsets_[c];
 }
 
-// (Re)allocates the room of `chunks` chunks of capacity_ bytes: on the first cloud and when
-// the clouds' size or layout change (an output's do not).
-void CloudiniGpuEncoder::reserve(uint32_t chunks)
+// On the first cloud and when the clouds' size or layout change (an output's do not). The
+// old room goes first, so that both are never held at once; the new one is room_ only when
+// all of it is there.
+void CloudiniGpuEncoder::reserve(size_t capacity, uint32_t chunks)
 {
-  check(cudaStreamSynchronize(stream_), "cudaStreamSynchronize");
-  cudaFree(dev_meta_);
-  cudaFree(dev_scratch_);
-  if (!mapped_) {
-    cudaFree(dev_out_);  // else out_host_'s device address
-  }
-  cudaFreeHost(host_meta_);
-  cudaFreeHost(out_host_);
-  dev_meta_ = dev_scratch_ = dev_out_ = host_meta_ = out_host_ = nullptr;
-  chunks_ = chunks;
-  const size_t meta = sizeof(cloudini_gpu::Resolutions) + sizeof(uint32_t) * chunks_;
-  check(cudaMalloc(&dev_meta_, meta), "cudaMalloc");
-  check(cudaMallocHost(&host_meta_, meta), "cudaMallocHost");
-  check(cudaMalloc(&dev_scratch_, capacity_ * chunks_), "cudaMalloc");
+  cuda_check(cudaStreamSynchronize(stream_.get()), "cloudini gpu: cudaStreamSynchronize");
+  room_ = Room();
+  Room room;
+  const size_t meta = sizeof(cloudini_gpu::Resolutions) + sizeof(uint32_t) * chunks;
+  room.meta = cuda::device_memory<>(meta, "cloudini gpu: cudaMalloc");
+  room.host_meta = cuda::host_memory<>(meta, "cloudini gpu: cudaMallocHost");
+  room.scratch = cuda::device_memory<>(capacity * chunks, "cloudini gpu: cudaMalloc");
   if (mapped_) {
-    check(cudaHostAlloc(&out_host_, capacity_ * chunks_, cudaHostAllocMapped), "cudaHostAlloc");
-    check(cudaHostGetDevicePointer(reinterpret_cast<void **>(&dev_out_), out_host_, 0),
-      "cudaHostGetDevicePointer");
+    room.out_mapped = cuda::host_memory<>(capacity * chunks, "cloudini gpu: cudaHostAlloc",
+        cudaHostAllocMapped);
+    void * out = nullptr;
+    cuda_check(cudaHostGetDevicePointer(&out, room.out_mapped.get(), 0),
+      "cloudini gpu: cudaHostGetDevicePointer");
+    room.out = static_cast<uint8_t *>(out);
   } else {
-    check(cudaMalloc(&dev_out_, capacity_ * chunks_), "cudaMalloc");
+    room.out_device = cuda::device_memory<>(capacity * chunks, "cloudini gpu: cudaMalloc");
+    room.out = room.out_device.get();
   }
+  room.capacity = capacity;
+  room.chunks = chunks;
+  room_ = std::move(room);
 }
 
 const std::vector<uint32_t> & CloudiniGpuEncoder::run(
@@ -270,23 +238,27 @@ const std::vector<uint32_t> & CloudiniGpuEncoder::run(
   }
   const size_t capacity =
     cloudini_gpu::chunk_capacity(l, std::min(l.count, cloudini_gpu::kChunkPoints));
-  if (capacity != capacity_ || chunks > chunks_) {
-    capacity_ = capacity;
-    reserve(chunks);
+  if (capacity != room_.capacity || chunks > room_.chunks) {
+    reserve(capacity, chunks);
   }
 
   // Everything queued at once: the resolutions, stage 1, the copy of the resolutions and
   // sizes; one wait.
-  auto * res = reinterpret_cast<cloudini_gpu::Resolutions *>(dev_meta_);
-  auto * sizes = reinterpret_cast<uint32_t *>(dev_meta_ + sizeof(cloudini_gpu::Resolutions));
-  cloudini_gpu::launch_refine(l, dev_stats_, res, stream_);
-  cloudini_gpu::launch_stage1(l, res, dev_out_, dev_scratch_, capacity_, sizes, stream_);
+  uint8_t * const dev_meta = room_.meta.get();
+  const uint8_t * const host_meta = room_.host_meta.get();
+  const size_t chunk_bytes = room_.capacity;
+  cudaStream_t stream = stream_.get();
+  auto * res = reinterpret_cast<cloudini_gpu::Resolutions *>(dev_meta);
+  auto * sizes = reinterpret_cast<uint32_t *>(dev_meta + sizeof(cloudini_gpu::Resolutions));
+  cloudini_gpu::launch_refine(l, dev_stats_.get(), res, stream);
+  cloudini_gpu::launch_stage1(l, res, room_.out, room_.scratch.get(), chunk_bytes, sizes, stream);
   const size_t meta = sizeof(cloudini_gpu::Resolutions) + sizeof(uint32_t) * chunks;
-  check(cudaMemcpyAsync(host_meta_, dev_meta_, meta, cudaMemcpyDeviceToHost, stream_), "meta");
+  cuda_check(cudaMemcpyAsync(room_.host_meta.get(), dev_meta, meta, cudaMemcpyDeviceToHost,
+    stream), "cloudini gpu: meta");
   wait();
   copied_ += meta;
 
-  const auto * host_res = reinterpret_cast<const cloudini_gpu::Resolutions *>(host_meta_);
+  const auto * host_res = reinterpret_cast<const cloudini_gpu::Resolutions *>(host_meta);
   for (uint32_t k = 0; k < l.fields; ++k) {
     if (l.field[k].kind == Kind::kGeometry || l.field[k].kind == Kind::kFloatColumn) {
       info_.fields[k].resolution = host_res->res[k];
@@ -297,12 +269,12 @@ const std::vector<uint32_t> & CloudiniGpuEncoder::run(
     }
   }
   const auto * host_sizes =
-    reinterpret_cast<const uint32_t *>(host_meta_ + sizeof(cloudini_gpu::Resolutions));
+    reinterpret_cast<const uint32_t *>(host_meta + sizeof(cloudini_gpu::Resolutions));
   offsets_.assign(chunks, 0);
   size_t total = 0;
   for (uint32_t c = 0; c < chunks; ++c) {
     sizes_[c] = host_sizes[c];
-    if (sizes_[c] > capacity_) {
+    if (sizes_[c] > chunk_bytes) {
       throw std::runtime_error("cloudini gpu: stage 1 overflowed its chunk");
     }
     offsets_[c] = total;
@@ -314,17 +286,16 @@ const std::vector<uint32_t> & CloudiniGpuEncoder::run(
   }
   // Only what stage 1 wrote comes back; one event per chunk: stage 2 starts on the first
   // chunks while the others copy.
-  grow_host(host_, host_size_, total);
+  if (total > host_.capacity()) {
+    host_.reallocate(total + total / 4, "cloudini gpu: cudaMallocHost");
+  }
   while (chunk_done_.size() < chunks) {
-    cudaEvent_t e;
-    check(cudaEventCreateWithFlags(&e, cudaEventBlockingSync | cudaEventDisableTiming),
-      "cudaEventCreate");
-    chunk_done_.push_back(e);
+    chunk_done_.push_back(cuda::make_event("cloudini gpu: cudaEventCreate"));
   }
   for (uint32_t c = 0; c < chunks; ++c) {
-    check(cudaMemcpyAsync(host_ + offsets_[c], dev_out_ + c * capacity_, sizes_[c],
-      cudaMemcpyDeviceToHost, stream_), "chunks");
-    check(cudaEventRecord(chunk_done_[c], stream_), "cudaEventRecord");
+    cuda_check(cudaMemcpyAsync(host_.get() + offsets_[c], room_.out + c * chunk_bytes, sizes_[c],
+      cudaMemcpyDeviceToHost, stream), "cloudini gpu: chunks");
+    cuda_check(cudaEventRecord(chunk_done_[c].get(), stream), "cloudini gpu: cudaEventRecord");
   }
   return sizes_;
 }
@@ -369,7 +340,8 @@ void CloudiniGpuEncoder::encode(
       }
       n = static_cast<size_t>(r);
     } else {
-      n = ZSTD_compressCCtx(static_cast<ZSTD_CCtx *>(zstd_), dst, ZSTD_compressBound(sizes[c]),
+      n = ZSTD_compressCCtx(static_cast<ZSTD_CCtx *>(zstd_.get()), dst,
+          ZSTD_compressBound(sizes[c]),
           src, sizes[c], 1);
       if (ZSTD_isError(n)) {
         throw std::runtime_error(std::string("cloudini gpu: ZSTD: ") + ZSTD_getErrorName(n));
