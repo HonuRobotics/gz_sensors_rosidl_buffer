@@ -903,10 +903,10 @@ gz_sensors_rosidl_buffer/
 │   │   ├── sensor_config.{hpp,cpp}         a sensor's configuration, topics and QoS
 │   │   ├── render_schedule.{hpp,cpp}       when the sensors are due
 │   │   └── stereo_baselines.{hpp,cpp}      the SDF cameras' stereo baselines
-│   ├── rendering/                         GPU conversion of the render textures
-│   │   ├── gl_packer.{hpp,cpp}             (texture -> message bytes), the lidar noise
-│   │   ├── range_noise.hpp                 and the gpu mode's check against the CPU
-│   │   └── first_frame_check.{hpp,cpp}
+│   ├── rendering/
+│   │   ├── gl_packer.{hpp,cpp}             GPU conversion: render texture -> message bytes
+│   │   ├── range_noise.hpp                 The lidar's range noise, the same in both modes
+│   │   └── first_frame_check.{hpp,cpp}     The gpu mode's check against the CPU readback
 │   └── compression/                       the compressed outputs (own CMakeLists.txt)
 │       ├── compression.{hpp,cpp}           settings, encoder interface, worker pool
 │       ├── image/                          JPEG/PNG on the CPU, nvJPEG on the GPU
