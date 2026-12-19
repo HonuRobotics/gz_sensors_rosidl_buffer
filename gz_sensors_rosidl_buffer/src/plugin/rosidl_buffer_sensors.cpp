@@ -2657,7 +2657,7 @@ private:
       for (bool flip : {false, true}) {
         run(flip);
         differ[flip] = mismatches(GlPacker::read(dst, o.kind, o.elements, o.rows), expected,
-            floats, 1e-5f);
+            floats, 1e-5f, NotFinite::kAny);
       }
       o.order.add(differ[0], differ[1], o.rows);
       std::ostringstream m;
@@ -2736,7 +2736,7 @@ private:
       return;
     }
     const bool floats = o.kind == Kind::kCloudFromRays;
-    const size_t differ = mismatches(got, it->second, floats, 1e-5f);
+    const size_t differ = mismatches(got, it->second, floats, 1e-5f, NotFinite::kAny);
     std::ostringstream m;
     m << s.cfg.name << " kind " << o.kind << ": first message (" << to_string(storage_)
       << " storage): "

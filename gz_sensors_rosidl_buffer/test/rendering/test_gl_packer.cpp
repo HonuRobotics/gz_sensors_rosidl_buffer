@@ -320,6 +320,42 @@ TEST_F(GlPackerTest, LabelsFromSegmentation)
 
 // The lidar's texture (range, intensity) into points, as the cpu mode computes them from
 // the same ranges: with and without the range noise, whose samples are the same on both.
+// A lidar's default geometry (a full turn, flat rings) with no return: the points are not
+// finite on every axis, with the sign the factor gives where it is not zero; where it is
+// (y at +-pi, z), which of +inf, -inf and NaN is the GPU's rounding: not compared.
+TEST_F(GlPackerTest, CloudFromRaysWithoutReturnOverAFullTurn)
+{
+  const int w = 64, h = 4;
+  const float inf = std::numeric_limits<float>::infinity();
+  const float pi = 3.14159265358979323846f;
+  std::vector<float> texels;
+  for (int i = 0; i < w * h; ++i) {
+    texels.insert(texels.end(), {inf, 0.0f, 0.0f, 0.0f});
+  }
+  const GLuint src = texture(GL_RGBA32F, w, h, GL_RGBA, GL_FLOAT, texels.data());
+  GlPacker::Rays rays;
+  rays.angle_min = -pi;
+  rays.angle_step = 2 * pi / (w - 1);
+  const Bytes got = convert(GlPacker::kCloudFromRays, src, w, h, false, rays);
+  ASSERT_EQ(static_cast<size_t>(w * h * 24), got.size());
+  for (int j = 0; j < h; ++j) {
+    for (int i = 0; i < w; ++i) {
+      const std::string where = "ray " + std::to_string(i) + " ring " + std::to_string(j);
+      const size_t at = static_cast<size_t>(j * w + i) * 24;
+      const float az = rays.angle_min + static_cast<float>(i) * rays.angle_step;
+      const float x = float_at(got, at), y = float_at(got, at + 4);
+      EXPECT_EQ(std::cos(az) > 0 ? inf : -inf, x) << where;
+      if (i > 0 && i < w - 1) {
+        EXPECT_EQ(std::sin(az) > 0 ? inf : -inf, y) << where;
+      } else {
+        EXPECT_FALSE(std::isfinite(y)) << where << ": " << y;
+      }
+      EXPECT_FALSE(std::isfinite(float_at(got, at + 8))) << where;
+    }
+  }
+  glDeleteTextures(1, &src);
+}
+
 TEST_F(GlPackerTest, CloudFromRays)
 {
   const int w = 8, h = 3;

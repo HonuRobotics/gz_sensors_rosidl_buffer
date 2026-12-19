@@ -23,7 +23,8 @@ namespace gz_sensors_rosidl_buffer
 {
 
 size_t mismatches(
-  const std::vector<uint8_t> & a, const std::vector<uint8_t> & b, bool floats, float tol)
+  const std::vector<uint8_t> & a, const std::vector<uint8_t> & b, bool floats, float tol,
+  NotFinite not_finite)
 {
   if (a.size() != b.size()) {
     return std::max(a.size(), b.size());
@@ -41,7 +42,7 @@ size_t mismatches(
     std::memcpy(&y, &b[i], 4);
     if (std::isfinite(x) && std::isfinite(y)) {
       n += std::fabs(x - y) > tol * std::max(1.0f, std::fabs(x));
-    } else {
+    } else if (std::isfinite(x) || std::isfinite(y) || not_finite == NotFinite::kSame) {
       n += std::memcmp(&a[i], &b[i], 4) != 0 && !(std::isnan(x) && std::isnan(y));
     }
   }

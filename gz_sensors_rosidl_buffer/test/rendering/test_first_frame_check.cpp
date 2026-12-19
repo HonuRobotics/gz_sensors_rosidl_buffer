@@ -121,6 +121,29 @@ TEST(Mismatches, NotFiniteFloatsMustBeTheSame)
   EXPECT_EQ(0u, mismatches(floats({kNaN}), floats({-kNaN}), true, tol));
 }
 
+TEST(Mismatches, ComputedFromANotFiniteValueAnyNotFiniteFloatIsTheSame)
+{
+  using gz_sensors_rosidl_buffer::NotFinite;
+  const float tol = 1e-5f;
+  // The y of a lidar's point with no return at the azimuths -pi and pi, +inf * sin(azimuth):
+  // an NVIDIA GPU's (sin(-pi) is 0, then a positive rounding) and the CPU's (the float
+  // nearest to -pi is below it: a positive sine, then a negative one).
+  const Bytes gpu = floats({kNaN, kInf}), cpu = floats({kInf, -kInf});
+  EXPECT_EQ(2u, mismatches(gpu, cpu, true, tol));
+  EXPECT_EQ(0u, mismatches(gpu, cpu, true, tol, NotFinite::kAny));
+  // A return where the other has none, or another return, still differs: a flipped row, a
+  // shifted column, a wrong angle.
+  EXPECT_EQ(1u, mismatches(floats({kInf}), floats({3.0e38f}), true, tol, NotFinite::kAny));
+  EXPECT_EQ(1u, mismatches(floats({30.0f}), floats({kInf}), true, tol, NotFinite::kAny));
+  EXPECT_EQ(1u, mismatches(floats({kNaN}), floats({0.0f}), true, tol, NotFinite::kAny));
+  EXPECT_EQ(1u, mismatches(floats({0.0f}), floats({-kInf}), true, tol, NotFinite::kAny));
+  EXPECT_EQ(1u, mismatches(floats({1.0f}), floats({1.1f}), true, tol, NotFinite::kAny));
+  const Bytes hit = floats({kInf, 4.2f, kNaN, -kInf}), shifted = floats({4.2f, kNaN, -kInf, kInf});
+  EXPECT_EQ(2u, mismatches(hit, shifted, true, tol, NotFinite::kAny));
+  // Bytes have no such floats.
+  EXPECT_EQ(1u, mismatches(floats({kInf}), floats({-kInf}), false, 0, NotFinite::kAny));
+}
+
 TEST(Mismatches, BytesAfterTheLastWholeFloatAreNotCompared)
 {
   Bytes a = floats({1.0f}), b = floats({1.0f});
