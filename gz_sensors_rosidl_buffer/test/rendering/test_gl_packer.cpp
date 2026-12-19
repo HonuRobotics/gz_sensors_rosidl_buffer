@@ -17,6 +17,7 @@
 // message bytes computed here on the CPU. Skipped only where no OpenGL context can be made.
 
 #define GL_GLEXT_PROTOTYPES 1
+#include <EGL/egl.h>
 #include <GL/gl.h>
 #include <GL/glext.h>
 
@@ -27,7 +28,9 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "rendering/gl_packer.hpp"
@@ -498,4 +501,182 @@ TEST_F(GlPackerTest, Finish)
   packer_.forget(dst);
   glDeleteTextures(1, &src);
   glDeleteTextures(1, &dst);
+}
+
+namespace
+{
+
+/// The names, of those up to `limit`, that are GL objects of the context: programs,
+/// shaders, textures, framebuffers, samplers and vertex arrays, in that order. Not the
+/// programs and shaders that are deleted (GL_DELETE_STATUS) and that the context still
+/// has: a driver may keep the program of its last draw until the next one (Mesa does).
+std::vector<std::vector<GLuint>> objects(GLuint limit = 512)
+{
+  std::vector<std::vector<GLuint>> found(6);
+  for (GLuint name = 1; name <= limit; ++name) {
+    GLint deleted = GL_FALSE;
+    if (glIsProgram(name)) {
+      glGetProgramiv(name, GL_DELETE_STATUS, &deleted);
+    } else if (glIsShader(name)) {
+      glGetShaderiv(name, GL_DELETE_STATUS, &deleted);
+    }
+    const GLboolean is[6] = {glIsProgram(name) && !deleted, glIsShader(name) && !deleted,
+      glIsTexture(name), glIsFramebuffer(name), glIsSampler(name), glIsVertexArray(name)};
+    for (int kind = 0; kind < 6; ++kind) {
+      if (is[kind]) {
+        found[kind].push_back(name);
+      }
+    }
+  }
+  return found;
+}
+
+/// The packer used as the plugin uses it: a camera, a bounding box camera's overlay and
+/// the depth reduction, whose textures stay (as a sensor's).
+struct Used
+{
+  GLuint camera = 0, depth = 0, image = 0, cloud = 0, overlay = 0;
+};
+
+Used use(GlPacker & packer)
+{
+  const int w = 8, h = 4;
+  Used used;
+  Bytes rgb;
+  used.camera = camera_texture(w, h, rgb);
+  used.image = packer.make_texture(GlPacker::kRgbBoxesFromCamera, w, h);
+  used.overlay = GlPacker::make_overlay(w, h);
+  std::string error;
+  EXPECT_TRUE(packer.convert(GlPacker::kRgbBoxesFromCamera, used.camera, w, h, false,
+    used.image, error, GlPacker::Rays(), used.overlay)) << error;
+  const std::vector<uint32_t> points(w * h * 4, bits(1.0f));
+  used.depth = texture(GL_RGBA32UI, w, h, GL_RGBA_INTEGER, GL_UNSIGNED_INT, points.data());
+  used.cloud = packer.make_texture(GlPacker::kCloudFromDepthGray, w, h);
+  EXPECT_TRUE(packer.convert(GlPacker::kCloudFromDepthGray, used.depth, w, h, false,
+    used.cloud, error)) << error;
+  return used;
+}
+
+}  // namespace
+
+TEST_F(GlPackerTest, ReleaseDeletesWhatThePackerMade)
+{
+  // The fixture's packer goes first: the context is as before any packer.
+  packer_.release();
+  EXPECT_FALSE(packer_.ready());
+  const auto before = objects();
+
+  GlPacker packer;
+  std::string error;
+  ASSERT_TRUE(packer.init(error)) << error;
+  EXPECT_TRUE(packer.ready());
+  const Used used = use(packer);
+  const auto made = objects();
+  EXPECT_GT(made[0].size(), before[0].size());  // programs
+  EXPECT_GT(made[2].size(), before[2].size());  // textures
+  EXPECT_GT(made[3].size(), before[3].size());  // framebuffers
+  EXPECT_GT(made[4].size(), before[4].size());  // the sampler
+  EXPECT_GT(made[5].size(), before[5].size());  // the vertex array
+
+  // A sensor's textures, as the plugin deletes them; then the packer's own.
+  packer.forget(used.camera);
+  packer.delete_texture(used.image);
+  packer.delete_texture(used.cloud);
+  packer.delete_texture(used.overlay);
+  packer.delete_texture(0);
+  EXPECT_FALSE(glIsTexture(used.image));
+  EXPECT_FALSE(glIsTexture(used.overlay));
+  packer.release();
+  EXPECT_FALSE(packer.ready());
+  // The test's own sources.
+  glDeleteTextures(1, &used.camera);
+  glDeleteTextures(1, &used.depth);
+  EXPECT_EQ(before, objects());
+  EXPECT_EQ(static_cast<GLenum>(GL_NO_ERROR), glGetError());
+  // Nothing left to release.
+  packer.release();
+  EXPECT_EQ(before, objects());
+}
+
+TEST_F(GlPackerTest, ReleaseAlsoDeletesWhatWasNotForgotten)
+{
+  packer_.release();
+  const auto before = objects();
+  GlPacker packer;
+  std::string error;
+  ASSERT_TRUE(packer.init(error)) << error;
+  // The framebuffers and the view of textures still there go with the packer.
+  const Used used = use(packer);
+  packer.release();
+  for (const GLuint tex : {used.camera, used.depth, used.image, used.cloud, used.overlay}) {
+    EXPECT_TRUE(glIsTexture(tex));
+    glDeleteTextures(1, &tex);
+  }
+  EXPECT_EQ(before, objects());
+}
+
+TEST_F(GlPackerTest, InitAgainAfterRelease)
+{
+  packer_.release();
+  const auto before = objects();
+  std::string error;
+  ASSERT_TRUE(packer_.init(error)) << error;
+  const auto once = objects();
+  // A second init() without a release leaves nothing of the first.
+  ASSERT_TRUE(packer_.init(error)) << error;
+  EXPECT_EQ(once[0].size(), objects()[0].size());
+  EXPECT_EQ(once[4].size(), objects()[4].size());
+  const int w = 8, h = 4;
+  Bytes rgb;
+  const GLuint src = camera_texture(w, h, rgb);
+  EXPECT_EQ(rgb, convert(GlPacker::kRgbFromCamera, src, w, h, false));
+  packer_.forget(src);
+  glDeleteTextures(1, &src);
+  packer_.release();
+  EXPECT_EQ(before, objects());
+}
+
+TEST_F(GlPackerTest, AMovedPackerTakesTheObjects)
+{
+  packer_.release();
+  const auto before = objects();
+  GlPacker first;
+  std::string error;
+  ASSERT_TRUE(first.init(error)) << error;
+  const Used used = use(first);
+  const auto made = objects();
+  // As the plugin hands its packer to the render thread when it is destroyed.
+  GlPacker second(std::move(first));
+  EXPECT_TRUE(second.ready());
+  EXPECT_FALSE(first.ready());  // NOLINT: the moved-from state is specified
+  first.release();
+  EXPECT_EQ(made, objects());
+  // It still converts.
+  const int w = 8, h = 4;
+  EXPECT_TRUE(second.convert(GlPacker::kRgbBoxesFromCamera, used.camera, w, h, true,
+    used.image, error, GlPacker::Rays(), used.overlay)) << error;
+  GlPacker third;
+  third = std::move(second);
+  third.release();
+  for (const GLuint tex : {used.camera, used.depth, used.image, used.cloud, used.overlay}) {
+    glDeleteTextures(1, &tex);
+  }
+  EXPECT_EQ(before, objects());
+}
+
+TEST_F(GlPackerTest, ItsDestructorNeedsNoContext)
+{
+  // The plugin is destroyed in the simulation thread, where no context is current.
+  auto packer = std::make_unique<GlPacker>();
+  std::string error;
+  ASSERT_TRUE(packer->init(error)) << error;
+  const auto made = objects();
+  const EGLDisplay display = eglGetCurrentDisplay();
+  const EGLSurface draw = eglGetCurrentSurface(EGL_DRAW), read = eglGetCurrentSurface(EGL_READ);
+  const EGLContext context = eglGetCurrentContext();
+  ASSERT_TRUE(eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT));
+  packer.reset();
+  ASSERT_TRUE(eglMakeCurrent(display, draw, read, context));
+  // And it deleted nothing: what it made stays with the context.
+  EXPECT_EQ(made, objects());
 }

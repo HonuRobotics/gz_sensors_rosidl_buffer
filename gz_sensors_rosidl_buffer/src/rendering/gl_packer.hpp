@@ -102,9 +102,32 @@ public:
   /// Lidar geometry, for kCloudFromRays.
   using Rays = LidarGeometry;
 
+  GlPacker() = default;
+  /// Touches no GL: a packer is destroyed where its owner is, which need not be where its
+  /// context is current (the plugin's goes in the simulation thread). What it made is
+  /// deleted by release(), before; without it, it stays with the context.
+  ~GlPacker() = default;
+  /// The GL objects have one owner: it can move, not be copied. The one moved from is as
+  /// new (nothing to release).
+  GlPacker(const GlPacker &) = delete;
+  GlPacker & operator=(const GlPacker &) = delete;
+  GlPacker(GlPacker && other) noexcept;
+  GlPacker & operator=(GlPacker && other) noexcept;
+
   /// Compile the programs. Returns false and sets `error` on failure: a context older
-  /// than OpenGL kMinMajor.kMinMinor, or a shader that does not compile or link.
+  /// than OpenGL kMinMajor.kMinMinor, or a shader that does not compile or link (what was
+  /// made until then is released).
   bool init(std::string & error);
+
+  /// Deletes every GL object the packer made and still has: its programs, vertex array and
+  /// sampler, the depth reduction's program and texture, and the framebuffers and views of
+  /// the textures it converted (see forget). Not the textures of make_texture,
+  /// texture_from_dmabuf and make_overlay, which are their callers' (delete_texture). With
+  /// the packer's context current. The packer is then as new: init() makes it usable again.
+  void release();
+
+  /// Whether init() succeeded and release() was not called since.
+  bool ready() const {return ready_;}
 
   /// A texture to convert into, for elements x rows of `kind`.
   unsigned int make_texture(Kind kind, int elements, int rows);
@@ -148,6 +171,10 @@ public:
   /// can come back for another one.
   void forget(unsigned int texture);
 
+  /// Deletes a texture of make_texture, texture_from_dmabuf or make_overlay (0: nothing),
+  /// and what was made for it (forget).
+  void delete_texture(unsigned int texture);
+
   /// What the source texture of each kind's first conversion looked like.
   const std::string & source_info(Kind kind) const {return src_info_[kind];}
 
@@ -164,12 +191,15 @@ private:
   bool reduce_depth_max(unsigned int src, int width, int height, std::string & error);
   static int texels(Kind kind, int elements) {return elements * element_bytes(kind) / 4;}
 
+  void swap_with(GlPacker & other) noexcept;
+
+  bool ready_ = false;
   Program programs_[kKinds];
   unsigned int vao_ = 0;
   unsigned int sampler_ = 0;  // nearest: what the conversions sample their sources with
   unsigned int reduce_ = 0, depth_max_ = 0;  // kCloudFromDepthGray's reduction
-  std::map<unsigned int, unsigned int> framebuffers_;
-  std::map<unsigned int, unsigned int> views_;
+  std::map<unsigned int, unsigned int> framebuffers_;  // of each texture converted into
+  std::map<unsigned int, unsigned int> views_;  // RGBA8, of each camera texture converted
   std::string src_info_[kKinds];
 };
 

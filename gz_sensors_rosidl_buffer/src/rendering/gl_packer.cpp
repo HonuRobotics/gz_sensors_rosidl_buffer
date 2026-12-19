@@ -22,6 +22,7 @@
 
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifndef DRM_FORMAT_ABGR8888
@@ -467,6 +468,8 @@ bool GlPacker::init(std::string & error)
       (renderer ? reinterpret_cast<const char *>(renderer) : "unknown renderer") + ")";
     return false;
   }
+  // A second init() does not leave the objects of the first behind.
+  release();
   while (glGetError() != GL_NO_ERROR) {}
   const char * bodies[kKinds] = {kShaderRgbFromCamera, kShaderRgbFromDepth, kShaderDepthFromDepth,
     kShaderCloudFromRays, kShaderCloudFromDepth, kShaderMono16FromThermal,
@@ -501,6 +504,7 @@ bool GlPacker::init(std::string & error)
     glDeleteShader(fs);
     if (!linked) {
       error = "conversion " + std::to_string(k) + ": " + error;
+      release();
       return false;
     }
     programs_[k] = {program, glGetUniformLocation(program, "src"),
@@ -520,9 +524,66 @@ bool GlPacker::init(std::string & error)
   const GLenum err = glGetError();
   if (err != GL_NO_ERROR) {
     error = "GL error " + gl_code(err) + " while setting up";
+    release();
     return false;
   }
+  ready_ = true;
   return true;
+}
+
+void GlPacker::release()
+{
+  // Deleting the name 0 does nothing: what was not made needs no check.
+  for (auto & program : programs_) {
+    glDeleteProgram(program.id);
+    program = Program();
+  }
+  glDeleteProgram(reduce_);
+  glDeleteTextures(1, &depth_max_);
+  glDeleteVertexArrays(1, &vao_);
+  glDeleteSamplers(1, &sampler_);
+  reduce_ = depth_max_ = vao_ = sampler_ = 0;
+  for (const auto & [texture, framebuffer] : framebuffers_) {
+    (void)texture;
+    glDeleteFramebuffers(1, &framebuffer);
+  }
+  for (const auto & [texture, view] : views_) {
+    (void)texture;
+    glDeleteTextures(1, &view);
+  }
+  framebuffers_.clear();
+  views_.clear();
+  for (auto & info : src_info_) {
+    info.clear();
+  }
+  ready_ = false;
+}
+
+GlPacker::GlPacker(GlPacker && other) noexcept
+{
+  swap_with(other);
+}
+
+GlPacker & GlPacker::operator=(GlPacker && other) noexcept
+{
+  // What this one had goes to `other`, whose owner releases it (or it stays with the
+  // context, as that of a packer destroyed): nothing is deleted here, where the context
+  // may not be current.
+  swap_with(other);
+  return *this;
+}
+
+void GlPacker::swap_with(GlPacker & other) noexcept
+{
+  std::swap(ready_, other.ready_);
+  std::swap(programs_, other.programs_);
+  std::swap(vao_, other.vao_);
+  std::swap(sampler_, other.sampler_);
+  std::swap(reduce_, other.reduce_);
+  std::swap(depth_max_, other.depth_max_);
+  framebuffers_.swap(other.framebuffers_);
+  views_.swap(other.views_);
+  std::swap(src_info_, other.src_info_);
 }
 
 unsigned int GlPacker::make_texture(Kind kind, int elements, int rows)
@@ -601,6 +662,15 @@ void GlPacker::forget(unsigned int texture)
     glDeleteFramebuffers(1, &f);
     framebuffers_.erase(fb);
   }
+}
+
+void GlPacker::delete_texture(unsigned int texture)
+{
+  if (!texture) {
+    return;
+  }
+  forget(texture);
+  glDeleteTextures(1, &texture);
 }
 
 unsigned int GlPacker::framebuffer_for(unsigned int texture)
