@@ -17,6 +17,59 @@
 
 #include "plugin/rosidl_buffer_sensors.hpp"
 
+#include <dlfcn.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <typeinfo>
+#include <utility>
+#include <vector>
+
+#include <gz/common/Console.hh>
+#include <gz/math/Helpers.hh>
+#include <gz/rendering/BoundingBox.hh>
+#include <gz/rendering/BoundingBoxCamera.hh>
+#include <gz/rendering/Camera.hh>
+#include <gz/rendering/CameraLens.hh>
+#include <gz/rendering/DepthCamera.hh>
+#include <gz/rendering/GaussianNoisePass.hh>
+#include <gz/rendering/GpuRays.hh>
+#include <gz/rendering/RenderEngine.hh>
+#include <gz/rendering/RenderPassSystem.hh>
+#include <gz/rendering/Scene.hh>
+#include <gz/rendering/SegmentationCamera.hh>
+#include <gz/rendering/ThermalCamera.hh>
+#include <gz/rendering/Utils.hh>
+#include <gz/rendering/Visual.hh>
+#include <gz/rendering/WideAngleCamera.hh>
+#include <sdf/Element.hh>
+
+#include "compression/cloudini/cloudini_output.hpp"
+#include "compression/compression.hpp"
+#include "compression/image/image_encoders.hpp"
+#include "geometry_msgs/msg/transform_stamped.hpp"
+#include "plugin/sensor_config.hpp"
+#include "rclcpp/rclcpp.hpp"
+#include "rendering/gl_packer.hpp"
+#include "rosidl_buffer/buffer.hpp"
+#include "sensor_msgs/msg/camera_info.hpp"
+#include "sensor_msgs/msg/image.hpp"
+#include "sensor_msgs/msg/laser_scan.hpp"
+#include "sensor_msgs/msg/point_cloud2.hpp"
+#include "tf2_ros/static_transform_broadcaster.hpp"
+#include "vision_msgs/msg/detection2_d_array.hpp"
+#include "vision_msgs/msg/detection3_d_array.hpp"
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+#include <cuda_runtime.h>
+#endif
+
 namespace gz_sensors_rosidl_buffer
 {
 

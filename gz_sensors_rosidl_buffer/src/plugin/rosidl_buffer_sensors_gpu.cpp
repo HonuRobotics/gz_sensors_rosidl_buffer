@@ -17,6 +17,51 @@
 
 #include "plugin/rosidl_buffer_sensors.hpp"
 
+// Before any OpenGL header, the one cuda_gl_interop.h includes among them.
+#define GL_GLEXT_PROTOTYPES 1
+#include <GL/gl.h>
+#include <GL/glext.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <utility>
+
+#include <OgreRenderSystem.h>
+#include <OgreResourceTransition.h>
+#include <OgreRoot.h>
+#include <OgreTextureGpu.h>
+#include <OgreTextureGpuManager.h>
+
+#include <gz/common/Console.hh>
+#include <gz/math/Color.hh>
+#include <gz/rendering/BoundingBoxCamera.hh>
+#include <gz/rendering/Camera.hh>
+#include <gz/rendering/DepthCamera.hh>
+#include <gz/rendering/GpuRays.hh>
+#include <gz/rendering/SegmentationCamera.hh>
+#include <gz/rendering/ThermalCamera.hh>
+#include <gz/rendering/WideAngleCamera.hh>
+
+#include "plugin/sensor_config.hpp"
+#include "rendering/first_frame_check.hpp"
+#include "rendering/gl_packer.hpp"
+#include "rosidl_buffer/buffer.hpp"
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+#include <cuda_gl_interop.h>
+#include <cuda_runtime.h>
+#include "compression/cuda_utils.hpp"
+#include "cuda_buffer/cuda_buffer_api.hpp"
+#endif
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER
+#include "qc_buffer/qc_buffer_api.hpp"
+#endif
+
 namespace gz_sensors_rosidl_buffer
 {
 
