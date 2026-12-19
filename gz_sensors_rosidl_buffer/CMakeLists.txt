@@ -115,6 +115,15 @@ if(_qc_usable)
   target_link_libraries(${PROJECT_NAME}-system qc_buffer::qc_buffer)
 endif()
 
+# When the system asks for frames and the SDF cameras' stereo baselines, apart so that
+# their tests link them without Gazebo.
+add_library(${PROJECT_NAME}-schedule STATIC src/plugin/render_schedule.cpp
+  src/plugin/stereo_baselines.cpp)
+set_target_properties(${PROJECT_NAME}-schedule PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(${PROJECT_NAME}-schedule PUBLIC src)
+target_link_libraries(${PROJECT_NAME}-schedule PUBLIC ${PROJECT_NAME}-config)
+target_link_libraries(${PROJECT_NAME}-system ${PROJECT_NAME}-schedule)
+
 # Does gz-sim let a system render on demand (gz-sim issue 4246)?
 include(CheckCXXSourceCompiles)
 set(CMAKE_REQUIRED_LIBRARIES gz-sim::gz-sim)
@@ -181,6 +190,10 @@ int main() {return image_transport::getLoadableTransports().size() > 1000;}"
     message(STATUS "image_transport not usable: compressed_image_transport's decoding is "
       "not tested")
   endif()
+  ament_add_gtest(test_render_schedule test/plugin/test_render_schedule.cpp)
+  target_link_libraries(test_render_schedule ${PROJECT_NAME}-schedule)
+  ament_add_gtest(test_stereo_baselines test/plugin/test_stereo_baselines.cpp)
+  target_link_libraries(test_stereo_baselines ${PROJECT_NAME}-schedule)
   ament_add_gtest(test_range_noise test/rendering/test_range_noise.cpp)
   target_include_directories(test_range_noise PRIVATE src)
   ament_add_gtest(test_sensor_config test/plugin/test_sensor_config.cpp)
