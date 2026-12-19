@@ -105,10 +105,10 @@ std::string of_elements(size_t bytes, bool floats)
 
 }  // namespace
 
-bool RosidlBufferSensors::ensure_gpu()
+void RosidlBufferSensors::ensure_gpu()
 {
   if (packer_ready_) {
-    return true;
+    return;
   }
   std::string error;
   if (!packer_.init(error)) {
@@ -120,7 +120,6 @@ bool RosidlBufferSensors::ensure_gpu()
   }
 #endif
   packer_ready_ = true;
-  return true;
 }
 
 unsigned int RosidlBufferSensors::source(Sensor & s, const Output & o)

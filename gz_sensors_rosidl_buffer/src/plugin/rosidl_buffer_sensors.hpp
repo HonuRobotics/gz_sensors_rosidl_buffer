@@ -438,9 +438,9 @@ private:
   void fill_cpu(Sensor & s, const Output & o, uint8_t * out);
 
   /// The gpu mode's GL programs (and the cuda storage's stream), made at the first
-  /// conversion, with the render thread's GL context current. Returns true; throws if
-  /// they cannot be made (an OpenGL older than 4.5, CUDA).
-  bool ensure_gpu();
+  /// conversion, with the render thread's GL context current. Throws if they cannot
+  /// be made (an OpenGL older than 4.5, CUDA).
+  void ensure_gpu();
 
   /// The GL name of the texture an output is converted from: the camera's render texture,
   /// or the Ogre texture of the output or of its sensor. Throws if there is none.
@@ -566,9 +566,8 @@ private:
   std::unique_ptr<tf2_ros::StaticTransformBroadcaster> tf_static_;
   GlPacker packer_;  // gpu mode: the conversions
   bool packer_ready_ = false;  // ensure_gpu made them
-  // An error stopped the plugin's sensors: set by Configure, before the render event is
-  // connected, then by the render thread only.
-  bool failed_ = false;
+  // An error stopped the plugin's sensors (Configure's, or one in the render thread).
+  std::atomic<bool> failed_{false};
   // gpu mode: the CPU readback of the frame that told an output's row order, which its
   // first message is checked against (check_message).
   std::map<const Output *, Bytes> reference_;
