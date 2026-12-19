@@ -2696,7 +2696,7 @@ private:
         if (reference_.erase(&o)) {
           // Its first frame: the check against the CPU readback is made again, whole,
           // with the next one (the reference is this frame's).
-          o.flip.reset();
+          o.order = RowOrderCheck();
         }
         return false;
       }
