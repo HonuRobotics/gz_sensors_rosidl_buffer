@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(gz_sensors_rosidl_buffer LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # (CXX only: nvcc hands them to the host compiler for its generated code, which -Wpedantic
 # rejects.)
 add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>")

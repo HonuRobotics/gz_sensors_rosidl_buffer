@@ -67,7 +67,7 @@ if(cuda_buffer_FOUND)
     add_library(${PROJECT_NAME}-cloudini-gpu STATIC
       cloudini/gpu/cloudini_gpu.cpp cloudini/gpu/cloudini_gpu_kernels.cu)
     set_target_properties(${PROJECT_NAME}-cloudini-gpu PROPERTIES
-      POSITION_INDEPENDENT_CODE ON CUDA_STANDARD 17)
+      POSITION_INDEPENDENT_CODE ON CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON)
     target_include_directories(${PROJECT_NAME}-cloudini-gpu PUBLIC "${_src}")
     target_link_libraries(${PROJECT_NAME}-cloudini-gpu PUBLIC
       ${PROJECT_NAME}-cloudini CUDA::cudart PkgConfig::ZSTD PkgConfig::LZ4)
