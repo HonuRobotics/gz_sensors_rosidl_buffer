@@ -29,13 +29,27 @@
 namespace gz_sensors_rosidl_buffer
 {
 
+/// What two floats that are not finite must share to be the same.
+enum class NotFinite
+{
+  /// Their value: NaN matches NaN, an infinity only itself. For values copied (a range).
+  kSame,
+  /// Nothing else: +inf, -inf and NaN match each other. For values computed from one that
+  /// is not finite, as the coordinates of a lidar's point with no return: an infinite
+  /// range times the sine or cosine of its angle, which is +inf, -inf or NaN as that
+  /// factor is positive, negative or zero. Where the factor is zero in exact arithmetic
+  /// (y at an azimuth of +-pi, z at an inclination of 0) its sign is the rounding of the
+  /// angle and of the sine, which a GPU and a CPU do not share; all three say "no point".
+  kAny,
+};
+
 /// Bytes that differ; for float data (`floats`), elements that differ by more than `tol`
-/// relative to the larger of 1 and |a's element| (NaN matches NaN, an infinity only
-/// itself; bytes after the last whole float are not looked at). Buffers of different
-/// sizes differ in everything: the size of the larger.
+/// relative to the larger of 1 and |a's element| (a finite one never matches one that is
+/// not; those that are not, as `not_finite` says; bytes after the last whole float are not
+/// looked at). Buffers of different sizes differ in everything: the size of the larger.
 size_t mismatches(
   const std::vector<uint8_t> & a, const std::vector<uint8_t> & b, bool floats = false,
-  float tol = 0);
+  float tol = 0, NotFinite not_finite = NotFinite::kSame);
 
 /// The order of an output's rows in its source texture.
 enum class RowOrder

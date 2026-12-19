@@ -2663,13 +2663,19 @@ private:
       Bytes expected(o.bytes());
       fill_cpu(s, o, expected.data());
       const bool floats = o.kind == Kind::kCloudFromRays;
-      size_t differ[2];  // rows as in the texture, reversed
+      // Rows as in the texture, reversed. The order is told by `evidence`, which takes the
+      // sign of a value that is not finite as it is (the z of a ring with no return is
+      // +-inf as the ring is over or under the horizon: reversed, it differs); what is
+      // said of the frame is `differ`, which does not (see NotFinite). The values whose
+      // sign is a rounding are those of both orders, and tip neither.
+      size_t evidence[2], differ[2];
       for (bool flip : {false, true}) {
         run(flip);
-        differ[flip] = mismatches(GlPacker::read(dst, o.kind, o.elements, o.rows), expected,
-            floats, 1e-5f);
+        const Bytes got = GlPacker::read(dst, o.kind, o.elements, o.rows);
+        evidence[flip] = mismatches(got, expected, floats, 1e-5f);
+        differ[flip] = mismatches(got, expected, floats, 1e-5f, NotFinite::kAny);
       }
-      o.order.add(differ[0], differ[1], o.rows);
+      o.order.add(evidence[0], evidence[1], o.rows);
       std::ostringstream m;
       m << s.cfg.name << " kind " << o.kind << " (" << packer_.source_info(o.kind) << "), ";
       const std::string of = " of " + std::to_string(expected.size() / (floats ? 4 : 1)) +
@@ -2682,9 +2688,9 @@ private:
       } else if (o.order.decided()) {
         m << "frame " << o.order.frames() << ": rows "
           << (o.order.flipped() ? "reversed" : "as in the texture") << ", "
-          << o.order.mismatches() << of << " differ from the CPU readback ("
+          << differ[o.order.flipped()] << of << " differ from the CPU readback ("
           << differ[!o.order.flipped()] << " in the other order)";
-        report_check(o.order.mismatches() > 0, m.str());
+        report_check(differ[o.order.flipped()] > 0, m.str());
       } else if (o.order.frames() == 1) {
         m << "its first frame does not tell the order of its rows (" << differ[0] << of
           << " differ from the CPU readback, in the texture's order and reversed): waiting "
@@ -2746,7 +2752,7 @@ private:
       return;
     }
     const bool floats = o.kind == Kind::kCloudFromRays;
-    const size_t differ = mismatches(got, it->second, floats, 1e-5f);
+    const size_t differ = mismatches(got, it->second, floats, 1e-5f, NotFinite::kAny);
     std::ostringstream m;
     m << s.cfg.name << " kind " << o.kind << ": first message (" << to_string(storage_)
       << " storage): "

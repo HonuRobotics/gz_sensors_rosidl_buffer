@@ -121,6 +121,29 @@ TEST(Mismatches, NotFiniteFloatsMustBeTheSame)
   EXPECT_EQ(0u, mismatches(floats({kNaN}), floats({-kNaN}), true, tol));
 }
 
+TEST(Mismatches, ComputedFromANotFiniteValueAnyNotFiniteFloatIsTheSame)
+{
+  using gz_sensors_rosidl_buffer::NotFinite;
+  const float tol = 1e-5f;
+  // The y of a lidar's point with no return at the azimuths -pi and pi, +inf * sin(azimuth):
+  // an NVIDIA GPU's (sin(-pi) is 0, then a positive rounding) and the CPU's (the float
+  // nearest to -pi is below it: a positive sine, then a negative one).
+  const Bytes gpu = floats({kNaN, kInf}), cpu = floats({kInf, -kInf});
+  EXPECT_EQ(2u, mismatches(gpu, cpu, true, tol));
+  EXPECT_EQ(0u, mismatches(gpu, cpu, true, tol, NotFinite::kAny));
+  // A return where the other has none, or another return, still differs: a flipped row, a
+  // shifted column, a wrong angle.
+  EXPECT_EQ(1u, mismatches(floats({kInf}), floats({3.0e38f}), true, tol, NotFinite::kAny));
+  EXPECT_EQ(1u, mismatches(floats({30.0f}), floats({kInf}), true, tol, NotFinite::kAny));
+  EXPECT_EQ(1u, mismatches(floats({kNaN}), floats({0.0f}), true, tol, NotFinite::kAny));
+  EXPECT_EQ(1u, mismatches(floats({0.0f}), floats({-kInf}), true, tol, NotFinite::kAny));
+  EXPECT_EQ(1u, mismatches(floats({1.0f}), floats({1.1f}), true, tol, NotFinite::kAny));
+  const Bytes hit = floats({kInf, 4.2f, kNaN, -kInf}), shifted = floats({4.2f, kNaN, -kInf, kInf});
+  EXPECT_EQ(2u, mismatches(hit, shifted, true, tol, NotFinite::kAny));
+  // Bytes have no such floats.
+  EXPECT_EQ(1u, mismatches(floats({kInf}), floats({-kInf}), false, 0, NotFinite::kAny));
+}
+
 TEST(Mismatches, BytesAfterTheLastWholeFloatAreNotCompared)
 {
   Bytes a = floats({1.0f}), b = floats({1.0f});
@@ -274,6 +297,49 @@ TEST(RowOrderCheck, ATieOfMismatchesSettlesWithTheirCount)
   EXPECT_EQ(RowOrder::kAsIs, check.add(921600, 921600));
   EXPECT_TRUE(check.without_evidence());
   EXPECT_EQ(921600u, check.mismatches());
+}
+
+// A lidar of rings under and over the horizon with no return in a frame: z is the range
+// times the sine of the inclination, -inf under and +inf over. That frame tells the order
+// of the rows only if an infinity is itself (the default rule); with any float that is
+// not finite the same as another (NotFinite::kAny, what the frame's message is checked
+// with) it would be a tie, and the order would be settled without evidence.
+TEST(RowOrderCheck, AFrameWithoutReturnsTellsTheOrderByTheSignOfItsInfinities)
+{
+  using gz_sensors_rosidl_buffer::NotFinite;
+  const float tol = 1e-5f;
+  // Four rings of two points (x, y, z): the first of each at the azimuth -pi, where y's
+  // sign is a rounding (the GPU's and the CPU's differ, see above), on every ring.
+  std::vector<float> cpu, gpu;
+  for (const float z : {-kInf, -kInf, kInf, kInf}) {
+    cpu.insert(cpu.end(), {-kInf, kInf, z, kInf, kInf, z});
+    gpu.insert(gpu.end(), {-kInf, kNaN, z, kInf, kInf, z});
+  }
+  const size_t row = 6 * sizeof(float);
+  const Bytes expected = floats(cpu), as_is = floats(gpu);
+  const Bytes flipped = reversed_rows(as_is, row);
+  // The values whose sign is a rounding count the same in both orders: they tip neither.
+  EXPECT_EQ(4u, mismatches(as_is, expected, true, tol));
+  EXPECT_EQ(4u + 8u, mismatches(flipped, expected, true, tol));
+  EXPECT_EQ(0u, mismatches(as_is, expected, true, tol, NotFinite::kAny));
+  EXPECT_EQ(0u, mismatches(flipped, expected, true, tol, NotFinite::kAny));
+
+  RowOrderCheck check;
+  EXPECT_EQ(
+    RowOrder::kAsIs,
+    check.add(mismatches(as_is, expected, true, tol), mismatches(flipped, expected, true, tol)));
+  EXPECT_FALSE(check.without_evidence());
+  RowOrderCheck upside_down;
+  EXPECT_EQ(
+    RowOrder::kFlipped,
+    upside_down.add(
+      mismatches(flipped, expected, true, tol), mismatches(as_is, expected, true, tol)));
+  RowOrderCheck blind;
+  EXPECT_EQ(
+    RowOrder::kUndecided,
+    blind.add(
+      mismatches(as_is, expected, true, tol, NotFinite::kAny),
+      mismatches(flipped, expected, true, tol, NotFinite::kAny)));
 }
 
 TEST(RowOrderCheck, OneRowHasOneOrder)
