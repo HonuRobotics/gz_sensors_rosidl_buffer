@@ -958,7 +958,9 @@ public:
       if (c.type == "lidar") {
         continue;
       }
-      cameras.push_back({ecm.ParentEntity(e), c.pose.Pos().Y(), c.topic});
+      // The link find() took the sensor from.
+      const auto * link = ecm.Component<gz::sim::components::ParentEntity>(e);
+      cameras.push_back({link ? link->Data() : gz::sim::kNullEntity, c.pose.Pos().Y(), c.topic});
       configs.push_back(&c);
     }
     std::vector<size_t> late;
@@ -2056,6 +2058,8 @@ private:
     } catch (const std::exception & e) {
       gzerr << "[gz_sensors_rosidl_buffer] " << e.what() << "\n";
       failed_ = true;
+      // Nothing is published from here on: no frame is asked for either.
+      schedule_.set({});
     }
   }
 

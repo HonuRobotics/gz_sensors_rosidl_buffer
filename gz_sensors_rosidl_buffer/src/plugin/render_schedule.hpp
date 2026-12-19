@@ -65,9 +65,6 @@ public:
   std::vector<int64_t> periods() const;
 
 private:
-  /// The start of the period after the one `t` is in (next_due of the system).
-  static int64_t next_start(int64_t t, int64_t origin, int64_t period);
-
   mutable std::mutex mutex_;
   std::vector<int64_t> periods_;  // sorted
   bool requested_ = false;  // a frame at the next step

@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "plugin/sensor_config.hpp"
+
 namespace gz_sensors_rosidl_buffer
 {
 
@@ -55,7 +57,7 @@ bool RenderSchedule::due(int64_t now, int64_t origin)
   if (due || changed_) {
     next_ = std::numeric_limits<int64_t>::max();
     for (const int64_t period : periods_) {
-      next_ = std::min(next_, next_start(now, origin, period));
+      next_ = std::min(next_, next_due(now, origin, period));
     }
     changed_ = false;
   }
@@ -69,11 +71,6 @@ std::vector<int64_t> RenderSchedule::periods() const
 {
   std::lock_guard<std::mutex> lock(mutex_);
   return periods_;
-}
-
-int64_t RenderSchedule::next_start(int64_t t, int64_t origin, int64_t period)
-{
-  return period > 0 ? origin + ((t - origin) / period + 1) * period : t + 1;
 }
 
 }  // namespace gz_sensors_rosidl_buffer

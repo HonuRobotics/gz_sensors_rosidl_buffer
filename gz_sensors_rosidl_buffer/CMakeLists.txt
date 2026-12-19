@@ -121,6 +121,7 @@ add_library(${PROJECT_NAME}-schedule STATIC src/plugin/render_schedule.cpp
   src/plugin/stereo_baselines.cpp)
 set_target_properties(${PROJECT_NAME}-schedule PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(${PROJECT_NAME}-schedule PUBLIC src)
+target_link_libraries(${PROJECT_NAME}-schedule PUBLIC ${PROJECT_NAME}-config)
 target_link_libraries(${PROJECT_NAME}-system ${PROJECT_NAME}-schedule)
 
 # Does gz-sim let a system render on demand (gz-sim issue 4246)?
