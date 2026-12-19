@@ -41,6 +41,7 @@
   <depend condition="$GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA == 1">lz4</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>tf2_msgs</test_depend>
   <!-- The compressed images are decoded by the transport's own subscriber. -->
   <test_depend>compressed_image_transport</test_depend>
   <test_depend>image_transport</test_depend>

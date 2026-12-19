@@ -181,6 +181,12 @@ if(BUILD_TESTING)
     target_compile_definitions(test_render_on_demand PRIVATE
       GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
   endif()
+  # Every kind of sensor's messages, and in the gpu mode the cpu mode's data (a child run).
+  find_package(tf2_msgs REQUIRED)
+  add_sensors_test(test_sensor_outputs)
+  target_sources(test_sensor_outputs PRIVATE src/rendering/first_frame_check.cpp)
+  target_include_directories(test_sensor_outputs PRIVATE src)
+  target_link_libraries(test_sensor_outputs ${vision_msgs_TARGETS} ${tf2_msgs_TARGETS})
   # The worker pool alone, with encoders and sinks of the test: threads and lifetimes.
   ament_add_gtest(test_compression_pool test/compression/test_compression_pool.cpp)
   target_link_libraries(test_compression_pool ${PROJECT_NAME}-compression)
