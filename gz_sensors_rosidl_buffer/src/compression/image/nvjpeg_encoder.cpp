@@ -70,6 +70,7 @@ namespace compression
 namespace
 {
 
+// Throws, naming `what`, unless an nvJPEG call succeeded.
 void nvjpeg_check(nvjpegStatus_t st, const char * what)
 {
   if (st != NVJPEG_STATUS_SUCCESS) {
@@ -78,6 +79,7 @@ void nvjpeg_check(nvjpegStatus_t st, const char * what)
   }
 }
 
+// An encoder backend's name, for the logs.
 const char * backend_name(nvjpegEncBackend_t b)
 {
   return b == NVJPEG_ENC_BACKEND_HARDWARE ? "hardware" : "gpu";
@@ -90,11 +92,13 @@ struct NvJpegRelease
   void operator()(nvjpegEncoderParams_t params) const {nvjpegEncoderParamsDestroy(params);}
   void operator()(nvjpegEncoderState_t state) const {nvjpegEncoderStateDestroy(state);}
 };
+// The owners of nvJPEG's handle, encoder parameters and encoder state.
 using NvJpegHandle = std::unique_ptr<std::remove_pointer_t<nvjpegHandle_t>, NvJpegRelease>;
 using NvJpegParams =
   std::unique_ptr<std::remove_pointer_t<nvjpegEncoderParams_t>, NvJpegRelease>;
 using NvJpegState = std::unique_ptr<std::remove_pointer_t<nvjpegEncoderState_t>, NvJpegRelease>;
 
+/// JPEG with nvJPEG, from the image's cuda buffer: only the JPEG comes to the CPU.
 class NvJpegEncoder : public Encoder
 {
 public:
@@ -205,6 +209,7 @@ public:
 private:
   bool gray() const {return encoding_ == "mono8";}
 
+  // The encoder state of a backend; false if nvJPEG does not have it here.
   bool make_state(nvjpegEncBackend_t backend)
   {
     nvjpegEncoderState_t state = nullptr;

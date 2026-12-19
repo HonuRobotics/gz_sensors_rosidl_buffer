@@ -84,6 +84,7 @@ public:
 
   /// The order, kUndecided until a frame decides (or kMaxFrames settle it).
   RowOrder order() const {return order_;}
+  /// Whether the order is known: a frame told it, or kMaxFrames settled it.
   bool decided() const {return order_ != RowOrder::kUndecided;}
   /// Whether rows are reversed: false while undecided (a frame that does not tell the
   /// orders apart is the same message both ways).

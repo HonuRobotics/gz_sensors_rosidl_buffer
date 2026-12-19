@@ -317,6 +317,7 @@ void main()
 }
 )";
 
+/// Compiles `sources` into `shader`; false, with the compiler's log in `error`, if it fails.
 bool compile(GLuint shader, const std::vector<const char *> & sources, std::string & error)
 {
   glShaderSource(shader, static_cast<GLsizei>(sources.size()), sources.data(), nullptr);
@@ -372,6 +373,7 @@ struct SavedState
     glGetBooleani_v(GL_IMAGE_BINDING_LAYERED, 0, &image_layered);
   }
 
+  /// Enables or disables a GL capability.
   static void set(GLenum cap, GLboolean on)
   {
     if (on) {

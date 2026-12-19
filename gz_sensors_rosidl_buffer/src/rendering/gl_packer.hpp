@@ -89,6 +89,8 @@ public:
   /// Whether a context of OpenGL `major`.`minor` can run the conversions.
   static bool version_supported(int major, int minor);
 
+  /// A conversion: the message data it writes (an rgb8, 32FC1, mono16 or mono8 image, a
+  /// labels map, a point cloud) From the render texture it reads. kKinds is their number.
   enum Kind
   {
     kRgbFromCamera = 0, kRgbFromDepth, kDepthFromDepth, kCloudFromRays, kCloudFromDepth,
@@ -111,6 +113,7 @@ public:
   /// new (nothing to release).
   GlPacker(const GlPacker &) = delete;
   GlPacker & operator=(const GlPacker &) = delete;
+  /// Takes the GL objects of `other`. What this one had made must have been released.
   GlPacker(GlPacker && other) noexcept;
   GlPacker & operator=(GlPacker && other) noexcept;
 
@@ -179,6 +182,7 @@ public:
   const std::string & source_info(Kind kind) const {return src_info_[kind];}
 
 private:
+  /// A conversion's GL program and the locations of its uniforms (-1: it has none).
   struct Program
   {
     unsigned int id = 0;
@@ -186,11 +190,14 @@ private:
       seed = -1, depth_max = -1;
   };
 
+  /// The framebuffer that writes into `texture`, made once for each (0 if it cannot be).
   unsigned int framebuffer_for(unsigned int texture);
   /// The farthest depth of depth camera texture `src` into depth_max_ (compute pass).
   bool reduce_depth_max(unsigned int src, int width, int height, std::string & error);
+  /// The RGBA8 texels a row of `elements` of a kind's output takes.
   static int texels(Kind kind, int elements) {return elements * element_bytes(kind) / 4;}
 
+  /// Exchanges everything with `other` (the moves).
   void swap_with(GlPacker & other) noexcept;
 
   bool ready_ = false;

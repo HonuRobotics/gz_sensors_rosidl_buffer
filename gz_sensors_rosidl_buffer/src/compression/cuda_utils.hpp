@@ -54,10 +54,12 @@ struct Release
   void operator()(cudaStream_t stream) const {cudaStreamDestroy(stream);}
   void operator()(cudaEvent_t event) const {cudaEventDestroy(event);}
 };
+/// Frees device memory (cudaMalloc's).
 struct FreeDevice
 {
   void operator()(void * memory) const {cudaFree(memory);}
 };
+/// Frees page-locked host memory (cudaHostAlloc's).
 struct FreeHost
 {
   void operator()(void * memory) const {cudaFreeHost(memory);}
@@ -126,6 +128,7 @@ public:
     capacity_ = bytes;
   }
 
+  /// The memory (null if it has none) and its size in bytes.
   uint8_t * get() const {return memory_.get();}
   size_t capacity() const {return capacity_;}
 

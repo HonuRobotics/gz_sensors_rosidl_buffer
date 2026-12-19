@@ -44,6 +44,7 @@
 namespace gz_sensors_rosidl_buffer_tools
 {
 
+/// The probe's system (see the top of the file for its elements).
 class Probe
   : public gz::sim::System,
   public gz::sim::ISystemConfigure,

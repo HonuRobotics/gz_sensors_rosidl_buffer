@@ -45,6 +45,7 @@ CloudiniSettings cloudini_settings(const Settings & settings);
 class CloudiniCpuEncoder : public Encoder
 {
 public:
+  /// An encoder with these settings.
   explicit CloudiniCpuEncoder(const CloudiniSettings & settings)
   : encoder_(settings) {}
   std::string describe() const override {return encoder_.describe() + " (cpu)";}
@@ -86,8 +87,11 @@ private:
 class CompressedCloudSink : public Sink
 {
 public:
+  /// Publishes on <raw_topic>/cloudini with `qos`.
   CompressedCloudSink(rclcpp::Node & node, const std::string & raw_topic, const rclcpp::QoS & qos);
+  /// See Sink.
   std::string topic() const override {return pub_->get_topic_name();}
+  /// See Sink.
   size_t subscribers() const override {return pub_->get_subscription_count();}
   void publish(const Input & in, std::vector<uint8_t> && payload, const std::string & format)
   override;

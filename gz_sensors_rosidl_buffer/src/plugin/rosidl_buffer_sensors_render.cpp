@@ -12,8 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// RosidlBufferSensors (rosidl_buffer_sensors.hpp): the render event, the sensors rendered
-// and their messages published, with the data read back to the CPU.
+// RosidlBufferSensors (rosidl_buffer_sensors.hpp; described in rosidl_buffer_sensors.cpp):
+// the render event, the sensors rendered and their messages published, with the data read
+// back to the CPU.
 
 #include "plugin/rosidl_buffer_sensors.hpp"
 
@@ -69,6 +70,7 @@ namespace gz_sensors_rosidl_buffer
 namespace
 {
 
+/// A value into a message's bytes, which need not be aligned.
 void put_u32(uint8_t * dst, uint32_t v) {std::memcpy(dst, &v, 4);}
 void put_f32(uint8_t * dst, float v) {std::memcpy(dst, &v, 4);}
 

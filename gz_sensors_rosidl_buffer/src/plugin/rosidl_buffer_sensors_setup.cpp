@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// RosidlBufferSensors (rosidl_buffer_sensors.hpp): the sensors made in the render scene,
-// with their publishers, and destroyed.
+// RosidlBufferSensors (rosidl_buffer_sensors.hpp; described in rosidl_buffer_sensors.cpp):
+// the sensors made in the render scene, with their publishers, and destroyed.
 
 #include "plugin/rosidl_buffer_sensors.hpp"
 
