@@ -95,8 +95,11 @@ TEST_F(SensorSetup, TheOnesThatCannotAreLeftOut)
 {
   Listener good(sim_->node(), "/good/image");
   ASSERT_TRUE(sim_->spin_until([&]() {return good.image != nullptr;}));
-  // Nothing is left of the depth camera whose name was taken: its publishers were made
-  // before its render object was refused.
+  // The depth camera whose name was taken is refused before anything of it is made (the
+  // scene is asked for the name first): it has no publishers. The camera with the bad
+  // topic is the one that is undone: its render object was made, then its publisher
+  // threw. That its render object is gone is not seen from here (the scene is the
+  // server's); that nothing of it is rendered or crashes later is TheServerGoesOn.
   EXPECT_EQ(0u, sim_->node().count_publishers("/twin/depth"));
   EXPECT_EQ(0u, sim_->node().count_publishers("/twin/points"));
   EXPECT_EQ(1u, sim_->node().count_publishers("/twin/image"));

@@ -193,6 +193,12 @@ std::string invalid_reason(const Config & c, bool gpu, const std::string & stora
     if (!(c.hfov > 0.0) || !std::isfinite(c.hfov)) {
       return "horizontal_fov must be positive (" + std::to_string(c.hfov) + ")";
     }
+    // A pinhole projection has no field of view of 180 degrees or more (its focal length
+    // is width / (2 tan(hfov / 2))); a wide angle camera's lens does.
+    if (c.type != "wide_angle_camera" && !(c.hfov < M_PI)) {
+      return "horizontal_fov must be less than pi (" + std::to_string(c.hfov) +
+             "): a wide_angle_camera has more";
+    }
     if (c.type == "thermal_camera" && !(c.resolution > 0.0)) {
       return "resolution must be positive (" + std::to_string(c.resolution) + ")";
     }
