@@ -1473,16 +1473,23 @@ private:
       } else if (c.type == SensorType::kBoundingBoxCamera) {
         // As gz-sensors' BoundingBoxCameraSensor: a bounding box camera for the boxes
         // and a camera, at the same pose, for the image they are drawn on.
-        s->boxes_camera = made(scene_->CreateBoundingBoxCamera(unused("rosidl_buffer_" + c.name)),
-            "bounding box camera");
+        // The sensor's name in the scene is its image camera's, below. The bounding box
+        // camera has one that is never used again in the process: gz-rendering's
+        // Ogre2BoundingBoxCamera leaves the compositor node definition of its workspace
+        // (named after a hash of the camera's name) when it is destroyed, and a second
+        // camera of that name makes Ogre throw in the scene's PreRender, which nothing
+        // catches: a model spawned again would end the server.
+        static std::atomic<uint64_t> made_so_far{0};
+        const std::string base = unused("rosidl_buffer_" + c.name);
+        s->boxes_camera = made(scene_->CreateBoundingBoxCamera(
+              unused(base + "_boxes_" + std::to_string(made_so_far++))), "bounding box camera");
         set_camera(*s->boxes_camera, c);
         s->boxes_camera->SetBoundingBoxType(c.box_type);
         parent->AddChild(s->boxes_camera);
         // Its PostRender computes the boxes only for a subscriber.
         s->c1 = s->boxes_camera->ConnectNewBoundingBoxes(
           [sp](const std::vector<gz::rendering::BoundingBox> & boxes) {sp->boxes = boxes;});
-        s->camera = made(scene_->CreateCamera(unused("rosidl_buffer_" + c.name + "_rgbCamera")),
-            "camera");
+        s->camera = made(scene_->CreateCamera(base), "camera");
         set_camera(*s->camera, c);
         parent->AddChild(s->camera);
         s->outputs.push_back(image_output(Kind::kRgbBoxesFromCamera, c, c.image_topic,

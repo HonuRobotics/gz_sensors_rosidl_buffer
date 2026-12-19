@@ -69,20 +69,16 @@ std::string model(const std::string & name, double y, const std::string & inside
 }
 
 /// A robot whose own plugin has a camera, a depth camera (image, points), a lidar and a
-/// bounding box camera (the gpu mode's overlay texture) on its link. The bounding box
-/// camera has a name of its own each time (`boxes`): gz-rendering cannot make a second
-/// one of a name, even after the first is destroyed (Ogre2BoundingBoxCamera leaves its
-/// compositor node definition, and Ogre throws in the scene's PreRender, which nothing
-/// catches).
-std::string robot(const std::string & boxes)
+/// bounding box camera (the gpu mode's overlay texture) on its link, each with the same
+/// name every time it is spawned.
+std::string robot()
 {
   const std::string on = "<parent>robot::link</parent>";
   return model("robot", 0, plugin(
              std::string("<sdf_sensors>false</sdf_sensors>") +
              "<camera name=\"eye\">" + on + kSize + "</camera>" +
              "<depth_camera name=\"deep\">" + on + kSize + "</depth_camera>" +
-             "<bounding_box_camera name=\"" + boxes + "\">" + on + kSize +
-      "</bounding_box_camera>" +
+             "<bounding_box_camera name=\"boxes\">" + on + kSize + "</bounding_box_camera>" +
              "<lidar name=\"scan\">" + on +
              "<samples>64</samples><vertical_samples>4</vertical_samples></lidar>"));
 }
@@ -215,10 +211,9 @@ TEST_F(SensorRemoval, AModelWithItsOwnPluginGoesAndComesBack)
     SCOPED_TRACE("round " + std::to_string(round));
     Image::ConstSharedPtr last;
     {
-      const std::string name = "boxes" + std::to_string(round);
       Listener eye(sim_->node(), "/eye/image"), deep(sim_->node(), "/deep/depth"),
-      boxes(sim_->node(), "/" + name + "/image");
-      ASSERT_TRUE(spawn(robot(name)));
+      boxes(sim_->node(), "/boxes/image");
+      ASSERT_TRUE(spawn(robot()));
       // The sensors of the same names as the last round's publish again.
       ASSERT_TRUE(sim_->spin_until([&]() {
           return eye.count >= 3 && deep.count >= 3 && boxes.count >= 3;
@@ -229,7 +224,7 @@ TEST_F(SensorRemoval, AModelWithItsOwnPluginGoesAndComesBack)
       ASSERT_TRUE(sim_->spin_until([&]() {
           return sim_->node().count_publishers("/eye/image") == 0 &&
                  sim_->node().count_publishers("/deep/depth") == 0 &&
-                 sim_->node().count_publishers("/" + name + "/image") == 0 &&
+                 sim_->node().count_publishers("/boxes/image") == 0 &&
                  sim_->node().count_publishers("/scan/points") == 0;
         }));
       last = eye.image;
