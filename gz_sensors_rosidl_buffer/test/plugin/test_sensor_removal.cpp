@@ -28,45 +28,22 @@
 #include <utility>
 
 #include "gz/common/Console.hh"
-#include "gz/msgs/boolean.pb.h"
-#include "gz/msgs/entity.pb.h"
-#include "gz/msgs/entity_factory.pb.h"
-#include "gz/transport/Node.hh"
 #include "plugin/sensors_test_utils.hpp"
+#include "plugin/spawn_test_utils.hpp"
 #include "sensor_msgs/msg/image.hpp"
 
+using gz_sensors_rosidl_buffer_test::env;
 using gz_sensors_rosidl_buffer_test::kSize;
 using gz_sensors_rosidl_buffer_test::Listener;
+using gz_sensors_rosidl_buffer_test::model;
+using gz_sensors_rosidl_buffer_test::plugin;
+using gz_sensors_rosidl_buffer_test::remove_model;
 using gz_sensors_rosidl_buffer_test::Simulation;
+using gz_sensors_rosidl_buffer_test::spawn_model;
 using sensor_msgs::msg::Image;
 
 namespace
 {
-
-std::string env(const char * name, const char * otherwise)
-{
-  const char * value = std::getenv(name);
-  return value ? value : otherwise;
-}
-
-/// The plugin with `elements`, in the mode under test.
-std::string plugin(const std::string & elements)
-{
-  return std::string("<plugin filename=\"gz_sensors_rosidl_buffer-system\" ") +
-         "name=\"gz_sensors_rosidl_buffer::RosidlBufferSensors\"><mode>" +
-         env("SENSORS_TEST_MODE", "cpu") + "</mode><storage>" +
-         env("SENSORS_TEST_STORAGE", "cuda") + "</storage><rate>30</rate>" + elements +
-         "</plugin>";
-}
-
-/// A model of one link; `inside` goes in the <model>.
-std::string model(const std::string & name, double y, const std::string & inside = "")
-{
-  return "<?xml version=\"1.0\"?><sdf version=\"1.9\"><model name=\"" + name +
-         "\"><static>true</static><pose>0 " + std::to_string(y) + " 0.5 0 0 0</pose>" +
-         "<link name=\"link\"><visual name=\"v\"><geometry><box><size>0.2 0.2 0.2</size>" +
-         "</box></geometry></visual></link>" + inside + "</model></sdf>";
-}
 
 /// A robot whose own plugin has a camera, a depth camera (image, points), a lidar and a
 /// bounding box camera (the gpu mode's overlay texture) on its link, each with the same
@@ -85,43 +62,18 @@ std::string robot()
 
 std::string world()
 {
-  return std::string(
-      R"(<?xml version="1.0"?>
-<sdf version="1.9">
-  <world name="test">
-    <physics name="1ms" type="ignored">
-      <max_step_size>0.001</max_step_size>
-      <real_time_factor>0</real_time_factor>
-    </physics>
-    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
-      <render_engine>ogre2</render_engine>
-    </plugin>
-    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
-    )")
-         +
-         plugin(
-    std::string("<camera name=\"keep\">") + kSize + "</camera>" +
-    "<camera name=\"held\"><parent>prop::link</parent>" + kSize + "</camera>") +
-         R"(
-    <light type="directional" name="sun">
-      <direction>-0.5 0.1 -0.9</direction>
-    </light>
-    <model name="box">
-      <static>true</static>
-      <pose>3 0 0 0 0 0</pose>
-      <link name="link">
-        <visual name="v"><geometry><box><size>1 1 1</size></box></geometry></visual>
-      </link>
-    </model>
+  return gz_sensors_rosidl_buffer_test::spawn_world(
+    plugin(
+      std::string("<camera name=\"keep\">") + kSize + "</camera>" +
+      "<camera name=\"held\"><parent>prop::link</parent>" + kSize + "</camera>") +
+    R"(
     <model name="prop">
       <static>true</static>
       <pose>0 1 0.5 0 0 0</pose>
       <link name="link">
         <visual name="v"><geometry><box><size>0.2 0.2 0.2</size></box></geometry></visual>
       </link>
-    </model>
-  </world>
-</sdf>)";
+    </model>)");
 }
 
 class SensorRemoval : public ::testing::Test
@@ -137,29 +89,6 @@ protected:
   static void TearDownTestSuite()
   {
     sim_.reset();
-  }
-
-  static bool spawn(const std::string & sdf)
-  {
-    gz::msgs::EntityFactory request;
-    request.set_sdf(sdf);
-    gz::msgs::Boolean reply;
-    bool result = false;
-    gz::transport::Node node;
-    return node.Request("/world/test/create", request, 5000, reply, result) && result &&
-           reply.data();
-  }
-
-  static bool remove(const std::string & name)
-  {
-    gz::msgs::Entity request;
-    request.set_name(name);
-    request.set_type(gz::msgs::Entity::MODEL);
-    gz::msgs::Boolean reply;
-    bool result = false;
-    gz::transport::Node node;
-    return node.Request("/world/test/remove", request, 5000, reply, result) && result &&
-           reply.data();
   }
 
   /// `more` new frames of the camera that stays: the render thread goes on.
@@ -180,7 +109,7 @@ TEST_F(SensorRemoval, ASensorGoesWithItsLink)
 {
   Listener held(sim_->node(), "/held/image");
   ASSERT_TRUE(sim_->spin_until([&]() {return held.count >= 2;}));
-  ASSERT_TRUE(remove("prop"));
+  ASSERT_TRUE(remove_model("prop"));
   EXPECT_TRUE(sim_->spin_until([&]() {
       return sim_->node().count_publishers("/held/image") == 0;
     }));
@@ -199,14 +128,14 @@ TEST_F(SensorRemoval, AModelWithItsOwnPluginGoesAndComesBack)
     {
       Listener eye(sim_->node(), "/eye/image"), deep(sim_->node(), "/deep/depth"),
       boxes(sim_->node(), "/boxes/image");
-      ASSERT_TRUE(spawn(robot()));
+      ASSERT_TRUE(spawn_model(robot()));
       // The sensors of the same names as the last round's publish again.
       ASSERT_TRUE(sim_->spin_until([&]() {
           return eye.count >= 3 && deep.count >= 3 && boxes.count >= 3;
         }));
       EXPECT_EQ(1u, sim_->node().count_publishers("/eye/image"));
       EXPECT_EQ(1u, sim_->node().count_publishers("/scan/points"));
-      ASSERT_TRUE(remove("robot"));
+      ASSERT_TRUE(remove_model("robot"));
       ASSERT_TRUE(sim_->spin_until([&]() {
           return sim_->node().count_publishers("/eye/image") == 0 &&
                  sim_->node().count_publishers("/deep/depth") == 0 &&

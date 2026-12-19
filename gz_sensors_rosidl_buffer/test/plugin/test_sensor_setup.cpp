@@ -52,12 +52,13 @@ protected:
           // Its name gives a topic that is not a ROS name: making its publisher throws.
           std::string("<camera name=\"not-a-ros-name\">") + kSize + "</camera>" +
           "<camera name=\"good\">" + kSize + "</camera>" +
-          // The scene makes no second object of a name: the first sensor keeps it.
+          // No second sensor of a name, of whatever kind: the first one keeps it (the
+          // plugin makes them in the order of the kinds, a camera first and the bounding
+          // box cameras last).
           "<camera name=\"twin\">" + kSize + "</camera>" +
           "<depth_camera name=\"twin\">" + kSize + "</depth_camera>" +
-          // A bounding box camera's name is taken, and takes, like any other: by the
-          // name of its image camera (its own render camera has a name of the plugin's
-          // making, see setup()). The plugin makes the bounding box cameras last.
+          "<wide_angle_camera name=\"twin\">" + kSize + "</wide_angle_camera>" +
+          "<segmentation_camera name=\"twin\">" + kSize + "</segmentation_camera>" +
           "<bounding_box_camera name=\"twin\">" + kSize + "</bounding_box_camera>" +
           "<bounding_box_camera name=\"pair\">" + kSize + "</bounding_box_camera>" +
           "<bounding_box_camera name=\"pair\">" + kSize + "</bounding_box_camera>" +
@@ -91,14 +92,15 @@ TEST_F(SensorSetup, TheOnesThatCannotAreLeftOut)
 {
   Listener good(sim_->node(), "/good/image");
   ASSERT_TRUE(sim_->spin_until([&]() {return good.image != nullptr;}));
-  // The depth camera whose name was taken is refused before anything of it is made (the
-  // scene is asked for the name first): it has no publishers. The camera with the bad
+  // The sensors whose name was taken are refused before anything of them is made (the
+  // name is taken first): they have no publishers. The camera with the bad
   // topic is the one that is undone: its render object was made, then its publisher
   // threw. That its render object is gone is not seen from here (the scene is the
   // server's); that nothing of it is rendered or crashes later is TheServerGoesOn.
   EXPECT_EQ(0u, sim_->node().count_publishers("/twin/depth"));
   EXPECT_EQ(0u, sim_->node().count_publishers("/twin/points"));
-  EXPECT_EQ(1u, sim_->node().count_publishers("/twin/image"));
+  EXPECT_EQ(0u, sim_->node().count_publishers("/twin/colored_map"));
+  EXPECT_EQ(1u, sim_->node().count_publishers("/twin/image"));  // not the wide angle's too
   // The bounding box camera named as a camera is refused; of the two of one name the
   // first stays, and the camera named as it is refused: one publisher of each topic.
   Listener pair(sim_->node(), "/pair/image");
