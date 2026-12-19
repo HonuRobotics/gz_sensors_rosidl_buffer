@@ -60,6 +60,10 @@
 #include "cuda_buffer/cuda_buffer_api.hpp"
 #endif
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
+#include <cerrno>
+#include <cstring>
 #include "qc_buffer/qc_buffer_api.hpp"
 #endif
 
@@ -102,6 +106,56 @@ std::string of_elements(size_t bytes, bool floats)
 {
   return " of " + std::to_string(bytes / (floats ? 4 : 1)) + (floats ? " floats" : " bytes");
 }
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER
+/// The CPU's view of a dma-buf made coherent with the memory for reading, for as long as
+/// this lives (DMA_BUF_IOCTL_SYNC, begin and end of a CPU read). The qc pool's blocks are
+/// mapped cached on the CPU: what the GPU wrote is in memory, but the CPU's caches can
+/// still hold older lines of the block, which a read without this returns. On the
+/// IQ-9075 the first message of a 320 x 240 thermal camera (150 KB, which the caches can
+/// hold whole) differed from the CPU readback in 40 to 65 % of its bytes, and less the
+/// larger the output; never on the GPU's side (its order check read 0 differences).
+class CpuRead
+{
+public:
+  explicit CpuRead(int fd)
+  : fd_(fd)
+  {
+    ok_ = sync(DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
+  }
+  ~CpuRead()
+  {
+    if (ok_) {
+      sync(DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
+    }
+  }
+  CpuRead(const CpuRead &) = delete;
+  CpuRead & operator=(const CpuRead &) = delete;
+
+  /// Whether the begin succeeded; if not, why (errno's text).
+  bool ok() const {return ok_;}
+  const std::string & error() const {return error_;}
+
+private:
+  bool sync(uint64_t flags)
+  {
+    dma_buf_sync request{};
+    request.flags = flags;
+    int result = 0;
+    do {
+      result = ::ioctl(fd_, DMA_BUF_IOCTL_SYNC, &request);
+    } while (result == -1 && (errno == EINTR || errno == EAGAIN));
+    if (result == -1) {
+      error_ = std::strerror(errno);
+    }
+    return result == 0;
+  }
+
+  int fd_;
+  bool ok_ = false;
+  std::string error_;
+};
+#endif
 
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
 /// A CUDA graphics resource mapped on a stream for as long as this lives: what throws
@@ -382,6 +436,13 @@ bool RosidlBufferSensors::fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_
       return false;
     }
     if (reference_.count(&o)) {
+      // The CPU reads what the GPU wrote: through its caches made coherent (CpuRead).
+      const CpuRead read(mapping->fd);
+      if (!read.ok()) {
+        gzwarn << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind
+               << ": DMA_BUF_IOCTL_SYNC failed (" << read.error() << "): the check of its "
+               << "first message may count bytes the CPU's caches had not caught up with\n";
+      }
       const uint8_t * p = qc_buffer_backend::get_data_ptr(data);
       check_message(s, o, Bytes(p, p + bytes));
     }
