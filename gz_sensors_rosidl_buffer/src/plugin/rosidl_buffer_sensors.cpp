@@ -620,6 +620,7 @@ public:
     compression_threads_ = compression::read_threads(sdf);
     // The plugin's <qos>: the default of every sensor (the SDF sensors take it).
     std::string qos_error;
+    warn_unknown_qos(*sdf, "the plugin");
     if (!read_qos(*sdf, Qos(), qos_, qos_error)) {
       gzerr << "[gz_sensors_rosidl_buffer] " << qos_error << "\n";
       failed_ = true;
@@ -704,6 +705,7 @@ public:
         }
         configure_noise(*el, c);
         c.compression = compression::read_settings(el, compression_, c.name);
+        warn_unknown_qos(*el, c.name);
         if (!read_qos(*el, qos_, c.qos, qos_error)) {
           gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": " << qos_error << "\n";
           continue;
@@ -914,6 +916,16 @@ public:
       gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": an L8 thermal camera needs a "
              << "resolution of at least 1 K; using 3 (0 to 765 K)\n";
       c.resolution = 3.0;
+    }
+  }
+
+  /// Says which elements of the <qos> of `parent` (the plugin's element or a sensor's,
+  /// `who`) do nothing (see unknown_qos_elements).
+  static void warn_unknown_qos(const sdf::Element & parent, const std::string & who)
+  {
+    for (const auto & name : unknown_qos_elements(parent)) {
+      gzwarn << "[gz_sensors_rosidl_buffer] " << who << ": <qos> has no <" << name
+             << ">, it is ignored (<depth> and <reliability> are what it has)\n";
     }
   }
 

@@ -72,8 +72,10 @@ plugin's); the SDF sensors take the plugin's:
 ```
 
 A best effort publisher does not resend, so a slow or lossy subscriber does not hold the
-others back, and a reliable subscriber does not match it (`ros2 topic info -v` shows both
-sides). A `<qos>` that is not valid is an error: the plugin's makes no sensor, a sensor's
+others back, and a reliable subscriber does not match it: it receives nothing, without an
+error, and some tools subscribe reliable by default (`ros2 topic info -v` shows both
+sides). `<depth>` and `<reliability>` are all a `<qos>` has: another element in it (a
+`<durability>`) is ignored, with a warning. A `<qos>` that is not valid is an error: the plugin's makes no sensor, a sensor's
 leaves that sensor out. `/tf_static` keeps the QoS of tf2_ros' static broadcaster.
 
 ### RGB-D camera

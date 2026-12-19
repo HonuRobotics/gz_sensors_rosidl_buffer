@@ -55,6 +55,18 @@ bool read_qos(const sdf::Element & parent, const Qos & defaults, Qos & qos, std:
     qos, error);
 }
 
+std::vector<std::string> unknown_qos_elements(const sdf::Element & parent)
+{
+  std::vector<std::string> unknown;
+  const auto qos = parent.FindElement("qos");
+  for (auto el = qos ? qos->GetFirstElement() : nullptr; el; el = el->GetNextElement()) {
+    if (el->GetName() != "depth" && el->GetName() != "reliability") {
+      unknown.push_back(el->GetName());
+    }
+  }
+  return unknown;
+}
+
 rclcpp::QoS ros_qos(const Qos & qos)
 {
   rclcpp::QoS ros(rclcpp::KeepLast(static_cast<size_t>(qos.depth)));

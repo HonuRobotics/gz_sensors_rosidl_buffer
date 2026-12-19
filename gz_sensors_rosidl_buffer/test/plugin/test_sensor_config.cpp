@@ -478,3 +478,22 @@ TEST(SensorConfig, QosOfAnElement)
   EXPECT_FALSE(read_qos(*element("2", "maybe", true), plugin, qos, error));
   EXPECT_TRUE(has(error, "[maybe]")) << error;
 }
+
+TEST(SensorConfig, WhatAQosDoesNotHave)
+{
+  using gz_sensors_rosidl_buffer::unknown_qos_elements;
+  auto parent = std::make_shared<sdf::Element>();
+  parent->SetName("camera");
+  // No <qos>: nothing to say.
+  EXPECT_TRUE(unknown_qos_elements(*parent).empty());
+  auto qos = std::make_shared<sdf::Element>();
+  qos->SetName("qos");
+  for (const char * name : {"depth", "durability", "reliability", "history"}) {
+    auto el = std::make_shared<sdf::Element>();
+    el->SetName(name);
+    el->AddValue("string", "1", false);
+    qos->InsertElement(el, true);  // with its parent: siblings are found through it
+  }
+  parent->InsertElement(qos);
+  EXPECT_EQ((std::vector<std::string>{"durability", "history"}), unknown_qos_elements(*parent));
+}

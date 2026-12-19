@@ -52,8 +52,13 @@ struct Qos
 bool qos_from(int depth, const std::string & reliability, Qos & qos, std::string & error);
 
 /// The <qos> of an element (the plugin's, or a sensor's), `defaults` for what it does not
-/// say and if it has none; false as qos_from.
+/// say and if it has none; false as qos_from, with `qos` then the defaults.
 bool read_qos(const sdf::Element & parent, const Qos & defaults, Qos & qos, std::string & error);
+
+/// The elements of an element's <qos> that are not known (anything but <depth> and
+/// <reliability>, e.g. a <durability>): they do nothing, which the user should be told,
+/// since a QoS that is not the one expected is hard to see from the subscriber's side.
+std::vector<std::string> unknown_qos_elements(const sdf::Element & parent);
 
 /// The rclcpp QoS of a Qos: the one place that makes it.
 rclcpp::QoS ros_qos(const Qos & qos);
