@@ -299,6 +299,49 @@ TEST(RowOrderCheck, ATieOfMismatchesSettlesWithTheirCount)
   EXPECT_EQ(921600u, check.mismatches());
 }
 
+// A lidar of rings under and over the horizon with no return in a frame: z is the range
+// times the sine of the inclination, -inf under and +inf over. That frame tells the order
+// of the rows only if an infinity is itself (the default rule); with any float that is
+// not finite the same as another (NotFinite::kAny, what the frame's message is checked
+// with) it would be a tie, and the order would be settled without evidence.
+TEST(RowOrderCheck, AFrameWithoutReturnsTellsTheOrderByTheSignOfItsInfinities)
+{
+  using gz_sensors_rosidl_buffer::NotFinite;
+  const float tol = 1e-5f;
+  // Four rings of two points (x, y, z): the first of each at the azimuth -pi, where y's
+  // sign is a rounding (the GPU's and the CPU's differ, see above), on every ring.
+  std::vector<float> cpu, gpu;
+  for (const float z : {-kInf, -kInf, kInf, kInf}) {
+    cpu.insert(cpu.end(), {-kInf, kInf, z, kInf, kInf, z});
+    gpu.insert(gpu.end(), {-kInf, kNaN, z, kInf, kInf, z});
+  }
+  const size_t row = 6 * sizeof(float);
+  const Bytes expected = floats(cpu), as_is = floats(gpu);
+  const Bytes flipped = reversed_rows(as_is, row);
+  // The values whose sign is a rounding count the same in both orders: they tip neither.
+  EXPECT_EQ(4u, mismatches(as_is, expected, true, tol));
+  EXPECT_EQ(4u + 8u, mismatches(flipped, expected, true, tol));
+  EXPECT_EQ(0u, mismatches(as_is, expected, true, tol, NotFinite::kAny));
+  EXPECT_EQ(0u, mismatches(flipped, expected, true, tol, NotFinite::kAny));
+
+  RowOrderCheck check;
+  EXPECT_EQ(
+    RowOrder::kAsIs,
+    check.add(mismatches(as_is, expected, true, tol), mismatches(flipped, expected, true, tol)));
+  EXPECT_FALSE(check.without_evidence());
+  RowOrderCheck upside_down;
+  EXPECT_EQ(
+    RowOrder::kFlipped,
+    upside_down.add(
+      mismatches(flipped, expected, true, tol), mismatches(as_is, expected, true, tol)));
+  RowOrderCheck blind;
+  EXPECT_EQ(
+    RowOrder::kUndecided,
+    blind.add(
+      mismatches(as_is, expected, true, tol, NotFinite::kAny),
+      mismatches(flipped, expected, true, tol, NotFinite::kAny)));
+}
+
 TEST(RowOrderCheck, OneRowHasOneOrder)
 {
   // A 2D lidar's cloud: both conversions are the same, whatever the frame. It does not

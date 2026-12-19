@@ -318,8 +318,6 @@ TEST_F(GlPackerTest, LabelsFromSegmentation)
   glDeleteTextures(1, &src);
 }
 
-// The lidar's texture (range, intensity) into points, as the cpu mode computes them from
-// the same ranges: with and without the range noise, whose samples are the same on both.
 // A lidar's default geometry (a full turn, flat rings) with no return: the points are not
 // finite on every axis, with the sign the factor gives where it is not zero; where it is
 // (y at +-pi, z), which of +inf, -inf and NaN is the GPU's rounding: not compared.
@@ -356,6 +354,8 @@ TEST_F(GlPackerTest, CloudFromRaysWithoutReturnOverAFullTurn)
   glDeleteTextures(1, &src);
 }
 
+// The lidar's texture (range, intensity) into points, as the cpu mode computes them from
+// the same ranges: with and without the range noise, whose samples are the same on both.
 TEST_F(GlPackerTest, CloudFromRays)
 {
   const int w = 8, h = 3;
