@@ -400,7 +400,10 @@ private:
   /// The render event (render thread, inside the frame's scene PreRender/PostRender):
   /// destroys the sensors that are gone, makes the queued ones, and renders and publishes
   /// those whose period starts at this frame's simulation time. Nothing leaves it: what a
-  /// sensor throws is logged and stops the plugin's sensors (`failed_`).
+  /// the gpu mode's conversion of a sensor's output throws is logged and stops that
+  /// sensor, which is destroyed as one whose link is gone (the others go on); anything
+  /// else (ensure_gpu, the rendering, the cpu mode's readback, the making and destroying
+  /// of sensors) is logged and stops the plugin's sensors (`failed_`).
   void on_render();
 
   /// Renders a sensor (its camera, or gz-rendering's sensor, which reads the frame back

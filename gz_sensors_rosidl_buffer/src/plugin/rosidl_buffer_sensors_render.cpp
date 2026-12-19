@@ -160,6 +160,12 @@ void RosidlBufferSensors::on_render()
   }
   using Clock = std::chrono::steady_clock;
   try {
+    if (mode_ == Mode::kGpu && !sensors_.empty()) {
+      // What every sensor converts with: without it none can, and the plugin stops.
+      ensure_gpu();
+    }
+    // The sensors that the gpu mode could not convert an output of (see below).
+    std::vector<size_t> stopped;
     for (size_t i = 0; i < sensors_.size(); ++i) {
       auto & s = sensors_[i];
       if (s->created_event == render_events_) {
@@ -178,15 +184,32 @@ void RosidlBufferSensors::on_render()
       const auto t0 = Clock::now();
       render(*s);
       const auto t1 = Clock::now();
-      for (auto & o : s->outputs) {
-        // In the gpu mode only once the sensor's first frame is checked: the check
-        // needs every output, and later frames skip the CPU readback.
-        if (o.on_demand && (mode_ == Mode::kCpu || s->checked) &&
-          o.pub->get_subscription_count() == 0 && !compressing(o))
-        {
-          continue;
+      try {
+        for (auto & o : s->outputs) {
+          // In the gpu mode only once the sensor's first frame is checked: the check
+          // needs every output, and later frames skip the CPU readback.
+          if (o.on_demand && (mode_ == Mode::kCpu || s->checked) &&
+            o.pub->get_subscription_count() == 0 && !compressing(o))
+          {
+            continue;
+          }
+          publish(*s, o, sim_ns);
         }
-        publish(*s, o, sim_ns);
+      } catch (const std::exception & e) {
+        if (mode_ != Mode::kGpu) {
+          throw;
+        }
+        // The gpu mode's conversion of an output: the texture or the buffer it is
+        // written into could not be made, imported or registered, or the conversion or
+        // the copy failed. It is this sensor's, whose frames would all fail the same:
+        // it stops, and the others go on. (What the rendering of a sensor throws is
+        // not caught here: the render engine is then in a state nobody knows, and the
+        // plugin stops, below.) An output of this frame published before the one that
+        // threw is whole; that one, and what comes after it, is not published.
+        gzerr << "[gz_sensors_rosidl_buffer] " << s->cfg.name << ": " << e.what()
+              << "; the sensor stops, the plugin's other sensors go on\n";
+        stopped.push_back(i);
+        continue;
       }
       if (s->scan_pub) {
         publish_scan(*s, sim_ns);
@@ -216,6 +239,13 @@ void RosidlBufferSensors::on_render()
           }
         }
       }
+    }
+    // As a sensor whose link is gone (above): it is not made again, a model spawned
+    // again being other sensors.
+    for (auto i = stopped.rbegin(); i != stopped.rend(); ++i) {
+      unpublish(*sensors_[*i]);
+      destroy(std::move(sensors_[*i]));
+      sensors_.erase(sensors_.begin() + static_cast<std::ptrdiff_t>(*i));
     }
   } catch (const std::exception & e) {
     gzerr << "[gz_sensors_rosidl_buffer] " << e.what() << "\n";

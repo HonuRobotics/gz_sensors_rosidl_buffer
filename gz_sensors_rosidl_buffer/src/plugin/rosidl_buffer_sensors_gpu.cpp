@@ -103,6 +103,44 @@ std::string of_elements(size_t bytes, bool floats)
   return " of " + std::to_string(bytes / (floats ? 4 : 1)) + (floats ? " floats" : " bytes");
 }
 
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+/// A CUDA graphics resource mapped on a stream for as long as this lives: what throws
+/// while it is mapped leaves it unmapped, so that it can be unregistered. unmap() is the
+/// way out that says how the unmapping went.
+class MappedResource
+{
+public:
+  /// Maps `resource` (which outlives this) on `stream`; throws as cuda_check.
+  MappedResource(cudaGraphicsResource_t & resource, cudaStream_t stream)
+  : resource_(&resource), stream_(stream)
+  {
+    cuda_check(cudaGraphicsMapResources(1, resource_, stream_), "map");
+  }
+
+  ~MappedResource()
+  {
+    if (resource_) {
+      // Leaving by an exception, which is the error to report: this one's is not.
+      cudaGraphicsUnmapResources(1, resource_, stream_);
+    }
+  }
+
+  MappedResource(const MappedResource &) = delete;
+  MappedResource & operator=(const MappedResource &) = delete;
+
+  /// Unmaps now; throws as cuda_check. The resource is not unmapped again.
+  void unmap()
+  {
+    cuda_check(cudaGraphicsUnmapResources(1, std::exchange(resource_, nullptr), stream_),
+      "unmap");
+  }
+
+private:
+  cudaGraphicsResource_t * resource_;  // null once unmapped
+  cudaStream_t stream_;
+};
+#endif
+
 }  // namespace
 
 void RosidlBufferSensors::ensure_gpu()
@@ -277,18 +315,20 @@ bool RosidlBufferSensors::fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_
     }
     convert(s, o, src, o.texture);
     data = cuda_buffer_backend::allocate_buffer(bytes);
-    cuda_check(cudaGraphicsMapResources(1, &o.resource, stream_), "map");
-    cudaArray_t array = nullptr;
-    cuda_check(cudaGraphicsSubResourceGetMappedArray(&array, o.resource, 0, 0), "array");
-    const size_t row = bytes / o.rows;
     {
-      auto wh = cuda_buffer_backend::from_output_buffer(data, stream_);
-      cuda_check(cudaMemcpy2DFromArrayAsync(wh.get_ptr(), row, array, 0, 0, row, o.rows,
-        cudaMemcpyDeviceToDevice, stream_), "copy");
+      MappedResource mapped(o.resource, stream_);
+      cudaArray_t array = nullptr;
+      cuda_check(cudaGraphicsSubResourceGetMappedArray(&array, o.resource, 0, 0), "array");
+      const size_t row = bytes / o.rows;
+      {
+        auto wh = cuda_buffer_backend::from_output_buffer(data, stream_);
+        cuda_check(cudaMemcpy2DFromArrayAsync(wh.get_ptr(), row, array, 0, 0, row, o.rows,
+          cudaMemcpyDeviceToDevice, stream_), "copy");
+      }
+      // Unmapping orders the copy before GL touches the texture again; the
+      // consumer waits for the copy through the buffer's own event.
+      mapped.unmap();
     }
-    // Unmapping orders the copy before GL touches the texture again; the
-    // consumer waits for the copy through the buffer's own event.
-    cuda_check(cudaGraphicsUnmapResources(1, &o.resource, stream_), "unmap");
     if (reference_.count(&o)) {
       Bytes got(bytes);
       {
@@ -318,8 +358,8 @@ bool RosidlBufferSensors::fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_
       const unsigned int tex = packer_.texture_from_dmabuf(
         mapping->fd, o.kind, o.elements, o.rows, error);
       if (!tex) {
-        throw std::runtime_error(s.cfg.name + " (kind " + std::to_string(o.kind) + ", " +
-                std::to_string(o.elements) + " x " + std::to_string(o.rows) + "): " + error);
+        throw std::runtime_error("kind " + std::to_string(o.kind) + ", " +
+                std::to_string(o.elements) + " x " + std::to_string(o.rows) + ": " + error);
       }
       it = dmabuf_textures_.emplace(key, tex).first;
     }
