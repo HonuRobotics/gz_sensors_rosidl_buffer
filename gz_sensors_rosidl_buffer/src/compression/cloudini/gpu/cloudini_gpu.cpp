@@ -85,6 +85,9 @@ CloudiniGpuEncoder::CloudiniGpuEncoder(const CloudiniSettings & settings, Output
   dev_stats_ = cuda::device_memory<cloudini_gpu::FieldStats>(
     sizeof(cloudini_gpu::FieldStats) * cloudini_gpu::kMaxFields, "cloudini gpu: cudaMalloc");
   zstd_.reset(ZSTD_createCCtx());
+  if (!zstd_) {
+    throw std::runtime_error("cloudini gpu: ZSTD_createCCtx failed (out of memory)");
+  }
 }
 
 CloudiniGpuEncoder::~CloudiniGpuEncoder()
