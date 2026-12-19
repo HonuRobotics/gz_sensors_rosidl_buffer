@@ -53,10 +53,28 @@ A sensor with a `<parent>` link moves with it, and its pose is published in `/tf
 ### Topics and QoS
 
 Each instance of the plugin publishes from one node, `gz_sensors_rosidl_buffer` (a model's
-plugin: `gz_sensors_rosidl_buffer_<model>`). Every publisher, those of the compressed topics
-too, has the default QoS with a depth of 3: reliable, volatile. The node is never spun (it
-only publishes, from Gazebo's render thread and the compression workers), so its parameter
-services do not answer: `ros2 param list` gets nothing from it.
+plugin: `gz_sensors_rosidl_buffer_<model>`). The node is never spun (it only publishes, from
+Gazebo's render thread and the compression workers), so it is made without what would need
+an executor to answer or nobody writes to: it has no parameter services (`ros2 param list`
+does not list it), no type description service, and no `/parameter_events` or `/rosout`
+publisher (the plugin logs with Gazebo's console).
+
+By default every publisher, those of the CameraInfo and of the compressed topics too, keeps
+the last 3 messages and is reliable (volatile). `<qos>` changes that, in the `<plugin>` for
+every sensor, or in a sensor element for that sensor (what it does not give is the
+plugin's); the SDF sensors take the plugin's:
+
+```xml
+<qos>
+  <depth>1</depth>                         <!-- the last N messages, at least 1; default 3 -->
+  <reliability>best_effort</reliability>   <!-- reliable (default) | best_effort -->
+</qos>
+```
+
+A best effort publisher does not resend, so a slow or lossy subscriber does not hold the
+others back, and a reliable subscriber does not match it (`ros2 topic info -v` shows both
+sides). A `<qos>` that is not valid is an error: the plugin's makes no sensor, a sensor's
+leaves that sensor out. `/tf_static` keeps the QoS of tf2_ros' static broadcaster.
 
 ### RGB-D camera
 
@@ -710,7 +728,8 @@ All the elements are described at the top of
 [`rosidl_buffer_sensors.cpp`](gz_sensors_rosidl_buffer/src/plugin/rosidl_buffer_sensors.cpp), and
 [`sensors.sdf.in`](gz_sensors_rosidl_buffer_examples/worlds/sensors.sdf.in) uses each kind
 of sensor. `<log_timing>true</log_timing>` logs the mean render and publish times every
-300 frames.
+300 frames. `<qos>` (in the plugin, or in a sensor) sets the depth and the reliability of the
+publishers: see [Topics and QoS](#topics-and-qos).
 
 `<rate>` is the rate of every sensor; a sensor's own `<update_rate>` (Hz, as in SDF's
 `<sensor>`) overrides it, so a camera can run at 30 Hz, a lidar at 10 Hz and a thermal

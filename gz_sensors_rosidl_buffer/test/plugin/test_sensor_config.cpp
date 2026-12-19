@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -387,4 +388,93 @@ TEST(SensorConfig, ProjectionOfPinholeIntrinsics)
       2, near, far);
   EXPECT_NEAR(-0.1, off(0, 2), 1e-12);  // 1 - 2 cx / width
   EXPECT_NEAR(2.0 * 2 / 640, off(0, 1), 1e-12);
+}
+
+TEST(SensorConfig, QosOfTheSensorsPublishers)
+{
+  using gz_sensors_rosidl_buffer::Qos;
+  using gz_sensors_rosidl_buffer::qos_from;
+  using gz_sensors_rosidl_buffer::ros_qos;
+  // The defaults are what the publishers always had: the last 3 messages, reliable.
+  const rclcpp::QoS defaults = ros_qos(Qos());
+  EXPECT_EQ(rclcpp::QoS(3), defaults);
+  EXPECT_EQ(3u, defaults.depth());
+  EXPECT_EQ(rclcpp::ReliabilityPolicy::Reliable, defaults.reliability());
+  EXPECT_EQ(rclcpp::HistoryPolicy::KeepLast, defaults.history());
+  EXPECT_EQ(rclcpp::DurabilityPolicy::Volatile, defaults.durability());
+
+  Qos qos;
+  std::string error;
+  EXPECT_TRUE(qos_from(1, "best_effort", qos, error));
+  EXPECT_EQ(1, qos.depth);
+  EXPECT_FALSE(qos.reliable);
+  EXPECT_EQ(rclcpp::QoS(1).best_effort(), ros_qos(qos));
+  EXPECT_TRUE(qos_from(10, "reliable", qos, error));
+  EXPECT_EQ(rclcpp::QoS(10).reliable(), ros_qos(qos));
+  EXPECT_EQ("", error);
+
+  // What is not valid says why, and changes nothing.
+  EXPECT_FALSE(qos_from(0, "reliable", qos, error));
+  EXPECT_TRUE(has(error, "<depth>")) << error;
+  EXPECT_FALSE(qos_from(-2, "best_effort", qos, error));
+  EXPECT_FALSE(qos_from(5, "sometimes", qos, error));
+  EXPECT_TRUE(has(error, "[sometimes]")) << error;
+  EXPECT_FALSE(qos_from(5, "Reliable", qos, error));
+  EXPECT_FALSE(qos_from(5, "", qos, error));
+  EXPECT_EQ(10, qos.depth);
+  EXPECT_TRUE(qos.reliable);
+
+  // A sensor's is checked with the rest of it.
+  Config c = config("camera");
+  EXPECT_EQ(3, c.qos.depth);
+  c.qos.depth = 0;
+  EXPECT_TRUE(has(invalid_reason(c, false, "cpu"), "<depth>"));
+}
+
+TEST(SensorConfig, QosOfAnElement)
+{
+  using gz_sensors_rosidl_buffer::Qos;
+  using gz_sensors_rosidl_buffer::read_qos;
+  // An element with the children the plugin's and the sensors' have.
+  auto element = [](const std::string & depth, const std::string & reliability, bool has_qos) {
+      auto parent = std::make_shared<sdf::Element>();
+      parent->SetName("camera");
+      if (has_qos) {
+        auto qos = std::make_shared<sdf::Element>();
+        qos->SetName("qos");
+        auto child = [&qos](const std::string & name, const std::string & value) {
+            auto el = std::make_shared<sdf::Element>();
+            el->SetName(name);
+            el->AddValue("string", value, false);
+            qos->InsertElement(el);
+          };
+        if (!depth.empty()) {
+          child("depth", depth);
+        }
+        if (!reliability.empty()) {
+          child("reliability", reliability);
+        }
+        parent->InsertElement(qos);
+      }
+      return parent;
+    };
+  Qos plugin;
+  plugin.depth = 1;
+  plugin.reliable = false;
+  Qos qos;
+  std::string error;
+  // None: the defaults given (the plugin's).
+  EXPECT_TRUE(read_qos(*element("", "", false), plugin, qos, error));
+  EXPECT_EQ(1, qos.depth);
+  EXPECT_FALSE(qos.reliable);
+  // What it says is over them, the rest stays.
+  EXPECT_TRUE(read_qos(*element("", "reliable", true), plugin, qos, error));
+  EXPECT_EQ(1, qos.depth);
+  EXPECT_TRUE(qos.reliable);
+  EXPECT_TRUE(read_qos(*element("7", "", true), plugin, qos, error));
+  EXPECT_EQ(7, qos.depth);
+  EXPECT_FALSE(qos.reliable);
+  EXPECT_FALSE(read_qos(*element("0", "", true), plugin, qos, error));
+  EXPECT_FALSE(read_qos(*element("2", "maybe", true), plugin, qos, error));
+  EXPECT_TRUE(has(error, "[maybe]")) << error;
 }

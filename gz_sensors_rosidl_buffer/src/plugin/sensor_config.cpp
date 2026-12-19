@@ -26,6 +26,41 @@
 namespace gz_sensors_rosidl_buffer
 {
 
+bool qos_from(int depth, const std::string & reliability, Qos & qos, std::string & error)
+{
+  if (depth < 1) {
+    error = "the <depth> of <qos> must be at least 1 (" + std::to_string(depth) + ")";
+    return false;
+  }
+  if (reliability != "reliable" && reliability != "best_effort") {
+    error = "the <reliability> of <qos> must be reliable or best_effort, not [" +
+      reliability + "]";
+    return false;
+  }
+  qos.depth = depth;
+  qos.reliable = reliability == "reliable";
+  return true;
+}
+
+bool read_qos(const sdf::Element & parent, const Qos & defaults, Qos & qos, std::string & error)
+{
+  qos = defaults;
+  const auto el = parent.FindElement("qos");
+  if (!el) {
+    return true;
+  }
+  return qos_from(
+    el->Get<int>("depth", defaults.depth).first,
+    el->Get<std::string>("reliability", defaults.reliable ? "reliable" : "best_effort").first,
+    qos, error);
+}
+
+rclcpp::QoS ros_qos(const Qos & qos)
+{
+  rclcpp::QoS ros(rclcpp::KeepLast(static_cast<size_t>(qos.depth)));
+  return qos.reliable ? ros.reliable() : ros.best_effort();
+}
+
 int64_t to_ns(const std::chrono::steady_clock::duration & t)
 {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(t).count();
@@ -169,6 +204,9 @@ std::string invalid_reason(const Config & c, bool gpu, const std::string & stora
 {
   if (c.name.empty()) {
     return "a sensor needs a name";
+  }
+  if (c.qos.depth < 1) {
+    return "the <depth> of <qos> must be at least 1 (" + std::to_string(c.qos.depth) + ")";
   }
   const bool lidar = c.type == "lidar";
   // The comparisons are false for NaN too.
