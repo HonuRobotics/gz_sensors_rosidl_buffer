@@ -35,6 +35,8 @@
 #include "plugin/sensors_test_utils.hpp"
 #include "sensor_msgs/msg/image.hpp"
 
+using gz_sensors_rosidl_buffer_test::kSize;
+using gz_sensors_rosidl_buffer_test::Listener;
 using gz_sensors_rosidl_buffer_test::Simulation;
 using sensor_msgs::msg::Image;
 
@@ -56,8 +58,6 @@ std::string plugin(const std::string & elements)
          env("SENSORS_TEST_STORAGE", "cuda") + "</storage><rate>30</rate>" + elements +
          "</plugin>";
 }
-
-const char * kSize = "<width>64</width><height>48</height>";
 
 /// A model of one link; `inside` goes in the <model>.
 std::string model(const std::string & name, double y, const std::string & inside = "")
@@ -123,20 +123,6 @@ std::string world()
   </world>
 </sdf>)";
 }
-
-/// The messages of an image topic: how many, and the latest.
-struct Listener
-{
-  Listener(rclcpp::Node & node, const std::string & topic)
-  : sub(node.create_subscription<Image>(
-        topic, 3, [this](Image::ConstSharedPtr msg) {
-          image = std::move(msg);
-          ++count;
-        })) {}
-  Image::ConstSharedPtr image;
-  int count = 0;
-  rclcpp::Subscription<Image>::SharedPtr sub;
-};
 
 class SensorRemoval : public ::testing::Test
 {

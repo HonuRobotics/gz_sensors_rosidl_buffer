@@ -95,6 +95,13 @@ unsigned int ogre_texture(const std::string & name, std::string & error)
   return id;
 }
 
+/// " of <n> floats" or " of <n> bytes": what a check counts the differences of, in a
+/// message of `bytes`.
+std::string of_elements(size_t bytes, bool floats)
+{
+  return " of " + std::to_string(bytes / (floats ? 4 : 1)) + (floats ? " floats" : " bytes");
+}
+
 }  // namespace
 
 bool RosidlBufferSensors::ensure_gpu()
@@ -168,8 +175,7 @@ void RosidlBufferSensors::convert(Sensor & s, Output & o, unsigned int src, unsi
     o.order.add(evidence[0], evidence[1], o.rows);
     std::ostringstream m;
     m << s.cfg.name << " kind " << o.kind << " (" << packer_.source_info(o.kind) << "), ";
-    const std::string of = " of " + std::to_string(expected.size() / (floats ? 4 : 1)) +
-      (floats ? " floats" : " bytes");
+    const std::string of = of_elements(expected.size(), floats);
     if (o.order.without_evidence()) {
       m << "no frame in " << o.order.frames() << " told the order of its rows (" << differ[0]
         << of << " differ from the CPU readback, in the texture's order and reversed): "
@@ -238,9 +244,8 @@ void RosidlBufferSensors::check_message(Sensor & s, Output & o, const Bytes & go
   const size_t differ = mismatches(got, it->second, floats, 1e-5f, NotFinite::kAny);
   std::ostringstream m;
   m << s.cfg.name << " kind " << o.kind << ": first message (" << to_string(storage_)
-    << " storage): "
-    << differ << " of " << it->second.size() / (floats ? 4 : 1)
-    << (floats ? " floats" : " bytes") << " differ from the CPU readback";
+    << " storage): " << differ << of_elements(it->second.size(), floats)
+    << " differ from the CPU readback";
   report_check(differ > 0, m.str());
   reference_.erase(it);
   bool all = true;
