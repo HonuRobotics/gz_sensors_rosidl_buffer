@@ -1,0 +1,306 @@
+// Copyright 2026 Honu Robotics
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// RosidlBufferSensors (rosidl_buffer_sensors.hpp): the gpu mode, the render textures
+// converted on the GPU into the storage's buffers and checked against the CPU readback.
+
+#include "plugin/rosidl_buffer_sensors.hpp"
+
+namespace gz_sensors_rosidl_buffer
+{
+
+namespace
+{
+
+/// GL name of an Ogre texture, made ready for sampling outside Ogre.
+unsigned int ogre_texture(const std::string & name, std::string & error)
+{
+  // Ogre's own singleton: linking gz-rendering-ogre2 here would load it as a
+  // dependency, and then gz-rendering could not load it as its render engine plugin.
+  Ogre::Root * root = Ogre::Root::getSingletonPtr();
+  if (!root) {
+    error = "Ogre is not initialized";
+    return 0;
+  }
+  Ogre::RenderSystem * rs = root->getRenderSystem();
+  Ogre::TextureGpu * tex = rs->getTextureGpuManager()->findTextureNoThrow(name);
+  if (!tex) {
+    error = "no Ogre texture named " + name;
+    return 0;
+  }
+  Ogre::ResourceTransitionArray transitions;
+  rs->getBarrierSolver().resolveTransition(
+    transitions, tex, Ogre::ResourceLayout::Texture, Ogre::ResourceAccess::Read,
+    1u << Ogre::PixelShader);
+  rs->executeResourceTransition(transitions);
+  rs->flushCommands();
+  unsigned int id = 0;
+  tex->getCustomAttribute("msFinalTextureBuffer", &id);
+  return id;
+}
+
+}  // namespace
+
+bool RosidlBufferSensors::ensure_gpu()
+{
+  if (packer_ready_) {
+    return true;
+  }
+  std::string error;
+  if (!packer_.init(error)) {
+    throw std::runtime_error(error);
+  }
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+  if (storage_ == Storage::kCuda) {
+    cuda_check(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking), "stream");
+  }
+#endif
+  packer_ready_ = true;
+  return true;
+}
+
+unsigned int RosidlBufferSensors::source(Sensor & s, const Output & o)
+{
+  std::string error;
+  if (s.camera) {
+    s.camera->PrepareForExternalSampling();
+    return s.camera->RenderTextureGLId();
+  }
+  const unsigned int id = ogre_texture(
+    o.source_texture.empty() ? s.source_texture : o.source_texture, error);
+  if (!id) {
+    throw std::runtime_error(error);
+  }
+  return id;
+}
+
+void RosidlBufferSensors::report_check(bool differ, const std::string & text)
+{
+  if (differ) {
+    gzwarn << "[gz_sensors_rosidl_buffer] " << text << "\n";
+  } else {
+    gzmsg << "[gz_sensors_rosidl_buffer] " << text << "\n";
+  }
+}
+
+void RosidlBufferSensors::convert(Sensor & s, Output & o, unsigned int src, unsigned int dst)
+{
+  auto run = [&](bool flip) {
+      std::string error;
+      if (!packer_.convert(o.kind, src, o.elements, o.rows, flip, dst, error, s.geometry,
+        s.overlay_texture))
+      {
+        throw std::runtime_error(error);
+      }
+    };
+  if (!o.order.decided()) {
+    Bytes expected(o.bytes());
+    fill_cpu(s, o, expected.data());
+    const bool floats = o.kind == Kind::kCloudFromRays;
+    // Rows as in the texture, reversed. The order is told by `evidence`, which takes the
+    // sign of a value that is not finite as it is (the z of a ring with no return is
+    // +-inf as the ring is over or under the horizon: reversed, it differs); what is
+    // said of the frame is `differ`, which does not (see NotFinite). The values whose
+    // sign is a rounding are those of both orders, and tip neither.
+    size_t evidence[2], differ[2];
+    for (bool flip : {false, true}) {
+      run(flip);
+      const Bytes got = GlPacker::read(dst, o.kind, o.elements, o.rows);
+      evidence[flip] = mismatches(got, expected, floats, 1e-5f);
+      differ[flip] = mismatches(got, expected, floats, 1e-5f, NotFinite::kAny);
+    }
+    o.order.add(evidence[0], evidence[1], o.rows);
+    std::ostringstream m;
+    m << s.cfg.name << " kind " << o.kind << " (" << packer_.source_info(o.kind) << "), ";
+    const std::string of = " of " + std::to_string(expected.size() / (floats ? 4 : 1)) +
+      (floats ? " floats" : " bytes");
+    if (o.order.without_evidence()) {
+      m << "no frame in " << o.order.frames() << " told the order of its rows (" << differ[0]
+        << of << " differ from the CPU readback, in the texture's order and reversed): "
+        << "taking the texture's, and the CPU readback stops";
+      report_check(true, m.str());
+    } else if (o.order.decided()) {
+      m << "frame " << o.order.frames() << ": rows "
+        << (o.order.flipped() ? "reversed" : "as in the texture") << ", "
+        << differ[o.order.flipped()] << of << " differ from the CPU readback ("
+        << differ[!o.order.flipped()] << " in the other order)";
+      report_check(differ[o.order.flipped()] > 0, m.str());
+    } else if (o.order.frames() == 1) {
+      m << "its first frame does not tell the order of its rows (" << differ[0] << of
+        << " differ from the CPU readback, in the texture's order and reversed): waiting "
+        << "for a frame that does, with the CPU readback, for " << RowOrderCheck::kMaxFrames
+        << " frames at most";
+      report_check(differ[0] > 0, m.str());
+    }
+    if (o.order.decided()) {
+      reference_[&o] = std::move(expected);
+    }
+  }
+  run(o.order.flipped());
+}
+
+void RosidlBufferSensors::update_overlay(Sensor & s, const Output & o)
+{
+  if (!s.overlay_texture) {
+    s.overlay.assign(o.bytes(), 0);
+    s.overlay_texture = GlPacker::make_overlay(o.elements, o.rows);
+  }
+  int first = o.rows, end = 0;
+  for (const auto & box : s.boxes) {
+    s.boxes_camera->DrawBoundingBox(s.overlay.data(), gz::math::Color::Green, box);
+    if (s.cfg.box_type == gz::rendering::BoundingBoxType::BBT_BOX3D) {
+      // Lines between projected corners: anywhere in the image.
+      first = 0;
+      end = o.rows;
+    } else {
+      // The rows DrawBoundingBox draws a 2D box on.
+      const double half = box.Size().Y() / 2;
+      first = std::min(first, std::max(0, static_cast<int>(box.Center().Y() - half)));
+      end = std::max(end, std::min(o.rows, static_cast<int>(box.Center().Y() + half) + 1));
+    }
+  }
+  const int up_first = std::min(first, s.overlay_first);
+  const int up_end = std::max(end, s.overlay_end);
+  if (up_first < up_end) {
+    GlPacker::upload_overlay(s.overlay_texture, o.elements, s.overlay.data(), up_first,
+      up_end - up_first);
+  }
+  s.overlay_first = first;
+  s.overlay_end = end;
+  for (const auto & box : s.boxes) {
+    s.boxes_camera->DrawBoundingBox(s.overlay.data(), gz::math::Color::Black, box);
+  }
+}
+
+void RosidlBufferSensors::check_message(Sensor & s, Output & o, const Bytes & got)
+{
+  auto it = reference_.find(&o);
+  if (it == reference_.end()) {
+    return;
+  }
+  const bool floats = o.kind == Kind::kCloudFromRays;
+  const size_t differ = mismatches(got, it->second, floats, 1e-5f, NotFinite::kAny);
+  std::ostringstream m;
+  m << s.cfg.name << " kind " << o.kind << ": first message (" << to_string(storage_)
+    << " storage): "
+    << differ << " of " << it->second.size() / (floats ? 4 : 1)
+    << (floats ? " floats" : " bytes") << " differ from the CPU readback";
+  report_check(differ > 0, m.str());
+  reference_.erase(it);
+  bool all = true;
+  for (const auto & out : s.outputs) {
+    all = all && reference_.count(&out) == 0 && out.order.decided();
+  }
+  s.checked = all;
+}
+
+bool RosidlBufferSensors::fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_t> & data)
+{
+  ensure_gpu();
+  const unsigned int src = source(s, o);
+  o.source_id = src;
+  if (o.kind == Kind::kRgbBoxesFromCamera) {
+    update_overlay(s, o);
+  }
+  const size_t bytes = o.bytes();
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+  if (storage_ == Storage::kCuda) {
+    if (!o.texture) {
+      o.texture = packer_.make_texture(o.kind, o.elements, o.rows);
+      cuda_check(cudaGraphicsGLRegisterImage(
+          &o.resource, o.texture, GL_TEXTURE_2D, cudaGraphicsRegisterFlagsReadOnly),
+        "cudaGraphicsGLRegisterImage");
+    }
+    convert(s, o, src, o.texture);
+    data = cuda_buffer_backend::allocate_buffer(bytes);
+    cuda_check(cudaGraphicsMapResources(1, &o.resource, stream_), "map");
+    cudaArray_t array = nullptr;
+    cuda_check(cudaGraphicsSubResourceGetMappedArray(&array, o.resource, 0, 0), "array");
+    const size_t row = bytes / o.rows;
+    {
+      auto wh = cuda_buffer_backend::from_output_buffer(data, stream_);
+      cuda_check(cudaMemcpy2DFromArrayAsync(wh.get_ptr(), row, array, 0, 0, row, o.rows,
+        cudaMemcpyDeviceToDevice, stream_), "copy");
+    }
+    // Unmapping orders the copy before GL touches the texture again; the
+    // consumer waits for the copy through the buffer's own event.
+    cuda_check(cudaGraphicsUnmapResources(1, &o.resource, stream_), "unmap");
+    if (reference_.count(&o)) {
+      Bytes got(bytes);
+      {
+        auto rh = cuda_buffer_backend::from_input_buffer(data, stream_);
+        cuda_check(cudaMemcpyAsync(got.data(), rh.get_ptr(), bytes, cudaMemcpyDeviceToHost,
+          stream_), "check");
+      }
+      cuda_check(cudaStreamSynchronize(stream_), "check sync");
+      check_message(s, o, got);
+    }
+    return true;
+  }
+#endif
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER
+  if (storage_ == Storage::kQc) {
+    data = qc_buffer_backend::allocate_buffer(bytes);
+    const auto mapping = qc_buffer_backend::get_block_mapping(data);
+    const auto identity = qc_buffer_backend::get_block_identity(data);
+    if (!mapping || !identity) {
+      throw std::runtime_error("qc buffer without a pooled block");
+    }
+    const auto key = std::make_tuple(identity->pool_instance_id, identity->block_id,
+        mapping->fd, static_cast<int>(o.kind), o.elements, o.rows);
+    auto it = dmabuf_textures_.find(key);
+    if (it == dmabuf_textures_.end()) {
+      std::string error;
+      const unsigned int tex = packer_.texture_from_dmabuf(
+        mapping->fd, o.kind, o.elements, o.rows, error);
+      if (!tex) {
+        throw std::runtime_error(s.cfg.name + " (kind " + std::to_string(o.kind) + ", " +
+                std::to_string(o.elements) + " x " + std::to_string(o.rows) + "): " + error);
+      }
+      it = dmabuf_textures_.emplace(key, tex).first;
+    }
+    convert(s, o, src, it->second);
+    // The HTP does not wait for GPU fences: the data must be complete before
+    // anyone can read the message, so an incomplete one is not published.
+    std::string wait_error;
+    if (!packer_.finish(wait_error)) {
+      // Logged the first time and every 100th: a stalled GPU fails every frame.
+      if (incomplete_frames_++ % 100 == 0) {
+        gzwarn << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": a frame is not published, "
+               << "its qc buffer is not complete: " << wait_error << " (" << incomplete_frames_
+               << " so far)\n";
+      }
+      if (reference_.erase(&o)) {
+        // Its first frame: the check against the CPU readback is made again, whole,
+        // with the next one (the reference is this frame's).
+        o.order = RowOrderCheck();
+      }
+      return false;
+    }
+    if (reference_.count(&o)) {
+      const uint8_t * p = qc_buffer_backend::get_data_ptr(data);
+      check_message(s, o, Bytes(p, p + bytes));
+    }
+    return true;
+  }
+#endif
+  (void)src;
+  (void)bytes;
+  (void)data;
+  throw std::runtime_error(
+          std::string("storage '") + to_string(storage_) +
+          "' is not available for the gpu mode");
+}
+
+}  // namespace gz_sensors_rosidl_buffer

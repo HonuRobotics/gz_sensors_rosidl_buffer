@@ -98,6 +98,10 @@ target_link_libraries(${PROJECT_NAME}-config PUBLIC
   gz-rendering::gz-rendering rclcpp::rclcpp ${PROJECT_NAME}-compression)
 
 add_library(${PROJECT_NAME}-system SHARED src/plugin/rosidl_buffer_sensors.cpp
+  src/plugin/rosidl_buffer_sensors_discovery.cpp
+  src/plugin/rosidl_buffer_sensors_setup.cpp
+  src/plugin/rosidl_buffer_sensors_render.cpp
+  src/plugin/rosidl_buffer_sensors_gpu.cpp
   src/rendering/gl_packer.cpp)
 target_include_directories(${PROJECT_NAME}-system PRIVATE src)
 target_link_libraries(${PROJECT_NAME}-system

@@ -894,7 +894,15 @@ with on demand rendering (gz-sim PR 4405).
 ```
 gz_sensors_rosidl_buffer/
 ├── src/
-│   ├── plugin/rosidl_buffer_sensors.cpp   the Gazebo system
+│   ├── plugin/                            the Gazebo system
+│   │   ├── rosidl_buffer_sensors.{hpp,cpp}  its class; Configure, the simulation thread
+│   │   ├── rosidl_buffer_sensors_discovery.cpp  the SDF <sensor>s it takes
+│   │   ├── rosidl_buffer_sensors_setup.cpp      sensors made and destroyed
+│   │   ├── rosidl_buffer_sensors_render.cpp     the render event: render and publish
+│   │   ├── rosidl_buffer_sensors_gpu.cpp        the gpu mode
+│   │   ├── sensor_config.{hpp,cpp}         a sensor's configuration, topics and QoS
+│   │   ├── render_schedule.{hpp,cpp}       when the sensors are due
+│   │   └── stereo_baselines.{hpp,cpp}      the SDF cameras' stereo baselines
 │   ├── rendering/                         GPU conversion of the render textures
 │   │   ├── gl_packer.{hpp,cpp}             (texture -> message bytes) and the lidar noise
 │   │   └── range_noise.hpp
