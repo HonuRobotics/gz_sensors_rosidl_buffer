@@ -34,15 +34,20 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "cuda_buffer/cuda_buffer_api.hpp"
+
 #include "compression/cloudini/cloudini_encoder.hpp"
+#include "compression/cloudini/cloudini_output.hpp"
 #include "compression/cloudini/gpu/cloudini_gpu.hpp"
 #include "compression/cloudini/cloudini_test_utils.hpp"
+#include "compression/compression.hpp"
 
 using gz_sensors_rosidl_buffer::CloudiniEncoder;
 using gz_sensors_rosidl_buffer::CloudiniGpuEncoder;
@@ -573,6 +578,83 @@ TEST(CloudiniGpuEncoder, ACloudWithoutRoomIsRefusedAndTheNextEncoded)
   }
   check_cloud(small, gpu.settings(), &gpu, CloudiniGpuEncoder::Output::kCopied);
   check_cloud(rgbd(), gpu.settings(), &gpu, CloudiniGpuEncoder::Output::kCopied);
+}
+
+// ---- The encoder as the plugin's compression gives it its clouds (cloudini_output.hpp) --
+
+// The gpu mode with the cuda storage: the cloud is a cuda_buffer, read where it is (stage 1
+// on the GPU, no copy of the cloud to the CPU). In a cpu buffer, the same encoder encodes it
+// on the CPU. Both payloads decode to the CPU encoder's values.
+TEST(CloudiniGpuOutputEncoder, ACudaCloudIsEncodedWhereItIsAndACpuOneOnTheCpu)
+{
+  SKIP_WITHOUT_GPU();
+  namespace compression = gz_sensors_rosidl_buffer::compression;
+  using gz_sensors_rosidl_buffer::Storage;
+  const Cloud c = lidar(300, 4);  // rings over the horizon have no return: not finite
+  const CloudiniSettings s;
+  CloudiniEncoder cpu(s);
+  CompressedPointCloud2 cpu_msg;
+  cpu.encode(c.meta, c.data.data(), cpu_msg);
+  const Decoded ref = decode(cpu_msg);
+
+  // As the plugin publishes it: the message's data in a cuda_buffer, written on a stream
+  // and not waited for (the encoder waits on the buffer's write event).
+  auto on_gpu = std::make_shared<PointCloud2>(c.meta);
+  on_gpu->data = cuda_buffer_backend::allocate_buffer(c.data.size());
+  cudaStream_t stream;
+  ASSERT_EQ(cudaSuccess, cudaStreamCreate(&stream));
+  {
+    auto wh = cuda_buffer_backend::from_output_buffer(on_gpu->data, stream);
+    ASSERT_EQ(cudaSuccess, cudaMemcpyAsync(wh.get_ptr(), c.data.data(), c.data.size(),
+      cudaMemcpyHostToDevice, stream));
+  }
+  auto on_cpu = std::make_shared<PointCloud2>(c.meta);
+  on_cpu->data = rosidl::Buffer<uint8_t>(std::vector<uint8_t>(c.data));
+
+  compression::CloudiniGpuOutputEncoder encoder(s);
+  EXPECT_TRUE(encoder.device_input());
+  auto check = [&](const compression::Input & in) {
+      std::vector<uint8_t> payload;
+      std::string format;
+      encoder.encode(in, payload, format);
+      EXPECT_EQ("cloudini", format);
+      CompressedPointCloud2 msg;
+      CloudiniEncoder::fill(c.meta, msg);
+      msg.compressed_data = payload;
+      const Decoded d = decode(msg);
+      EXPECT_EQ("", compare(c, cpu.last_info(), d.lib.data(), d.lib.size(), s.nonfinite_nan));
+      EXPECT_EQ("", same_values(c, d.lib, ref.lib));
+    };
+  {
+    SCOPED_TRACE("a cuda buffer");
+    const compression::Input in{std::shared_ptr<const PointCloud2>(on_gpu)};
+    ASSERT_TRUE(in.stored_in(Storage::kCuda));
+    EXPECT_FALSE(in.stored_in(Storage::kCpu));
+    check(in);
+    // Stage 1 ran on the GPU: its output was copied, not the cloud (Input::host_bytes(),
+    // which the CPU encoder would have called, was not).
+    EXPECT_EQ(0.0, in.copy_ms());
+    EXPECT_GT(encoder.copied_to_host(), 0u);
+    EXPECT_LT(encoder.copied_to_host(), in.size());
+  }
+  {
+    SCOPED_TRACE("a cpu buffer");
+    const compression::Input in{std::shared_ptr<const PointCloud2>(on_cpu)};
+    ASSERT_TRUE(in.stored_in(Storage::kCpu));
+    EXPECT_FALSE(in.stored_in(Storage::kCuda));
+    check(in);
+    EXPECT_EQ(0u, encoder.copied_to_host());  // nothing to copy: it was in the CPU
+  }
+  {
+    // And a cuda one again, after the fallback.
+    SCOPED_TRACE("a cuda buffer again");
+    const compression::Input in{std::shared_ptr<const PointCloud2>(on_gpu)};
+    check(in);
+    EXPECT_EQ(0.0, in.copy_ms());
+    EXPECT_GT(encoder.copied_to_host(), 0u);
+  }
+  cudaStreamSynchronize(stream);
+  cudaStreamDestroy(stream);
 }
 
 // ---- The owners of CUDA's objects (compression/cuda_utils.hpp) -------------------------

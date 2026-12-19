@@ -235,7 +235,8 @@ int main() {point_cloud_transport::PointCloudCodec codec; return &codec == nullp
   if(_cloudini_gpu)
     # Skipped at run time without a CUDA device.
     ament_add_gtest(test_cloudini_gpu test/compression/cloudini/test_cloudini_gpu.cpp)
-    target_link_libraries(test_cloudini_gpu ${PROJECT_NAME}-cloudini-gpu)
+    # With the compression library: the encoder as the plugin gives it a cuda_buffer.
+    target_link_libraries(test_cloudini_gpu ${PROJECT_NAME}-compression)
     list(APPEND _cloudini_tests test_cloudini_gpu)
   endif()
   foreach(_test ${_cloudini_tests})
