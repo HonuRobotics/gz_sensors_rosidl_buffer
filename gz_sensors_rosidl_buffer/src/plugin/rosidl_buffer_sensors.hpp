@@ -232,11 +232,30 @@ private:
     }
   };
 
+  /// A sensor's name, its own while the sensor lives: no two sensors of the plugin, of
+  /// whatever instance, have one (their topics are named after it). It is not by their
+  /// names in the render scene that two are told, which are never those of another
+  /// (render_name).
+  class NameClaim
+  {
+public:
+    NameClaim() = default;
+    NameClaim(const NameClaim &) = delete;
+    NameClaim & operator=(const NameClaim &) = delete;
+    ~NameClaim();
+    /// Takes `name`; throws if a sensor that lives has it.
+    void take(const std::string & name);
+
+private:
+    std::string name_;  // empty: none taken
+  };
+
   /// A sensor made: its render objects (those of its kind; the others are null), its
   /// outputs and other publishers, and its latest frame.
   struct Sensor
   {
     Config cfg;
+    NameClaim name;  // cfg.name, from setup() until the sensor is destroyed
     // The period (slot_of) of its latest frame; none yet, or since a reset.
     int64_t slot = std::numeric_limits<int64_t>::min();
     gz::rendering::CameraPtr camera;
@@ -283,11 +302,15 @@ private:
   /// for it (a model spawned later, or not in the scene yet).
   void add_pending();
 
-  /// A name for a render sensor, which the scene must not have: throws if it does (two
-  /// sensors with the same name, also of two instances of the plugin). The scene is not
-  /// asked for a second one: gz-rendering's ogre2 sensors crash (in Ogre's destroyCamera,
-  /// from their own failed initialization) instead of failing.
-  std::string unused(std::string name) const;
+  /// A name in the render scene for an object of the sensor `sensor` (its name, with what
+  /// tells its objects apart if it has several): one that is never used twice in the
+  /// process. gz-rendering's ogre2 sensors leave things named after them when they are
+  /// destroyed (a bounding box or segmentation camera, the compositor node definition of
+  /// its workspace; a wide angle camera, its Ogre camera), and a second one of the name
+  /// fails or, in the scene's PreRender, throws what nothing catches: a model spawned
+  /// again would end the server. Nor does the scene take two sensors of a name (they
+  /// crash in Ogre's destroyCamera, from their own failed initialization).
+  static std::string render_name(const std::string & sensor);
 
   /// A render object the scene was asked for; throws if the scene did not make it (the
   /// render engine has no such sensor: the plugin needs ogre2).
@@ -345,7 +368,7 @@ private:
   static geometry_msgs::msg::TransformStamped transform(const Config & c);
 
   /// A segmentation camera of `c` under `parent`, for the colored map or (not `colored`)
-  /// the labels map; throws as unused and made.
+  /// the labels map, named `name` in the scene; throws as made.
   gz::rendering::SegmentationCameraPtr segmentation_camera(
     const std::string & name, const Config & c, bool colored,
     const gz::rendering::VisualPtr & parent);

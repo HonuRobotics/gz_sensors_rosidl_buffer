@@ -169,6 +169,7 @@ if(BUILD_TESTING)
   endfunction()
   add_sensors_test(test_sensor_setup)
   add_sensors_test(test_sensor_removal)
+  add_sensors_test(test_sensor_respawn)
   add_sensors_test(test_node_and_qos)
   add_sensors_test(test_default_qos)
   # The worker pool alone, with encoders and sinks of the test: threads and lifetimes.

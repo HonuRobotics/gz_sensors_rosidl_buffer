@@ -25,11 +25,16 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <typeinfo>
 #include <utility>
 #include <vector>
+
+#include <Compositor/OgreCompositorManager2.h>  // NOLINT(build/include_order): no C header
+#include <OgreRectangle2D.h>
+#include <OgreRoot.h>
 
 #include <gz/common/Console.hh>
 #include <gz/math/Helpers.hh>
@@ -182,13 +187,46 @@ void RosidlBufferSensors::add_pending()
   }
 }
 
-std::string RosidlBufferSensors::unused(std::string name) const
+namespace
 {
-  if (scene_->HasSensorName(name)) {
-    throw std::runtime_error("the render scene already has a sensor named " + name +
+
+/// The names of the sensors that live (NameClaim), of every instance.
+struct Names
+{
+  std::mutex mutex;
+  std::set<std::string> taken;
+};
+
+Names & names()
+{
+  static auto * all = new Names();  // not destroyed: sensors may outlive the statics
+  return *all;
+}
+
+}  // namespace
+
+void RosidlBufferSensors::NameClaim::take(const std::string & name)
+{
+  std::lock_guard<std::mutex> lock(names().mutex);
+  if (!names().taken.insert(name).second) {
+    throw std::runtime_error("the plugin already has a sensor named " + name +
             ": two sensors with the same name?");
   }
-  return name;
+  name_ = name;
+}
+
+RosidlBufferSensors::NameClaim::~NameClaim()
+{
+  if (!name_.empty()) {
+    std::lock_guard<std::mutex> lock(names().mutex);
+    names().taken.erase(name_);
+  }
+}
+
+std::string RosidlBufferSensors::render_name(const std::string & sensor)
+{
+  static std::atomic<uint64_t> made{0};
+  return "rosidl_buffer#" + std::to_string(made++) + "_" + sensor;
 }
 
 bool RosidlBufferSensors::setup(const Config & c)
@@ -202,10 +240,11 @@ bool RosidlBufferSensors::setup(const Config & c)
     if (!c.parent.empty()) {
       s->link = parent;
     }
+    s->name.take(c.name);
     Sensor * sp = s.get();
     const rclcpp::QoS qos = ros_qos(c.qos);
     if (c.type == SensorType::kCamera) {
-      s->camera = made(scene_->CreateCamera(unused("rosidl_buffer_" + c.name)), "camera");
+      s->camera = made(scene_->CreateCamera(render_name(c.name)), "camera");
       set_camera(*s->camera, c);
       add_noise_pass(s->camera, c);
       parent->AddChild(s->camera);
@@ -213,18 +252,7 @@ bool RosidlBufferSensors::setup(const Config & c)
     } else if (c.type == SensorType::kBoundingBoxCamera) {
       // As gz-sensors' BoundingBoxCameraSensor: a bounding box camera for the boxes
       // and a camera, at the same pose, for the image they are drawn on.
-      // The sensor's name in the scene is its image camera's, below. The bounding box
-      // camera has one that is never used again in the process: gz-rendering's
-      // Ogre2BoundingBoxCamera leaves the compositor node definition of its workspace
-      // (named after a hash of the camera's name) when it is destroyed, and a second
-      // camera of that name makes Ogre throw in the scene's PreRender, which nothing
-      // catches: a model spawned again would end the server. It does not start as the
-      // name of a sensor in the scene does ("rosidl_buffer_"), so it is that of no
-      // sensor, whatever a sensor is called.
-      static std::atomic<uint64_t> made_so_far{0};
-      const std::string base = unused("rosidl_buffer_" + c.name);
-      s->boxes_camera = made(scene_->CreateBoundingBoxCamera(
-            unused("rosidl_buffer#boxes" + std::to_string(made_so_far++) + "_" + c.name)),
+      s->boxes_camera = made(scene_->CreateBoundingBoxCamera(render_name(c.name + "_boxes")),
           "bounding box camera");
       set_camera(*s->boxes_camera, c);
       s->boxes_camera->SetBoundingBoxType(c.box_type);
@@ -232,7 +260,7 @@ bool RosidlBufferSensors::setup(const Config & c)
       // Its PostRender computes the boxes only for a subscriber.
       s->c1 = s->boxes_camera->ConnectNewBoundingBoxes(
         [sp](const std::vector<gz::rendering::BoundingBox> & boxes) {sp->boxes = boxes;});
-      s->camera = made(scene_->CreateCamera(base), "camera");
+      s->camera = made(scene_->CreateCamera(render_name(c.name)), "camera");
       set_camera(*s->camera, c);
       parent->AddChild(s->camera);
       s->outputs.push_back(image_output(Kind::kRgbBoxesFromCamera, c, c.image_topic,
@@ -246,7 +274,7 @@ bool RosidlBufferSensors::setup(const Config & c)
     } else if (c.type == SensorType::kRgbdCamera || c.type == SensorType::kDepthCamera) {
       // As gz-sensors' RgbdCameraSensor and DepthCameraSensor: one depth camera gives
       // both images of the first, the depth image of the second.
-      s->depth = made(scene_->CreateDepthCamera(unused("rosidl_buffer_" + c.name)),
+      s->depth = made(scene_->CreateDepthCamera(render_name(c.name)),
           "depth camera");
       set_view(*s->depth, c);
       s->depth->SetAntiAliasing(c.anti_aliasing);
@@ -292,7 +320,7 @@ bool RosidlBufferSensors::setup(const Config & c)
       // As gz-sensors' WideAngleCameraSensor: six faces of a cube map, then one pass
       // that projects them through the lens into a 2D texture, laid out as a
       // camera's (RGBA8 sRGB, the stored bytes are the image).
-      s->wide = made(scene_->CreateWideAngleCamera(unused("rosidl_buffer_" + c.name)),
+      s->wide = made(scene_->CreateWideAngleCamera(render_name(c.name)),
           "wide angle camera");
       set_view(*s->wide, c);
       gz::rendering::CameraLens lens;
@@ -315,7 +343,7 @@ bool RosidlBufferSensors::setup(const Config & c)
       s->outputs.push_back(image_output(Kind::kRgbFromCamera, c, c.topic, "rgb8"));
     } else if (c.type == SensorType::kThermalCamera) {
       // As gz-sensors' ThermalCameraSensor.
-      s->thermal = made(scene_->CreateThermalCamera(unused("rosidl_buffer_" + c.name)),
+      s->thermal = made(scene_->CreateThermalCamera(render_name(c.name)),
           "thermal camera");
       set_view(*s->thermal, c);
       s->thermal->SetImageFormat(c.eight_bit ? gz::rendering::PF_L8 : gz::rendering::PF_L16);
@@ -339,7 +367,7 @@ bool RosidlBufferSensors::setup(const Config & c)
       // As gz-sensors' SegmentationCameraSensor: a colored map, and the labels map that
       // gz-rendering computes from its CPU readback (the colors of the items, to their
       // labels).
-      s->segmentation = segmentation_camera("rosidl_buffer_" + c.name, c, true, parent);
+      s->segmentation = segmentation_camera(render_name(c.name), c, true, parent);
       s->c1 = s->segmentation->ConnectNewSegmentationFrame(
         [sp](const uint8_t * d, unsigned int, unsigned int, unsigned int, const std::string &) {
           sp->colored_frame = d;
@@ -352,13 +380,12 @@ bool RosidlBufferSensors::setup(const Config & c)
       if (mode_ == Mode::kGpu) {
         // No texture has the labels map: a second camera renders the same view in label
         // colors (a draw in flat colors, without lights), which the GPU converts.
-        s->labels = segmentation_camera("rosidl_buffer_" + c.name + "_labels", c, false,
-          parent);
+        s->labels = segmentation_camera(render_name(c.name + "_labels"), c, false, parent);
         s->outputs.back().source_texture = s->labels->Name() + "_segmentation";
       }
     } else {
       // As gz-sensors' GpuLidarSensor.
-      s->rays = made(scene_->CreateGpuRays(unused("rosidl_buffer_" + c.name)), "GPU lidar");
+      s->rays = made(scene_->CreateGpuRays(render_name(c.name)), "GPU lidar");
       s->rays->SetNearClipPlane(c.near);
       s->rays->SetFarClipPlane(c.far);
       s->rays->SetClamp(false);
@@ -653,6 +680,18 @@ void RosidlBufferSensors::destroy(std::unique_ptr<Sensor> s, GlPacker & packer)
   // The render objects' events call into the Sensor: not after this.
   s->c1.reset();
   s->c2.reset();
+  // Ogre's compositor draws every full screen pass with one triangle (or quad), which
+  // stays linked to the material of the last pass drawn. gz-rendering's depth and thermal
+  // cameras destroy their materials with themselves: if that last pass was theirs, the
+  // triangle is left with a material that is gone, and the next full screen pass of any
+  // sensor (Gazebo's own too) crashes or throws in Ogre (HlmsDatablock: "mHlmsGlobalIndex
+  // out of date"). So it is unlinked first; every pass links its own material before it
+  // draws.
+  if (Ogre::Root * root = Ogre::Root::getSingletonPtr()) {
+    Ogre::CompositorManager2 * compositor = root->getCompositorManager2();
+    compositor->getSharedFullscreenTriangle()->_setNullDatablock();
+    compositor->getSharedFullscreenQuad()->_setNullDatablock();
+  }
   Remains remains;
   const std::vector<gz::rendering::SensorPtr> objects = {s->camera, s->depth, s->wide,
     s->rays, s->thermal, s->segmentation, s->labels, s->boxes_camera};
@@ -692,7 +731,7 @@ gz::rendering::SegmentationCameraPtr RosidlBufferSensors::segmentation_camera(
   const std::string & name, const Config & c, bool colored,
   const gz::rendering::VisualPtr & parent)
 {
-  auto cam = made(scene_->CreateSegmentationCamera(unused(name)), "segmentation camera");
+  auto cam = made(scene_->CreateSegmentationCamera(name), "segmentation camera");
   cam->SetSegmentationType(c.panoptic ? gz::rendering::SegmentationType::ST_PANOPTIC :
     gz::rendering::SegmentationType::ST_SEMANTIC);
   cam->EnableColoredMap(colored);
