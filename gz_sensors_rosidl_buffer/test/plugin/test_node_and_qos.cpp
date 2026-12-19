@@ -26,6 +26,7 @@
 #include "plugin/sensors_test_utils.hpp"
 #include "sensor_msgs/msg/image.hpp"
 
+using gz_sensors_rosidl_buffer_test::kSize;
 using gz_sensors_rosidl_buffer_test::reliability_of;
 using gz_sensors_rosidl_buffer_test::Simulation;
 using gz_sensors_rosidl_buffer_test::world;
@@ -34,8 +35,6 @@ using Reliability = rclcpp::ReliabilityPolicy;
 
 namespace
 {
-
-const char * kSize = "<width>64</width><height>48</height>";
 
 class NodeAndQos : public ::testing::Test
 {

@@ -26,14 +26,33 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include <gz/sim/Server.hh>
 #include <gz/sim/ServerConfig.hh>
 
 #include "rclcpp/rclcpp.hpp"
+#include "sensor_msgs/msg/image.hpp"
 
 namespace gz_sensors_rosidl_buffer_test
 {
+
+/// The size of the tests' images, as elements of a sensor.
+inline const char * const kSize = "<width>64</width><height>48</height>";
+
+/// The messages of an image topic: how many, and the latest.
+struct Listener
+{
+  Listener(rclcpp::Node & node, const std::string & topic)
+  : sub(node.create_subscription<sensor_msgs::msg::Image>(
+        topic, 3, [this](sensor_msgs::msg::Image::ConstSharedPtr msg) {
+          image = std::move(msg);
+          ++count;
+        })) {}
+  sensor_msgs::msg::Image::ConstSharedPtr image;
+  int count = 0;
+  rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub;
+};
 
 /// A world with a lit box in front of the origin, the Sensors system and the plugin with
 /// `plugin_elements` (the sensors, and anything else of its <plugin>) in the cpu mode.

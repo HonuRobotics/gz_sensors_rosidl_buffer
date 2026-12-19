@@ -198,6 +198,11 @@ bool panoptic_of(std::string seg, bool & panoptic)
   return seg == "semantic" || seg == "panoptic" || seg == "instance";
 }
 
+int default_anti_aliasing(SensorType type)
+{
+  return type == SensorType::kCamera ? 4 : type == SensorType::kBoundingBoxCamera ? 0 : 2;
+}
+
 double ambient_range_of(const Config & c, double gradient)
 {
   const double vfov = 2.0 * std::atan(std::tan(c.hfov / 2.0) * c.height / c.width);

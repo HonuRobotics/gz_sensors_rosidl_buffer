@@ -248,14 +248,8 @@ bool RosidlBufferSensors::setup(const Config & c)
       // both images of the first, the depth image of the second.
       s->depth = made(scene_->CreateDepthCamera(unused("rosidl_buffer_" + c.name)),
           "depth camera");
-      s->depth->SetImageWidth(c.width);
-      s->depth->SetImageHeight(c.height);
-      s->depth->SetNearClipPlane(c.near);
-      s->depth->SetFarClipPlane(c.far);
-      s->depth->SetLocalPose(c.pose);
+      set_view(*s->depth, c);
       s->depth->SetAntiAliasing(c.anti_aliasing);
-      s->depth->SetAspectRatio(static_cast<double>(c.width) / c.height);
-      s->depth->SetHFOV(c.hfov);
       s->depth->CreateDepthTexture();
       add_noise_pass(s->depth, c);
       parent->AddChild(s->depth);
@@ -279,13 +273,9 @@ bool RosidlBufferSensors::setup(const Config & c)
         if (c.points) {
           // As RgbdCameraSensor, from the same render: the points the depth camera
           // computed and their colors (the texture of the two images above).
-          Output o;
-          o.kind = Kind::kCloudFromDepth;
-          o.elements = c.width;
-          o.rows = c.height;
-          o.on_demand = true;
-          o.pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(c.points_topic, qos);
-          s->outputs.push_back(o);
+          s->outputs.push_back(
+            cloud_output(Kind::kCloudFromDepth, c.width, c.height, c, c.points_topic));
+          s->outputs.back().on_demand = true;
         }
       } else {
         // Never connected to the RGB point cloud, so its color passes are skipped:
@@ -293,13 +283,9 @@ bool RosidlBufferSensors::setup(const Config & c)
         s->outputs.push_back(image_output(Kind::kDepthFromDepth, c, c.topic, "32FC1"));
         if (c.points) {
           // As DepthCameraSensor: the points, colored with the depth (no color pass).
-          Output o;
-          o.kind = Kind::kCloudFromDepthGray;
-          o.elements = c.width;
-          o.rows = c.height;
-          o.on_demand = true;
-          o.pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(c.points_topic, qos);
-          s->outputs.push_back(o);
+          s->outputs.push_back(
+            cloud_output(Kind::kCloudFromDepthGray, c.width, c.height, c, c.points_topic));
+          s->outputs.back().on_demand = true;
         }
       }
     } else if (c.type == SensorType::kWideAngleCamera) {
@@ -308,17 +294,11 @@ bool RosidlBufferSensors::setup(const Config & c)
       // camera's (RGBA8 sRGB, the stored bytes are the image).
       s->wide = made(scene_->CreateWideAngleCamera(unused("rosidl_buffer_" + c.name)),
           "wide angle camera");
-      s->wide->SetImageWidth(c.width);
-      s->wide->SetImageHeight(c.height);
-      s->wide->SetNearClipPlane(c.near);
-      s->wide->SetFarClipPlane(c.far);
-      s->wide->SetLocalPose(c.pose);
+      set_view(*s->wide, c);
       gz::rendering::CameraLens lens;
       make_lens(c.lens, lens);
       s->wide->SetLens(lens);
       s->wide->SetAntiAliasing(c.anti_aliasing);
-      s->wide->SetAspectRatio(static_cast<double>(c.width) / c.height);
-      s->wide->SetHFOV(c.hfov);
       s->wide->SetImageFormat(gz::rendering::PF_R8G8B8);
       if (!set_env_texture_size(s->wide, static_cast<uint32_t>(c.env_texture_size))) {
         gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": cannot set the cube map "
@@ -337,19 +317,13 @@ bool RosidlBufferSensors::setup(const Config & c)
       // As gz-sensors' ThermalCameraSensor.
       s->thermal = made(scene_->CreateThermalCamera(unused("rosidl_buffer_" + c.name)),
           "thermal camera");
-      s->thermal->SetImageWidth(c.width);
-      s->thermal->SetImageHeight(c.height);
+      set_view(*s->thermal, c);
       s->thermal->SetImageFormat(c.eight_bit ? gz::rendering::PF_L8 : gz::rendering::PF_L16);
-      s->thermal->SetNearClipPlane(c.near);
-      s->thermal->SetFarClipPlane(c.far);
       s->thermal->SetAmbientTemperature(static_cast<float>(c.ambient));
       s->thermal->SetAmbientTemperatureRange(static_cast<float>(c.ambient_range));
       s->thermal->SetMinTemperature(static_cast<float>(c.min_temp));
       s->thermal->SetMaxTemperature(static_cast<float>(c.max_temp));
       s->thermal->SetLinearResolution(static_cast<float>(c.resolution));
-      s->thermal->SetAspectRatio(static_cast<double>(c.width) / c.height);
-      s->thermal->SetHFOV(c.hfov);
-      s->thermal->SetLocalPose(c.pose);
       parent->AddChild(s->thermal);
       s->c1 = s->thermal->ConnectNewThermalFrame(
         [sp](const uint16_t * d, unsigned int w, unsigned int h, unsigned int,
@@ -402,11 +376,9 @@ bool RosidlBufferSensors::setup(const Config & c)
           sp->rays_frame.assign(d, d + static_cast<size_t>(w) * h * ch);
         });
       s->source_texture = s->rays->Name() + "_second_pass";
-      Output o;
-      o.kind = Kind::kCloudFromRays;
-      o.elements = static_cast<int>(s->rays->RangeCount());
-      o.rows = static_cast<int>(s->rays->VerticalRangeCount());
-      o.pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(c.topic, qos);
+      const Output o = cloud_output(Kind::kCloudFromRays,
+          static_cast<int>(s->rays->RangeCount()),
+          static_cast<int>(s->rays->VerticalRangeCount()), c, c.topic);
       s->outputs.push_back(o);
       const float hstep = o.elements > 1 ?
         static_cast<float>((c.max_angle - c.min_angle) / (o.elements - 1)) : 0.f;
@@ -564,9 +536,7 @@ void RosidlBufferSensors::attach_compression(Sensor & s, Output & o)
   std::unique_ptr<compression::Sink> sink;
   std::string why_not, note;
   const rclcpp::QoS qos = ros_qos(s.cfg.qos);
-  if (o.kind == Kind::kCloudFromRays || o.kind == Kind::kCloudFromDepth ||
-    o.kind == Kind::kCloudFromDepthGray)
-  {
+  if (is_cloud(o.kind)) {
     // cloudini with stage 1 on the GPU when the cloud is a cuda_buffer (gpu mode, cuda
     // storage) and the encoder is auto or gpu; else on the CPU (in the gpu mode, from a
     // copy made in the worker thread).
@@ -727,13 +697,7 @@ gz::rendering::SegmentationCameraPtr RosidlBufferSensors::segmentation_camera(
   cam->SetSegmentationType(c.panoptic ? gz::rendering::SegmentationType::ST_PANOPTIC :
     gz::rendering::SegmentationType::ST_SEMANTIC);
   cam->EnableColoredMap(colored);
-  cam->SetImageWidth(c.width);
-  cam->SetImageHeight(c.height);
-  cam->SetNearClipPlane(c.near);
-  cam->SetFarClipPlane(c.far);
-  cam->SetAspectRatio(static_cast<double>(c.width) / c.height);
-  cam->SetHFOV(c.hfov);
-  cam->SetLocalPose(c.pose);
+  set_view(*cam, c);
   parent->AddChild(cam);
   return cam;
 }
@@ -759,17 +723,22 @@ void RosidlBufferSensors::add_noise_pass(const gz::rendering::CameraPtr & camera
         << c.noise_mean << ", stddev " << c.noise_stddev << "\n";
 }
 
-void RosidlBufferSensors::set_camera(gz::rendering::Camera & camera, const Config & c)
+void RosidlBufferSensors::set_view(gz::rendering::Camera & camera, const Config & c)
 {
   camera.SetImageWidth(c.width);
   camera.SetImageHeight(c.height);
-  camera.SetImageFormat(gz::rendering::PF_R8G8B8);
-  camera.SetAspectRatio(static_cast<double>(c.width) / c.height);
-  camera.SetHFOV(c.hfov);
   camera.SetNearClipPlane(c.near);
   camera.SetFarClipPlane(c.far);
-  camera.SetAntiAliasing(c.anti_aliasing);
+  camera.SetAspectRatio(static_cast<double>(c.width) / c.height);
+  camera.SetHFOV(c.hfov);
   camera.SetLocalPose(c.pose);
+}
+
+void RosidlBufferSensors::set_camera(gz::rendering::Camera & camera, const Config & c)
+{
+  set_view(camera, c);
+  camera.SetImageFormat(gz::rendering::PF_R8G8B8);
+  camera.SetAntiAliasing(c.anti_aliasing);
 }
 
 RosidlBufferSensors::Output RosidlBufferSensors::image_output(
@@ -782,6 +751,17 @@ RosidlBufferSensors::Output RosidlBufferSensors::image_output(
   o.rows = c.height;
   o.encoding = encoding;
   o.pub = node_->create_publisher<sensor_msgs::msg::Image>(topic, ros_qos(c.qos));
+  return o;
+}
+
+RosidlBufferSensors::Output RosidlBufferSensors::cloud_output(
+  Kind kind, int elements, int rows, const Config & c, const std::string & topic)
+{
+  Output o;
+  o.kind = kind;
+  o.elements = elements;
+  o.rows = rows;
+  o.pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(topic, ros_qos(c.qos));
   return o;
 }
 

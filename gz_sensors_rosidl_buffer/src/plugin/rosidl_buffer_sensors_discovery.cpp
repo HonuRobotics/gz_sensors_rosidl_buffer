@@ -65,7 +65,28 @@ const char * sdf_topic_suffix(SensorType type)
   return "";
 }
 
+/// Whether `is` holds for an entity or for one it is in (its link, its model, ...).
+template<typename PredicateT>
+bool self_or_ancestor(
+  const gz::sim::EntityComponentManager & ecm, gz::sim::Entity e, PredicateT is)
+{
+  for (; e != gz::sim::kNullEntity; ) {
+    if (is(e)) {
+      return true;
+    }
+    auto parent = ecm.Component<gz::sim::components::ParentEntity>(e);
+    e = parent ? parent->Data() : gz::sim::kNullEntity;
+  }
+  return false;
+}
+
 }  // namespace
+
+std::string RosidlBufferSensors::scoped_name(
+  const gz::sim::EntityComponentManager & ecm, gz::sim::Entity entity)
+{
+  return gz::sim::removeParentScope(gz::sim::scopedName(entity, ecm, "::", false), "::");
+}
 
 void RosidlBufferSensors::check_thermal_resolution(Config & c)
 {
@@ -80,31 +101,15 @@ void RosidlBufferSensors::check_thermal_resolution(Config & c)
 bool RosidlBufferSensors::in_scope(
   const gz::sim::EntityComponentManager & ecm, gz::sim::Entity e) const
 {
-  if (scope_ == gz::sim::kNullEntity) {
-    return true;
-  }
-  for (; e != gz::sim::kNullEntity; ) {
-    if (e == scope_) {
-      return true;
-    }
-    auto parent = ecm.Component<gz::sim::components::ParentEntity>(e);
-    e = parent ? parent->Data() : gz::sim::kNullEntity;
-  }
-  return false;
+  return scope_ == gz::sim::kNullEntity ||
+         self_or_ancestor(ecm, e, [this](gz::sim::Entity in) {return in == scope_;});
 }
 
 bool RosidlBufferSensors::in_own_model(
   const gz::sim::EntityComponentManager & ecm, gz::sim::Entity e)
 {
   std::lock_guard<std::mutex> lock(models_mutex());
-  for (; e != gz::sim::kNullEntity; ) {
-    if (own_models().count(e)) {
-      return true;
-    }
-    auto parent = ecm.Component<gz::sim::components::ParentEntity>(e);
-    e = parent ? parent->Data() : gz::sim::kNullEntity;
-  }
-  return false;
+  return self_or_ancestor(ecm, e, [](gz::sim::Entity in) {return own_models().count(in) > 0;});
 }
 
 void RosidlBufferSensors::stereo_baselines(
@@ -142,8 +147,8 @@ bool RosidlBufferSensors::sdf_config(
   c.type = type;
   // As gz-sim's RenderUtil names Gazebo's sensor (<model>::<link>::<sensor>, unique) and
   // SceneManager the link's visual (<model>::<link>, with any nested models).
-  c.name = gz::sim::removeParentScope(gz::sim::scopedName(entity, ecm, "::", false), "::");
-  c.parent = gz::sim::removeParentScope(gz::sim::scopedName(link, ecm, "::", false), "::");
+  c.name = scoped_name(ecm, entity);
+  c.parent = scoped_name(ecm, link);
   // In the link, resolved from the SDF pose and its relative_to by gz-sim.
   if (auto pose = ecm.Component<gz::sim::components::Pose>(entity)) {
     c.pose = pose->Data();
@@ -244,7 +249,7 @@ bool RosidlBufferSensors::sdf_config(
   // As the plugin's elements: Gazebo's camera takes <anti_aliasing>, its other sensors
   // their own.
   c.anti_aliasing = type == SensorType::kCamera ? static_cast<int>(cam->AntiAliasingValue()) :
-    type == SensorType::kBoundingBoxCamera ? 0 : 2;
+    default_anti_aliasing(type);
   if (cam->Element()) {
     configure_noise(*cam->Element(), c);
     // <intrinsics> and <projection> (the projection, and CameraInfo); a wide angle

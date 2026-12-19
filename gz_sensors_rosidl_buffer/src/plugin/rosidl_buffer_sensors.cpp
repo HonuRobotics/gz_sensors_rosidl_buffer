@@ -450,8 +450,7 @@ void RosidlBufferSensors::Configure(
   std::string node_name = "gz_sensors_rosidl_buffer";
   if (ecm.Component<gz::sim::components::Model>(entity)) {
     scope_ = entity;
-    scope_name_ = gz::sim::removeParentScope(
-      gz::sim::scopedName(entity, ecm, "::", false), "::");
+    scope_name_ = scoped_name(ecm, entity);
     node_name += ros_topic("/" + scope_name_);
     std::replace(node_name.begin(), node_name.end(), '/', '_');
   }
@@ -485,11 +484,7 @@ void RosidlBufferSensors::Configure(
       c.hfov = el->Get<double>("horizontal_fov", c.hfov).first;
       c.near = el->Get<double>("near", c.near).first;
       c.far = el->Get<double>("far", c.far).first;
-      // The defaults of Gazebo's sensors: the RGB-D, depth and wide angle sensors' cameras
-      // have 2, the bounding box sensor's camera none.
-      const int aa = c.type == SensorType::kCamera ? 4 : c.type ==
-        SensorType::kBoundingBoxCamera ? 0 : 2;
-      c.anti_aliasing = el->Get<int>("anti_aliasing", aa).first;
+      c.anti_aliasing = el->Get<int>("anti_aliasing", default_anti_aliasing(c.type)).first;
       if (el->HasElement("lens")) {
         c.lens = el->FindElement("lens");
         c.env_texture_size = c.lens->Get<int>("env_texture_size", c.env_texture_size).first;
@@ -688,20 +683,12 @@ bool RosidlBufferSensors::configure_thermal(
   }
   c.eight_bit = format == "L8";
   c.resolution = el.Get<double>("resolution", c.eight_bit ? 3.0 : 0.01).first;
-  if (c.eight_bit && c.resolution < 1.0) {
-    // As ThermalCameraSensor: 255 steps of 0.01 K would span 2.55 K only.
-    gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": an L8 thermal camera needs a "
-           << "resolution of at least 1 K; using 3 (0 to 765 K)\n";
-    c.resolution = 3.0;
-  }
+  check_thermal_resolution(c);
   c.min_temp = el.Get<double>("min_temp", c.min_temp).first;
   c.max_temp = el.Get<double>("max_temp", c.max_temp).first;
   c.ambient = el.Get<double>("ambient_temperature", ambient).first;
-  // As Gazebo's Sensors system: the atmosphere's gradient over the height the
-  // camera sees at its far plane.
-  const double vfov = 2.0 * std::atan(std::tan(c.hfov / 2.0) * c.height / c.width);
   c.ambient_range = el.Get<double>("ambient_temperature_range",
-      std::fabs(gradient * std::tan(vfov / 2.0) * c.far * 2.0)).first;
+      ambient_range_of(c, gradient)).first;
   return true;
 }
 
