@@ -933,8 +933,10 @@ Sources include each other relative to `src/` (`#include "compression/compressio
   the storage needs for an output of that sensor could not be made (its texture, its
   buffer, their import or registration) or its conversion failed, with the reason before
   the semicolon. That sensor is destroyed and its topics go; the others keep publishing.
-  A lidar of more than 5461 samples is one: its row of 24-byte points does not fit an
-  OpenGL texture of 32768 texels. It is not tried again until its model is spawned again.
+  A lidar of more than `GL_MAX_TEXTURE_SIZE / 6` samples is one: its row of 24-byte points
+  (6 texels each) does not fit an OpenGL texture of that GPU, whose limit is 32768 texels
+  (5461 samples) on today's NVIDIA GPUs and can be 16384 (2730 samples) on others. It is
+  not tried again until its model is spawned again.
 - **`storage '...' is not available for the gpu mode`** (nothing is published, RViz shows
   no images): this build has no such storage (the message lists the ones it has). Most
   often the plugin was built before the storage: set `GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA=1`
