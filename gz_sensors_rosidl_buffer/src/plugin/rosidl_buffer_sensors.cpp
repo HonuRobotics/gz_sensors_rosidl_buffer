@@ -1904,6 +1904,7 @@ private:
     }
     s.reset();
     if (!remains.objects.empty()) {
+      // Never emptied nor deleted, on purpose (see Remains): one entry per sensor destroyed.
       static auto * destroyed = new std::vector<Remains>();
       destroyed->push_back(std::move(remains));
     }
@@ -2821,7 +2822,9 @@ private:
   /// that is not safe for every kind of sensor (an Ogre2DepthCamera whose initialization
   /// failed crashes there, in Ogre::SceneManager::destroyCamera; an Ogre2WideAngleCamera
   /// destroys its workspaces), nor when: at exit the static objects go after the render
-  /// engine. A few shared pointers per sensor destroyed, not its frames.
+  /// engine. A few shared pointers per sensor destroyed, not its frames: each entry is
+  /// small, but the list of them (see destroy) grows by one per sensor destroyed for the
+  /// life of the process, and is never emptied.
   struct Remains
   {
     std::vector<gz::rendering::SensorPtr> objects;
