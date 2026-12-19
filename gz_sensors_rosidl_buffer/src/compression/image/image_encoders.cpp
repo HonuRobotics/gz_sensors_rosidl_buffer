@@ -242,7 +242,7 @@ std::unique_ptr<Encoder> make_nvjpeg_encoder(int, const std::string &, std::stri
 
 std::unique_ptr<Encoder> make_image_encoder(
   const Settings & settings, const std::string & encoding, bool lossless,
-  const std::string & frames, std::string & why_not, std::string & note, bool & warn)
+  Storage frames, std::string & why_not, std::string & note, bool & warn)
 {
   warn = false;
   auto add_note = [&note](const std::string & n) {
@@ -266,13 +266,13 @@ std::unique_ptr<Encoder> make_image_encoder(
   // JPEG of rgb8 or mono8: nvJPEG when asked (gpu) or when the frames are on an NVIDIA GPU
   // already (auto), so only the JPEG comes back to the CPU.
   const bool gpu_wanted = settings.encoder == "gpu" ||
-    (settings.encoder == "auto" && frames == "cuda");
+    (settings.encoder == "auto" && frames == Storage::kCuda);
   if (gpu_wanted) {
     std::string why;
-    if (frames == "qc") {
+    if (frames == Storage::kQc) {
       why = "nvJPEG does not read qc buffers";
     } else if (auto e = make_nvjpeg_encoder(settings.jpeg_quality, encoding, why)) {
-      if (frames == "cpu") {
+      if (frames == Storage::kCpu) {
         add_note("each frame is uploaded to the GPU first");
       }
       return e;

@@ -35,6 +35,7 @@
 
 #include "compression/compression.hpp"
 #include "rclcpp/qos.hpp"
+#include "storage.hpp"
 
 namespace gz_sensors_rosidl_buffer
 {
@@ -65,26 +66,16 @@ enum class Mode
   kGpu,  ///< Converted on the GPU into accelerator memory (see Storage).
 };
 
-/// <storage>: the memory of the messages. In the gpu mode it must be an accelerator's.
-enum class Storage
-{
-  kCpu,   ///< CPU memory: the cpu mode's (and the element's default).
-  kCuda,  ///< cuda_buffer.
-  kQc,    ///< qc_buffer.
-};
-
 /// The name of a kind of sensor as its element, the logs and the messages spell it
-/// ("rgbd_camera"), of a mode ("cpu", "gpu") and of a storage ("cpu", "cuda", "qc"): the
-/// one place that spells them.
+/// ("rgbd_camera") and of a mode ("cpu", "gpu"): the one place that spells them (a
+/// storage's: storage.hpp).
 const char * to_string(SensorType type);
 const char * to_string(Mode mode);
-const char * to_string(Storage storage);
 
-/// The kind, mode or storage of a name as to_string spells it (case sensitive); false,
-/// and the value left as it was, if there is none.
+/// The kind or mode of a name as to_string spells it (case sensitive); false, and the
+/// value left as it was, if there is none.
 bool sensor_type_of(const std::string & name, SensorType & type);
 bool mode_of(const std::string & name, Mode & mode);
-bool storage_of(const std::string & name, Storage & storage);
 
 /// The QoS of a sensor's publishers (<qos>): its images, clouds, scans, boxes, CameraInfo
 /// and their compressed twins. The history is the last `depth` messages; the rest is

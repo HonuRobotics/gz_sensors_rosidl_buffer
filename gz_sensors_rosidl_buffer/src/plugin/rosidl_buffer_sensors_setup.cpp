@@ -570,8 +570,7 @@ void RosidlBufferSensors::attach_compression(Sensor & s, Output & o)
     bool warn = false;
     encoder = compression::make_image_encoder(set, o.encoding,
         o.kind == Kind::kLabelsFromSegmentation,
-        to_string(mode_ == Mode::kGpu ? storage_ : Storage::kCpu), why_not,
-        note, warn);
+        mode_ == Mode::kGpu ? storage_ : Storage::kCpu, why_not, note, warn);
     if (warn) {
       gzwarn << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": " << raw
              << ": <encoder>gpu</encoder> but " << note << "\n";

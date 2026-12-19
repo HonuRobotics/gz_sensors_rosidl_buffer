@@ -337,23 +337,38 @@ namespace gz_sensors_rosidl_buffer
 namespace
 {
 
-/// The storages this build can write in the gpu mode.
+/// Whether this build can write `storage` in the gpu mode (never the CPU's).
+bool storage_built(Storage storage)
+{
+  switch (storage) {
+    case Storage::kCpu:
+      return false;
+    case Storage::kCuda:
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+      return true;
+#else
+      return false;
+#endif
+    case Storage::kQc:
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER
+      return true;
+#else
+      return false;
+#endif
+  }
+  return false;
+}
+
+/// The storages this build can write in the gpu mode, for the error that names them.
 std::string built_storages()
 {
   std::string out;
-#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
-  out += to_string(Storage::kCuda);
-#endif
-#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER
-  out += (out.empty() ? "" : " ") + std::string(to_string(Storage::kQc));
-#endif
+  for (const Storage s : {Storage::kCuda, Storage::kQc}) {
+    if (storage_built(s)) {
+      out += (out.empty() ? "" : " ") + std::string(to_string(s));
+    }
+  }
   return out;
-}
-
-/// Whether a <storage>, as written, is one of them.
-bool storage_built(const std::string & storage)
-{
-  return (" " + built_storages() + " ").find(" " + storage + " ") != std::string::npos;
 }
 
 }  // namespace
@@ -438,8 +453,8 @@ void RosidlBufferSensors::Configure(
   }
   // A name that is no storage is refused in the gpu mode alone (no build has it): the
   // cpu mode does not look at it.
-  storage_of(storage_name_, storage_);
-  if (mode_ == Mode::kGpu && !storage_built(storage_name_)) {
+  const bool storage_known = storage_of(storage_name_, storage_);
+  if (mode_ == Mode::kGpu && !(storage_known && storage_built(storage_))) {
     gzerr << "[gz_sensors_rosidl_buffer] storage '" << storage_name_
           << "' is not available for "
           << "the gpu mode: this build has [" << built_storages() << "]\n";

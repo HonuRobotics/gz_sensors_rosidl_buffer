@@ -96,6 +96,7 @@
 #include "sensor_msgs/msg/compressed_image.hpp"
 #include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
+#include "storage.hpp"
 
 namespace gz_sensors_rosidl_buffer
 {
@@ -165,8 +166,11 @@ public:
   /// The header and the data of the message there is (not of a default constructed one).
   const std_msgs::msg::Header & header() const;
   const rosidl::Buffer<uint8_t> & data() const;
-  /// "cpu", "cuda", "qc": where data() is.
+  /// The type of data()'s backend, for the logs: the name of a storage ("cpu", "cuda",
+  /// "qc").
   std::string backend() const;
+  /// Whether data() is in `storage`.
+  bool stored_in(Storage storage) const;
   /// The bytes of data() in CPU memory: data().data() for a cpu buffer, else a copy made
   /// once, on the first call, in the calling thread (the worker's): for cuda, in that
   /// thread's pinned staging buffer, valid until the thread copies its next frame (that is,

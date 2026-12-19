@@ -60,19 +60,6 @@ const char * to_string(Mode mode)
   return "";
 }
 
-const char * to_string(Storage storage)
-{
-  switch (storage) {
-    case Storage::kCpu:
-      return "cpu";
-    case Storage::kCuda:
-      return "cuda";
-    case Storage::kQc:
-      return "qc";
-  }
-  return "";
-}
-
 bool sensor_type_of(const std::string & name, SensorType & type)
 {
   for (const SensorType t : kSensorTypes) {
@@ -89,17 +76,6 @@ bool mode_of(const std::string & name, Mode & mode)
   for (const Mode m : {Mode::kCpu, Mode::kGpu}) {
     if (name == to_string(m)) {
       mode = m;
-      return true;
-    }
-  }
-  return false;
-}
-
-bool storage_of(const std::string & name, Storage & storage)
-{
-  for (const Storage s : {Storage::kCpu, Storage::kCuda, Storage::kQc}) {
-    if (name == to_string(s)) {
-      storage = s;
       return true;
     }
   }

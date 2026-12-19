@@ -76,8 +76,8 @@ void CloudiniGpuOutputEncoder::encode(
   }
   format = "cloudini";
   std::string why;
-  const std::string backend = in.backend();
-  if (backend == "cuda" && CloudiniGpuEncoder::supports(c, &why)) {
+  const bool cuda = in.stored_in(Storage::kCuda);
+  if (cuda && CloudiniGpuEncoder::supports(c, &why)) {
     {
       // Waits (on the GPU) for the producer; records the read when released.
       auto rh = cuda_buffer_backend::from_input_buffer(in.data(), gpu_.stream());
@@ -89,11 +89,11 @@ void CloudiniGpuOutputEncoder::encode(
   if (!logged_fallback_) {
     logged_fallback_ = true;
     gzmsg << "[gz_sensors_rosidl_buffer] cloudini: "
-          << (backend != "cuda" ? "a " + backend + " buffer" : why)
+          << (!cuda ? "a " + in.backend() + " buffer" : why)
           << ": encoded on the CPU (logged once)\n";
   }
   cpu_.encode(c, in.host_bytes(), out);
-  copied_ = backend == "cpu" ? 0 : in.size();
+  copied_ = in.stored_in(Storage::kCpu) ? 0 : in.size();
 }
 #endif
 
