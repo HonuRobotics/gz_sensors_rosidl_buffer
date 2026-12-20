@@ -183,6 +183,11 @@ void RosidlBufferSensors::on_render()
         noise_hash(static_cast<uint32_t>(i) + 0x9e3779b9u);
       const auto t0 = Clock::now();
       render(*s);
+      if (s->intrinsics_pending) {
+        // Rendered once: its camera now has the projection it renders with.
+        camera_intrinsics(*s);
+        s->intrinsics_pending = false;
+      }
       const auto t1 = Clock::now();
       try {
         for (auto & o : s->outputs) {
