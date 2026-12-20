@@ -287,9 +287,10 @@
 // these sensors render in its events::Render callback (render thread, after Gazebo's
 // sensors, inside the frame's scene PreRender/PostRender). A subscriber of that event
 // makes the Sensors system update the scene at every simulation step, unless
-//   - gz-sim has events::OnDemandRenderConnections (gz-sim pull request 4405;
-//     GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER, found by CMake): the plugin then
-//     asks for the frames it needs with ForceRender, at the steps where some sensor's
+//   - gz-sim has events::OnDemandRender (gz-sim pull request 4405;
+//     GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER, found by CMake), emitted at the
+//     same place as events::Render: the plugin then renders in that one instead and asks
+//     for the frames it needs with ForceRender, at the steps where some sensor's
 //     period starts (camera 30 Hz and lidar 10 Hz: 30 frames per sim second); or
 //   - the Sensors system is told how often to emit the event (<render_event_rate>,
 //     where Gazebo has it): set it to the highest sensor rate.
@@ -381,9 +382,6 @@ RosidlBufferSensors::~RosidlBufferSensors()
     std::lock_guard<std::mutex> lock(guard_->mutex);
     guard_->self = nullptr;
   }
-#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
-  on_demand_connection_.reset();
-#endif
   render_connection_.reset();
   // The ROS side goes before the process exits: rclcpp's global context would else
   // shut ROS down from exit(), and the rosidl::Buffer backends' libraries be unloaded
@@ -576,17 +574,17 @@ void RosidlBufferSensors::Configure(
     .append_parameter_override("start_type_description_service", false));
   events_ = &events;
   guard_->self = this;
-  render_connection_ = events.Connect<gz::sim::events::Render>(
-    [guard = guard_]() {
+  auto render = [guard = guard_]() {
       std::lock_guard<std::mutex> lock(guard->mutex);
       if (guard->self) {
         guard->self->on_render();
       }
-    });
+    };
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
-  // That one connection only needs the frames PreUpdate asks for.
-  on_demand_connection_ = events.Connect<gz::sim::events::OnDemandRenderConnections>(
-    [](unsigned int & count) {++count;});
+  // Only the frames PreUpdate asks for (and those others render).
+  render_connection_ = events.Connect<gz::sim::events::OnDemandRender>(render);
+#else
+  render_connection_ = events.Connect<gz::sim::events::Render>(render);
 #endif
   // The Sensors system starts rendering only once the world has a rendering
   // sensor; these are not Gazebo sensors, so ask for it (Sensors must come before
