@@ -208,13 +208,9 @@ const std::vector<std::string> & info_topics()
   return t;
 }
 
-/// The one-row lidar (the LaserScan's) in the gpu mode with qc storage: its dma-buf is not
-/// imported into GL on the IQ-9075 (issue 14) and the sensor stops (the others go on).
-bool one_row_lidar_stops() {return testing_gpu() && test_storage() == "qc";}
-bool expected_to_publish(const std::string & topic)
-{
-  return !(one_row_lidar_stops() && topic.rfind("/laser/", 0) == 0);
-}
+/// In the gpu mode with qc storage the one-row lidar's dma-buf is not imported into GL on
+/// the IQ-9075 (issue 14): it is converted into a texture and copied into the buffer.
+bool one_row_lidar_copied() {return testing_gpu() && test_storage() == "qc";}
 
 int64_t ns(const builtin_interfaces::msg::Time & t)
 {
@@ -276,9 +272,6 @@ public:
   {
     std::lock_guard<std::mutex> lock(mutex_);
     for (const auto & topic : all_topics()) {
-      if (!expected_to_publish(topic)) {
-        continue;
-      }
       auto it = messages_.find(topic);
       if (it == messages_.end() || it->second.empty() || it->second.rbegin()->first < until) {
         return false;
@@ -553,12 +546,16 @@ TEST_F(SensorOutputs, EveryOutputPublishesInTheModeAndStorageAsked)
   EXPECT_NE(std::string::npos, said.front().find("mode " + test_mode() + ", storage " +
     test_storage())) << said.front();
   const auto stopped = console_->lines_with("the sensor stops");
-  if (one_row_lidar_stops()) {
-    ASSERT_EQ(1u, stopped.size());
-    EXPECT_NE(std::string::npos, stopped.front().find("laser:")) << stopped.front();
-    EXPECT_EQ(0u, sim_->node().count_publishers("/laser/points"));
+  EXPECT_TRUE(stopped.empty()) << stopped.front();
+  // With qc storage, where its dma-buf is not imported into GL, the one-row lidar's points
+  // are copied into the buffer (its messages are checked as the others').
+  const auto copied = console_->lines_with("converted into a texture and copied");
+  if (one_row_lidar_copied()) {
+    for (const auto & line : copied) {
+      EXPECT_NE(std::string::npos, line.find("laser kind 3")) << line;
+    }
   } else {
-    EXPECT_TRUE(stopped.empty()) << stopped.front();
+    EXPECT_TRUE(copied.empty()) << copied.front();
   }
 }
 
@@ -586,6 +583,33 @@ TEST_F(SensorOutputs, TheImagesHaveTheirLayoutFrameAndStamps)
     for (size_t i = 2; i < stamps.size(); ++i) {
       const int64_t period = stamps[i] - stamps[i - 1];
       EXPECT_TRUE(period == 33000000 || period == 34000000) << period << " ns";
+    }
+  }
+}
+
+TEST_F(SensorOutputs, TheCameraInfoIsThatOfTheCamera)
+{
+  ASSERT_TRUE(reached_);
+  for (const auto & topic : info_topics()) {
+    SCOPED_TRACE(topic);
+    const auto info = recorder_->latest<CameraInfo>(topic);
+    ASSERT_TRUE(info);
+    const std::string name = topic.substr(1, topic.find('/', 1) - 1);
+    EXPECT_EQ(name, info->header.frame_id);
+    if (name == "wide") {
+      continue;  // its K is its lens's (README); the others are pinhole
+    }
+    const double w = info->width, fx = w / 2.0 / std::tan(kHfov / 2.0);
+    EXPECT_NEAR(fx, info->k[0], 1e-3 * fx);
+    EXPECT_NEAR(fx, info->k[4], 1e-3 * fx);
+    EXPECT_NEAR(w / 2.0, info->k[2], 0.5);
+    EXPECT_NEAR(info->height / 2.0, info->k[5], 0.5);
+    EXPECT_DOUBLE_EQ(1.0, info->k[8]);
+    EXPECT_DOUBLE_EQ(info->k[0], info->p[0]);
+    EXPECT_DOUBLE_EQ(info->k[2], info->p[2]);
+    EXPECT_EQ("plumb_bob", info->distortion_model);
+    for (const double d : info->d) {
+      EXPECT_EQ(0.0, d);
     }
   }
 }
@@ -635,9 +659,6 @@ TEST_F(SensorOutputs, ThePointCloudsHaveTheirFieldsAndTheBox)
   ASSERT_TRUE(reached_);
   for (const auto & topic : cloud_topics()) {
     SCOPED_TRACE(topic);
-    if (!expected_to_publish(topic)) {
-      continue;  // checked to have stopped above
-    }
     const auto cloud = recorder_->latest<PointCloud2>(topic);
     ASSERT_TRUE(cloud);
     const bool lidar = topic == "/lidar/points" || topic == "/laser/points";
@@ -676,10 +697,6 @@ TEST_F(SensorOutputs, ThePointCloudsHaveTheirFieldsAndTheBox)
 TEST_F(SensorOutputs, TheLaserScanIsTheMiddleRing)
 {
   ASSERT_TRUE(reached_);
-  if (one_row_lidar_stops()) {
-    EXPECT_EQ(0u, sim_->node().count_publishers("/laser/scan"));
-    return;
-  }
   const auto scan = recorder_->latest<LaserScan>("/laser/scan");
   ASSERT_TRUE(scan);
   EXPECT_EQ("laser", scan->header.frame_id);
@@ -811,9 +828,6 @@ TEST_F(SensorOutputs, TheGpuModeChecksEveryOutputsFirstMessageWithoutADifference
   std::set<std::string> expected = {"cam 0", "rgbd 1", "rgbd 2", "rgbd 4", "depth 2", "depth 9",
     "wide 0", "heat16 5", "heat8 6", "seg 0", "seg 7", "pan 0", "pan 7", "boxes 8",
     "cuboids 8", "lidar 3", "laser 3"};
-  if (one_row_lidar_stops()) {
-    expected.erase("laser 3");
-  }
   // "<name> kind <k>: first message (<storage> storage): <n> of <m> ..." once an output.
   const std::regex line(R"((\w+) kind (\d+): first message \((\w+) storage\): (\d+) of)");
   std::set<std::string> checked;
@@ -852,7 +866,7 @@ TEST_F(SensorOutputs, TheGpuModePublishesTheDataOfTheCpuMode)
     "the cpu mode's run (a child process) failed";
   for (const auto & topic : Recorder::all_topics()) {
     SCOPED_TRACE(topic);
-    if (!expected_to_publish(topic) || topic.find("camera_info") != std::string::npos) {
+    if (topic.find("camera_info") != std::string::npos) {
       continue;  // CameraInfo: from the CPU in both modes, checked above
     }
     size_t compared = 0;
