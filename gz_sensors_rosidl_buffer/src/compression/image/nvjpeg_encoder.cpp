@@ -25,7 +25,17 @@
 //   ~ReadHandle                                -->  records the read event (the frame's
 //                                                   memory is not reused before it)
 //   event, blocking wait (no spinning core)
-//   bitstream length (data = NULL), then the bytes into a pinned buffer, wait, copy out
+//   bitstream length (data = NULL), then the bytes
+//     into device memory (RetrieveBitstreamDevice) -->  the bitstream
+//   cudaMemcpyAsync to a pinned buffer          -->  the copy
+//   event, blocking wait, copy out
+//
+// The bitstream goes through device memory because, on NVIDIA Thor (CUDA 13.1, nvJPEG
+// 13.0.3), nvjpegEncodeRetrieveBitstream into host memory sometimes leaves the hardware
+// backend's last two bytes, the JPEG's end of image marker (FF D9), unwritten: the length
+// counts them, the buffer keeps what it had there (a JPEG that decoders read wrong: 19 to
+// 25 dB instead of 38). Seen in up to a third of the frames after the engine sat idle for
+// 5 ms; the device copy of the same bitstream always has the marker.
 //
 // rgb8 goes in as it is (NVJPEG_INPUT_RGBI, rows of `step` bytes) and comes out as a
 // standard 4:2:0 JPEG with the true colours, labelled "rgb8; jpeg compressed bgr8" exactly
@@ -191,15 +201,27 @@ public:
     size_t length = 0;
     nvjpeg_check(nvjpegEncodeRetrieveBitstream(handle_.get(), state_.get(), nullptr, &length,
       stream()), "bitstream length");
-    if (length > host_.capacity()) {
+    if (length > host_.capacity() || length > device_capacity_) {
       size_t worst = 0;
       nvjpeg_check(nvjpegEncodeGetBufferSize(handle_.get(), params_.get(),
         static_cast<int>(img.width), static_cast<int>(img.height), &worst),
         "nvjpegEncodeGetBufferSize");
-      host_.reallocate(std::max(worst, length));
+      const size_t size = std::max(worst, length);
+      if (length > host_.capacity()) {
+        host_.reallocate(size);
+      }
+      if (length > device_capacity_) {
+        device_capacity_ = 0;
+        device_.reset();
+        device_ = cuda::device_memory<uint8_t>(size, "cudaMalloc (bitstream)");
+        device_capacity_ = size;
+      }
     }
-    nvjpeg_check(nvjpegEncodeRetrieveBitstream(handle_.get(), state_.get(), host_.get(), &length,
-      stream()), "bitstream");
+    // Into device memory, then to the CPU (see the top of this file).
+    nvjpeg_check(nvjpegEncodeRetrieveBitstreamDevice(handle_.get(), state_.get(), device_.get(),
+      &length, stream()), "bitstream");
+    cuda_check(cudaMemcpyAsync(host_.get(), device_.get(), length, cudaMemcpyDeviceToHost,
+      stream()), "bitstream copy");
     wait("wait");
     out.assign(host_.get(), host_.get() + length);
     copied_ = length;
@@ -266,6 +288,8 @@ private:
   NvJpegParams params_;
   NvJpegState state_;
   cuda::HostBuffer host_;  // the bitstream
+  cuda::DeviceMemory<uint8_t> device_;  // the bitstream, first
+  size_t device_capacity_ = 0;  // of device_
   size_t copied_ = 0;  // the last bitstream's bytes
 };
 
