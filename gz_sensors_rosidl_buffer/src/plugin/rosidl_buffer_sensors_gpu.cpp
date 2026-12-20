@@ -108,29 +108,31 @@ std::string of_elements(size_t bytes, bool floats)
 }
 
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_QC_BUFFER
-/// The CPU's view of a dma-buf made coherent with the memory for reading, for as long as
-/// this lives (DMA_BUF_IOCTL_SYNC, begin and end of a CPU read). The qc pool's blocks are
+/// The CPU's view of a dma-buf made coherent with the memory, for as long as this lives:
+/// DMA_BUF_IOCTL_SYNC, begin and end of a CPU read (`access` DMA_BUF_SYNC_READ, the default)
+/// or of a CPU write (DMA_BUF_SYNC_WRITE: its lines reach memory at the end, for a reader
+/// on another device). The qc pool's blocks are
 /// mapped cached on the CPU: what the GPU wrote is in memory, but the CPU's caches can
 /// still hold older lines of the block, which a read without this returns. On the
 /// IQ-9075 the first message of a 320 x 240 thermal camera (150 KB, which the caches can
 /// hold whole) differed from the CPU readback in 40 to 65 % of its bytes, and less the
 /// larger the output; never on the GPU's side (its order check read 0 differences).
-class CpuRead
+class CpuAccess
 {
 public:
-  explicit CpuRead(int fd)
-  : fd_(fd)
+  explicit CpuAccess(int fd, uint64_t access = DMA_BUF_SYNC_READ)
+  : fd_(fd), access_(access)
   {
-    ok_ = sync(DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
+    ok_ = sync(DMA_BUF_SYNC_START | access_);
   }
-  ~CpuRead()
+  ~CpuAccess()
   {
     if (ok_) {
-      sync(DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
+      sync(DMA_BUF_SYNC_END | access_);
     }
   }
-  CpuRead(const CpuRead &) = delete;
-  CpuRead & operator=(const CpuRead &) = delete;
+  CpuAccess(const CpuAccess &) = delete;
+  CpuAccess & operator=(const CpuAccess &) = delete;
 
   /// Whether the begin succeeded; if not, why (errno's text).
   bool ok() const {return ok_;}
@@ -152,6 +154,7 @@ private:
   }
 
   int fd_;
+  uint64_t access_;
   bool ok_ = false;
   std::string error_;
 };
@@ -406,18 +409,59 @@ bool RosidlBufferSensors::fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_
     }
     const auto key = std::make_tuple(identity->pool_instance_id, identity->block_id,
         mapping->fd, static_cast<int>(o.kind), o.elements, o.rows);
-    auto it = dmabuf_textures_.find(key);
-    if (it == dmabuf_textures_.end()) {
-      std::string error;
-      const unsigned int tex = packer_.texture_from_dmabuf(
-        mapping->fd, o.kind, o.elements, o.rows, error);
-      if (!tex) {
-        throw std::runtime_error("kind " + std::to_string(o.kind) + ", " +
-                std::to_string(o.elements) + " x " + std::to_string(o.rows) + ": " + error);
+    unsigned int dmabuf_texture = 0;
+    if (!o.copied_into_dmabuf) {
+      auto it = dmabuf_textures_.find(key);
+      if (it == dmabuf_textures_.end()) {
+        std::string error;
+        const unsigned int tex = packer_.texture_from_dmabuf(
+          mapping->fd, o.kind, o.elements, o.rows, error);
+        if (tex) {
+          it = dmabuf_textures_.emplace(key, tex).first;
+        } else {
+          // Not every dma-buf is imported into GL: on the IQ-9075 those of one row are not
+          // (eglCreateImageKHR fails with 0x3003, issue 14). The output is then converted
+          // into a texture of its own and its rows copied into the qc buffer: one row of a
+          // lidar, a few kB a frame.
+          o.copied_into_dmabuf = true;
+          gzmsg << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind << ", " <<
+            o.elements << " x " << o.rows << ": its qc buffer is not imported into GL (" <<
+            error << "): converted into a texture and copied into the buffer (" << bytes <<
+            " bytes a frame)\n";
+        }
       }
-      it = dmabuf_textures_.emplace(key, tex).first;
+      if (!o.copied_into_dmabuf) {
+        dmabuf_texture = it->second;
+      }
     }
-    convert(s, o, src, it->second);
+    if (o.copied_into_dmabuf) {
+      if (!o.texture) {
+        o.texture = packer_.make_texture(o.kind, o.elements, o.rows);
+      }
+      convert(s, o, src, o.texture);
+      // The read waits for the conversion.
+      const auto rows = GlPacker::read(o.texture, o.kind, o.elements, o.rows);
+      if (rows.size() != bytes) {
+        throw std::runtime_error("kind " + std::to_string(o.kind) + ": the conversion read " +
+                "back " + std::to_string(rows.size()) + " bytes of " + std::to_string(bytes));
+      }
+      // A CPU write of the dma-buf: its lines are written to memory at the end, for a
+      // reader on another device.
+      uint8_t * p = qc_buffer_backend::get_data_ptr(data);
+      {
+        const CpuAccess write(mapping->fd, DMA_BUF_SYNC_WRITE);
+        std::memcpy(p, rows.data(), bytes);
+        if (!write.ok() && sync_failures_++ % 100 == 0) {
+          gzwarn << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": DMA_BUF_IOCTL_SYNC failed ("
+                 << write.error() << ") (" << sync_failures_ << " so far)\n";
+        }
+      }
+      if (reference_.count(&o)) {
+        check_message(s, o, Bytes(p, p + bytes));
+      }
+      return true;
+    }
+    convert(s, o, src, dmabuf_texture);
     // The HTP does not wait for GPU fences: the data must be complete before
     // anyone can read the message, so an incomplete one is not published.
     std::string wait_error;
@@ -441,10 +485,10 @@ bool RosidlBufferSensors::fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_
     // buffers), and a CPU read of this frame would return them instead of what the GPU
     // wrote. So the CPU's lines of the block are invalidated now, before the message goes
     // out, for every CPU reader of it (the caches are the CPU's, not a process's): a read
-    // fetches the frame from memory: this plugin's check below as well. (CpuRead: the start
+    // fetches the frame from memory: this plugin's check below as well. (CpuAccess: the start
     // and end of a CPU read.)
     {
-      const CpuRead read(mapping->fd);
+      const CpuAccess read(mapping->fd);
       if (!read.ok() && sync_failures_++ % 100 == 0) {
         gzwarn << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": DMA_BUF_IOCTL_SYNC failed ("
                << read.error() << "): a CPU reader of its qc buffers may see an earlier frame ("
