@@ -24,6 +24,9 @@
 // - Its content where the scene fixes it: the box at the image's center, its distance in
 //   the depth image, the point clouds, the lidar and the LaserScan, its temperature in the
 //   thermal images, its label in the labels maps and the boxes.
+// - The compressed topics of the sensors with <compression>: the camera's JPEG decodes to
+//   its raw frame of the same stamp (PSNR), the lidar's cloudini to its points (within
+//   half the resolution, the non-finite ones exact).
 // - In the gpu mode, that the data is the cpu mode's: the test runs itself in the cpu mode
 //   in a child process (one Gazebo server per process) on the same world, which writes its
 //   messages of a window of sim time, and compares those of the same stamp, byte for byte
@@ -54,11 +57,15 @@
 #include <utility>
 #include <vector>
 
+#include "cloudini_lib/cloudini.hpp"
 #include "gz/common/Console.hh"
+#include "opencv2/imgcodecs.hpp"
 #include "plugin/sensors_test_utils.hpp"
+#include "point_cloud_interfaces/msg/compressed_point_cloud2.hpp"
 #include "rclcpp/serialization.hpp"
 #include "rendering/first_frame_check.hpp"
 #include "sensor_msgs/msg/camera_info.hpp"
+#include "sensor_msgs/msg/compressed_image.hpp"
 #include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
@@ -120,7 +127,8 @@ std::string sensors_world()
   const std::string row = "<samples>64</samples><vertical_samples>1</vertical_samples>"
     "<near>0.1</near><far>20</far><laser_scan>true</laser_scan>";
   const std::string sensors =
-    "<camera name=\"cam\">" + on + size() + "</camera>"
+    "<camera name=\"cam\">" + on + size() + "<compression><enabled>true</enabled></compression>"
+    "</camera>"
     "<rgbd_camera name=\"rgbd\">" + on + size() + "<points>true</points></rgbd_camera>"
     "<depth_camera name=\"depth\">" + on + size() + "<points>true</points></depth_camera>"
     "<wide_angle_camera name=\"wide\">" + on + "<width>128</width><height>128</height>"
@@ -135,7 +143,8 @@ std::string sensors_world()
     "<bounding_box_camera name=\"boxes\">" + on + size() + "</bounding_box_camera>"
     "<bounding_box_camera name=\"cuboids\">" + on + size() + "<box_type>3d</box_type>"
     "</bounding_box_camera>"
-    "<lidar name=\"lidar\">" + on + rings + "</lidar>"
+    "<lidar name=\"lidar\">" + on + rings + "<compression><enabled>true</enabled></compression>"
+    "</lidar>"
     "<lidar name=\"laser\">" + on + row + "</lidar>";
   return std::string(
     R"(<?xml version="1.0"?>
@@ -241,6 +250,17 @@ public:
           std::lock_guard<std::mutex> lock(mutex_);
           boxes3d_ = m;
         }));
+    subs_.push_back(node.create_subscription<sensor_msgs::msg::CompressedImage>(
+        "/cam/image/compressed", qos, [this](sensor_msgs::msg::CompressedImage::ConstSharedPtr m) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          jpeg_[ns(m->header.stamp)] = m;
+        }));
+    subs_.push_back(node.create_subscription<point_cloud_interfaces::msg::CompressedPointCloud2>(
+        "/lidar/points/cloudini", qos,
+        [this](point_cloud_interfaces::msg::CompressedPointCloud2::ConstSharedPtr m) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          cloudini_[ns(m->header.stamp)] = m;
+        }));
     subs_.push_back(node.create_subscription<tf2_msgs::msg::TFMessage>(
         "/tf_static", rclcpp::QoS(100).transient_local(),
         [this](tf2_msgs::msg::TFMessage::ConstSharedPtr m) {
@@ -264,7 +284,7 @@ public:
         return false;
       }
     }
-    return boxes2d_ && boxes3d_;
+    return boxes2d_ && boxes3d_ && !jpeg_.empty() && !cloudini_.empty();
   }
 
   static std::vector<std::string> all_topics()
@@ -322,6 +342,23 @@ public:
     std::lock_guard<std::mutex> lock(mutex_);
     return tf_;
   }
+  std::map<int64_t, sensor_msgs::msg::CompressedImage::ConstSharedPtr> jpegs()
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return jpeg_;
+  }
+  std::map<int64_t, point_cloud_interfaces::msg::CompressedPointCloud2::ConstSharedPtr> cloudinis()
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return cloudini_;
+  }
+  /// The serialized message of a topic at a stamp, if it was received.
+  std::vector<uint8_t> at(const std::string & topic, int64_t stamp)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = messages_[topic].find(stamp);
+    return it == messages_[topic].end() ? std::vector<uint8_t>() : it->second;
+  }
   vision_msgs::msg::Detection2DArray::ConstSharedPtr boxes2d()
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -365,6 +402,8 @@ private:
   std::map<std::string, geometry_msgs::msg::TransformStamped> tf_;
   vision_msgs::msg::Detection2DArray::ConstSharedPtr boxes2d_;
   vision_msgs::msg::Detection3DArray::ConstSharedPtr boxes3d_;
+  std::map<int64_t, sensor_msgs::msg::CompressedImage::ConstSharedPtr> jpeg_;
+  std::map<int64_t, point_cloud_interfaces::msg::CompressedPointCloud2::ConstSharedPtr> cloudini_;
   std::vector<rclcpp::SubscriptionBase::SharedPtr> subs_;
 };
 
@@ -677,6 +716,75 @@ TEST_F(SensorOutputs, TheBoxesHaveTheLabelOfTheBoxAhead)
   EXPECT_TRUE(has(b3->detections, "10"));
 }
 
+TEST_F(SensorOutputs, TheCompressedTopicsDecodeToTheRawFrames)
+{
+  ASSERT_TRUE(reached_);
+  // The camera's JPEG (compressed_image_transport's format) against its raw frame of the
+  // same stamp: PSNR of at least 40 dB at the default quality, 95.
+  size_t images = 0;
+  for (const auto & [stamp, jpeg] : recorder_->jpegs()) {
+    const auto raw_bytes = recorder_->at("/cam/image", stamp);
+    if (raw_bytes.empty()) {
+      continue;
+    }
+    SCOPED_TRACE("stamp " + std::to_string(stamp));
+    EXPECT_EQ("rgb8; jpeg compressed bgr8", jpeg->format);
+    const auto raw = Recorder::deserialize<Image>(raw_bytes);
+    const cv::Mat encoded(1, static_cast<int>(jpeg->data.size()), CV_8U,
+      const_cast<uint8_t *>(jpeg->data.data()));
+    const cv::Mat bgr = cv::imdecode(encoded, cv::IMREAD_COLOR);
+    ASSERT_EQ(static_cast<int>(raw->width), bgr.cols);
+    ASSERT_EQ(static_cast<int>(raw->height), bgr.rows);
+    double squared = 0;
+    for (int v = 0; v < bgr.rows; ++v) {
+      for (int u = 0; u < bgr.cols; ++u) {
+        const auto & px = bgr.at<cv::Vec3b>(v, u);
+        const uint8_t * rgb = pixel(*raw, u, v);
+        for (int c = 0; c < 3; ++c) {
+          const double d = static_cast<double>(px[2 - c]) - rgb[c];
+          squared += d * d;
+        }
+      }
+    }
+    const double mse = squared / (3.0 * bgr.rows * bgr.cols);
+    EXPECT_GE(mse > 0 ? 10 * std::log10(255.0 * 255.0 / mse) : 99.0, 40.0);
+    ++images;
+  }
+  EXPECT_GE(images, 3u);
+  // The lidar's cloudini (cloudini_ros' format, version 6) against its raw points: x, y,
+  // z within half the default resolution (1 mm), the rays without return (+-inf) exact.
+  size_t clouds = 0;
+  for (const auto & [stamp, cloudini] : recorder_->cloudinis()) {
+    const auto raw_bytes = recorder_->at("/lidar/points", stamp);
+    if (raw_bytes.empty()) {
+      continue;
+    }
+    SCOPED_TRACE("stamp " + std::to_string(stamp));
+    EXPECT_EQ("cloudini", cloudini->format);
+    const auto raw = Recorder::deserialize<PointCloud2>(raw_bytes);
+    EXPECT_EQ(raw->width, cloudini->width);
+    EXPECT_EQ(raw->height, cloudini->height);
+    const auto & bytes = cloudini->compressed_data;
+    Cloudini::ConstBufferView view(bytes.data(), bytes.size());
+    const auto header = Cloudini::DecodeHeader(view);
+    EXPECT_EQ(6u, header.version);
+    std::vector<uint8_t> decoded;
+    Cloudini::PointcloudDecoder().decode(header, view, decoded);
+    ASSERT_EQ(raw->data.size(), decoded.size());
+    size_t bad = 0;
+    for (size_t i = 0; i + 24 <= decoded.size(); i += 24) {
+      for (size_t f = 0; f < 12; f += 4) {
+        const float a = float_at(&raw->data[i + f]), b = float_at(&decoded[i + f]);
+        bad += std::isfinite(a) ? !(std::fabs(a - b) <= 0.0005f + 1e-6f) :
+          std::memcmp(&raw->data[i + f], &decoded[i + f], 4) != 0;
+      }
+    }
+    EXPECT_EQ(0u, bad);
+    ++clouds;
+  }
+  EXPECT_GE(clouds, 3u);
+}
+
 TEST_F(SensorOutputs, EverySensorIsOnTfStaticFromItsLink)
 {
   ASSERT_TRUE(reached_);
@@ -696,7 +804,7 @@ TEST_F(SensorOutputs, TheGpuModeChecksEveryOutputsFirstMessageWithoutADifference
   ASSERT_TRUE(reached_);
   if (!testing_gpu()) {
     // The cpu mode has nothing to check: its data is the CPU readback itself.
-    EXPECT_TRUE(console_->lines_with("first message").empty());
+    EXPECT_TRUE(console_->lines_with(": first message (").empty());
     return;
   }
   // Every output of every sensor (kinds of GlPacker::Kind), the stopped one's apart.

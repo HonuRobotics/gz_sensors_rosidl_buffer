@@ -186,7 +186,8 @@ if(BUILD_TESTING)
   add_sensors_test(test_sensor_outputs)
   target_sources(test_sensor_outputs PRIVATE src/rendering/first_frame_check.cpp)
   target_include_directories(test_sensor_outputs PRIVATE src)
-  target_link_libraries(test_sensor_outputs ${vision_msgs_TARGETS} ${tf2_msgs_TARGETS})
+  target_link_libraries(test_sensor_outputs ${vision_msgs_TARGETS} ${tf2_msgs_TARGETS}
+    ${point_cloud_interfaces_TARGETS} cloudini_lib::cloudini_lib opencv_core opencv_imgcodecs)
   # The worker pool alone, with encoders and sinks of the test: threads and lifetimes.
   ament_add_gtest(test_compression_pool test/compression/test_compression_pool.cpp)
   target_link_libraries(test_compression_pool ${PROJECT_NAME}-compression)
@@ -250,7 +251,8 @@ int main() {point_cloud_transport::PointCloudCodec codec; return &codec == nullp
   target_link_libraries(test_cloudini_encoder ${PROJECT_NAME}-cloudini)
   if(_cloudini_gpu)
     # Skipped at run time without a CUDA device.
-    ament_add_gtest(test_cloudini_gpu test/compression/cloudini/test_cloudini_gpu.cpp)
+    ament_add_gtest(test_cloudini_gpu test/compression/cloudini/test_cloudini_gpu.cpp
+      TIMEOUT 300)  # it times 1280 x 720 clouds: minutes in a Debug or sanitizer build
     # With the compression library: the encoder as the plugin gives it a cuda_buffer.
     target_link_libraries(test_cloudini_gpu ${PROJECT_NAME}-compression)
     list(APPEND _cloudini_tests test_cloudini_gpu)
