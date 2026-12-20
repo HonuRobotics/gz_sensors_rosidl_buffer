@@ -45,9 +45,11 @@
 #include "cuda_buffer/cuda_buffer_api.hpp"
 #endif
 
+#include "compression/cloudini/cloudini_output.hpp"
 #include "compression/compression.hpp"
 #include "compression/image/image_encoders.hpp"
 #include "compression/image/nvjpeg_encoder.hpp"
+#include "sensor_msgs/msg/point_cloud2.hpp"
 
 namespace c = gz_sensors_rosidl_buffer::compression;
 using gz_sensors_rosidl_buffer::Storage;
@@ -55,6 +57,12 @@ using Image = sensor_msgs::msg::Image;
 
 namespace
 {
+
+/// Whether `text` has `what`.
+bool has(const std::string & text, const std::string & what)
+{
+  return text.find(what) != std::string::npos;
+}
 
 /// A test picture: smooth gradients and a few shapes with edges, as a simulated scene.
 std::shared_ptr<Image> picture(const std::string & encoding, int w = 640, int h = 480)
@@ -348,6 +356,8 @@ TEST(Compression, PlainDecoders)
   cases.push_back({"rgb8", c::make_jpeg_encoder(95, false), "rgb8; jpeg compressed bgr8", 40});
   cases.push_back({"mono8", c::make_jpeg_encoder(95, true), "mono8; jpeg compressed mono8",
       40});
+  cases.push_back({"mono8", c::make_jpeg_encoder(95, false), "mono8; jpeg compressed mono8",
+      40});
   cases.push_back({"rgb8", c::make_png_encoder(3), "rgb8; png compressed bgr8", INFINITY});
   cases.push_back({"mono8", c::make_png_encoder(3), "mono8; png compressed ", INFINITY});
   cases.push_back({"mono16", c::make_png_encoder(3), "mono16; png compressed ", INFINITY});
@@ -380,8 +390,6 @@ TEST(Compression, PlainDecoders)
 #endif
 }
 
-#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
-/// The gpu mode: a CPU encoder gets the bytes of a cuda buffer, copied in its thread.
 // Where an input's data is, by the type of its buffer's backend: the names of the storages.
 TEST(Compression, AnInputOfACpuBufferIsStoredInTheCpu)
 {
@@ -392,6 +400,59 @@ TEST(Compression, AnInputOfACpuBufferIsStoredInTheCpu)
   EXPECT_FALSE(in.stored_in(Storage::kQc));
 }
 
+/// What `encode` throws for `in`, or "" if it throws nothing.
+std::string refusal(c::Encoder & encoder, const c::Input & in)
+{
+  std::vector<uint8_t> out;
+  std::string format;
+  try {
+    encoder.encode(in, out, format);
+  } catch (const std::exception & e) {
+    return e.what();
+  }
+  return "";
+}
+
+// An encoder refuses what it cannot encode, with the reason: an encoding that is not its
+// own, an image with less data than its size says, a message of the other kind.
+TEST(Compression, EncodersRefuseWhatTheyCannotEncode)
+{
+  EXPECT_EQ(c::have_turbojpeg(), has(c::make_jpeg_encoder(95, true)->describe(), "turbo"));
+  const c::Input rgb{std::shared_ptr<const Image>(picture("rgb8", 64, 8))};
+  const c::Input deep{std::shared_ptr<const Image>(picture("mono16", 64, 8))};
+  auto floats = picture("mono8", 64, 8);
+  floats->encoding = "32FC1";
+  const c::Input depth{std::shared_ptr<const Image>(floats)};
+  auto cut = picture("rgb8", 64, 8);
+  cut->height = 9;  // a row more than its data
+  const c::Input shortened{std::shared_ptr<const Image>(cut)};
+  auto points = std::make_shared<sensor_msgs::msg::PointCloud2>();
+  points->width = 4;
+  points->height = 1;
+  points->point_step = 16;
+  const c::Input cloud{std::shared_ptr<const sensor_msgs::msg::PointCloud2>(points)};
+  for (const bool turbo : {true, false}) {
+    SCOPED_TRACE(turbo ? "libturbojpeg" : "OpenCV");
+    auto jpeg = c::make_jpeg_encoder(95, turbo);
+    EXPECT_EQ("", refusal(*jpeg, rgb));
+    EXPECT_EQ("jpeg: unsupported encoding mono16", refusal(*jpeg, deep));
+    EXPECT_EQ("image data smaller than step * height", refusal(*jpeg, shortened));
+    EXPECT_EQ("an image encoder got a point cloud", refusal(*jpeg, cloud));
+  }
+  auto png = c::make_png_encoder(3);
+  EXPECT_EQ("", refusal(*png, deep));
+  EXPECT_EQ("png: unsupported encoding 32FC1", refusal(*png, depth));
+  EXPECT_EQ("image data smaller than step * height", refusal(*png, shortened));
+  EXPECT_EQ("an image encoder got a point cloud", refusal(*png, cloud));
+  // cloudini, the clouds' encoder: no images, and no cloud with less data than its size.
+  c::CloudiniCpuEncoder cloudini{c::cloudini_settings(c::Settings())};
+  EXPECT_TRUE(has(cloudini.describe(), "(cpu)"));
+  EXPECT_EQ("cloudini encodes point clouds only", refusal(cloudini, rgb));
+  EXPECT_EQ("point cloud data smaller than its size", refusal(cloudini, cloud));
+}
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
+/// The gpu mode: a CPU encoder gets the bytes of a cuda buffer, copied in its thread.
 TEST(Compression, CudaInputToTheCpu)
 {
   if (!cuda_device()) {

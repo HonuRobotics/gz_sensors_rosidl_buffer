@@ -20,9 +20,12 @@
 #ifndef PLUGIN__SENSORS_TEST_UTILS_HPP_
 #define PLUGIN__SENSORS_TEST_UTILS_HPP_
 
+#include <gtest/gtest.h>
+
 #include <chrono>
 #include <cstdlib>
 #include <functional>
+#include <iostream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -53,6 +56,48 @@ struct Listener
   int count = 0;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub;
 };
+
+/// The messages of a topic of any type: how many, and the latest.
+template<typename MessageT>
+struct Messages
+{
+  Messages(rclcpp::Node & node, const std::string & topic)
+  : sub(node.create_subscription<MessageT>(
+        topic, 3, [this](std::shared_ptr<const MessageT> msg) {
+          last = std::move(msg);
+          ++count;
+        })) {}
+  std::shared_ptr<const MessageT> last;
+  int count = 0;
+  typename rclcpp::Subscription<MessageT>::SharedPtr sub;
+};
+
+/// What is written to stdout and stderr (Gazebo's console among it) from the making of
+/// this to text(), which also writes it back where it was going.
+class CapturedConsole
+{
+public:
+  CapturedConsole()
+  {
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+  }
+
+  std::string text()
+  {
+    const std::string out = testing::internal::GetCapturedStdout();
+    const std::string err = testing::internal::GetCapturedStderr();
+    std::cout << out << std::flush;
+    std::cerr << err << std::flush;
+    return out + err;
+  }
+};
+
+/// Whether `text` has `what`.
+inline bool has(const std::string & text, const std::string & what)
+{
+  return text.find(what) != std::string::npos;
+}
 
 /// A world with a lit box in front of the origin, the Sensors system and the plugin with
 /// `plugin_elements` (the sensors, and anything else of its <plugin>) in the cpu mode.

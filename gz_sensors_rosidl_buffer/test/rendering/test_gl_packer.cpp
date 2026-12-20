@@ -528,6 +528,54 @@ TEST_F(GlPackerTest, AFailedConversionSaysWhy)
   glDeleteTextures(1, &dst);
 }
 
+// A camera texture whose storage has no RGBA8 view (texels of 64 bits, not 32) is
+// refused, with why.
+TEST_F(GlPackerTest, ASourceWithoutAnRgba8ViewIsRefused)
+{
+  const int w = 8, h = 4;
+  const std::vector<float> zeros(static_cast<size_t>(w) * h * 4, 0.0f);
+  const GLuint src = texture(GL_RGBA16F, w, h, GL_RGBA, GL_FLOAT, zeros.data());
+  const GLuint dst = packer_.make_texture(GlPacker::kRgbFromCamera, w, h);
+  std::string error;
+  EXPECT_FALSE(packer_.convert(GlPacker::kRgbFromCamera, src, w, h, false, dst, error));
+  EXPECT_EQ("cannot make an RGBA8 view of the camera texture", error);
+  EXPECT_EQ(static_cast<GLenum>(GL_NO_ERROR), glGetError());
+  packer_.forget(dst);
+  glDeleteTextures(1, &src);
+  glDeleteTextures(1, &dst);
+}
+
+// What is not a dma-buf is not imported: no texture, and the reason.
+TEST_F(GlPackerTest, WhatIsNoDmaBufIsNotImported)
+{
+  std::string error;
+  EXPECT_EQ(0u, packer_.texture_from_dmabuf(-1, GlPacker::kRgbFromCamera, 64, 4, error));
+  // EGL's error code (0x30..), or that this EGL has no image import at all.
+  EXPECT_TRUE(error.find("eglCreateImageKHR failed: 0x30") == 0 ||
+    error == "EGL image import is not available") << error;
+  while (glGetError() != GL_NO_ERROR) {}
+}
+
+// Reading back a texture that is none gives nothing; no rows of an overlay is no upload;
+// a kind that is none has no bytes.
+TEST_F(GlPackerTest, NothingOfWhatIsNotThere)
+{
+  EXPECT_TRUE(GlPacker::read(987656u, GlPacker::kRgbFromCamera, 8, 4).empty());
+  EXPECT_TRUE(GlPacker::read_rays_row(987656u, 0, 8).empty());
+  while (glGetError() != GL_NO_ERROR) {}
+  const int w = 8, h = 4;
+  const GLuint overlay = GlPacker::make_overlay(w, h);
+  const Bytes rgb(static_cast<size_t>(w) * h * 3, 200);
+  GlPacker::upload_overlay(overlay, w, rgb.data(), 0, 0);
+  EXPECT_EQ(static_cast<GLenum>(GL_NO_ERROR), glGetError());
+  Bytes got(rgb.size(), 1);
+  glGetTextureImage(overlay, 0, GL_RGB, GL_UNSIGNED_BYTE, static_cast<GLsizei>(got.size()),
+    got.data());
+  EXPECT_EQ(Bytes(rgb.size(), 0), got);
+  glDeleteTextures(1, &overlay);
+  EXPECT_EQ(0, GlPacker::element_bytes(static_cast<GlPacker::Kind>(99)));
+}
+
 // finish() returns once the GPU is done, and says so when it is not in time.
 TEST_F(GlPackerTest, Finish)
 {
