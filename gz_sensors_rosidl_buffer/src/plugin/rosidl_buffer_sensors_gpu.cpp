@@ -435,14 +435,23 @@ bool RosidlBufferSensors::fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_
       }
       return false;
     }
-    if (reference_.count(&o)) {
-      // The CPU reads what the GPU wrote: through its caches made coherent (CpuRead).
+    // The qc pool's blocks are mapped cached on the CPU, and a block is used again, frame
+    // after frame: the CPU's caches can still hold lines of an earlier frame of it (a CPU
+    // reader of that message, as the backend's copy for a subscriber that does not take qc
+    // buffers), and a CPU read of this frame would return them instead of what the GPU
+    // wrote. So the CPU's lines of the block are invalidated now, before the message goes
+    // out, for every CPU reader of it (the caches are the CPU's, not a process's): a read
+    // fetches the frame from memory: this plugin's check below as well. (CpuRead: the start
+    // and end of a CPU read.)
+    {
       const CpuRead read(mapping->fd);
-      if (!read.ok()) {
-        gzwarn << "[gz_sensors_rosidl_buffer] " << s.cfg.name << " kind " << o.kind
-               << ": DMA_BUF_IOCTL_SYNC failed (" << read.error() << "): the check of its "
-               << "first message may count bytes the CPU's caches had not caught up with\n";
+      if (!read.ok() && sync_failures_++ % 100 == 0) {
+        gzwarn << "[gz_sensors_rosidl_buffer] " << s.cfg.name << ": DMA_BUF_IOCTL_SYNC failed ("
+               << read.error() << "): a CPU reader of its qc buffers may see an earlier frame ("
+               << sync_failures_ << " so far)\n";
       }
+    }
+    if (reference_.count(&o)) {
       const uint8_t * p = qc_buffer_backend::get_data_ptr(data);
       check_message(s, o, Bytes(p, p + bytes));
     }
