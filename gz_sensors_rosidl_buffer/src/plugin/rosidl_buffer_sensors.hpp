@@ -514,6 +514,7 @@ private:
   std::atomic<uint64_t> resets_{0};  // counted by Reset, seen by the render thread
   uint64_t seen_resets_ = 0;  // render thread only
   uint64_t incomplete_frames_ = 0;  // qc storage: not published (fill_gpu); render thread only
+  uint64_t sync_failures_ = 0;  // qc storage: DMA_BUF_IOCTL_SYNC that failed; render thread
   // When the sensors are due: PreUpdate asks for a frame then.
   RenderSchedule schedule_;
   uint64_t render_events_ = 0;  // render thread only
