@@ -461,6 +461,11 @@ TEST(Compression, NvJpeg)
       nv->encode(in, out, format);
       cpu->encode(c::Input{std::shared_ptr<const Image>(img)}, ref, ref_format);
       EXPECT_EQ(ref_format, format);
+      // A JPEG ends with its end of image marker (nvJPEG's hardware backend on Thor once
+      // left it out of the bytes retrieved to host memory: see nvjpeg_encoder.cpp).
+      ASSERT_GE(out.size(), 4u);
+      EXPECT_EQ(0xff, out[out.size() - 2]);
+      EXPECT_EQ(0xd9, out[out.size() - 1]);
       cv::Mat decoded = cv::imdecode(out, cv::IMREAD_UNCHANGED);
       ASSERT_FALSE(decoded.empty());
       ASSERT_EQ(k.encoding == "rgb8" ? 3 : 1, decoded.channels());
