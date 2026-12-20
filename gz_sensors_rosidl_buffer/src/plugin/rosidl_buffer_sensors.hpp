@@ -292,6 +292,10 @@ private:
     // Cameras: their CameraInfo (no rosidl::Buffer), the same every frame but the stamp.
     rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr info_pub;
     sensor_msgs::msg::CameraInfo info;
+    // Its K and P are the camera's projection unless a <lens> gives them (the
+    // <intrinsics> K, the <projection> P); taken again after the first render (see
+    // camera_intrinsics).
+    bool k_from_camera = false, p_from_camera = false, intrinsics_pending = false;
     uint64_t created_event = 0;  // the render event it was created in
     gz::rendering::VisualPtr link;  // the parent link's visual, if any
   };
@@ -334,6 +338,18 @@ private:
   /// UpdateLensIntrinsicsAndProjection) and ros_gz_bridge converts it. An SDF-style
   /// <lens><intrinsics> or <projection> sets the projection of the camera(s) too.
   void camera_info(Sensor & s);
+
+  /// The K and P of a camera's CameraInfo that come from its projection matrix (see
+  /// Sensor::k_from_camera). gz-rendering's ogre2 thermal, segmentation and bounding box
+  /// cameras give the projection they render with only once they made their render
+  /// texture, in their first render: before it, Ogre's default (a vertical field of view
+  /// of pi/4, not the sensor's). So camera_info takes them, and the render event takes them
+  /// again after the sensor's first render.
+  void camera_intrinsics(Sensor & s);
+
+  /// The cameras of a (non wide angle) camera sensor, the one its intrinsics come from
+  /// first.
+  static std::vector<gz::rendering::CameraPtr> cameras_of(const Sensor & s);
 
   /// The compressed twin of an output, as its sensor's <compression> asks: an encoder for
   /// its kind and the publisher of its compressed topic.

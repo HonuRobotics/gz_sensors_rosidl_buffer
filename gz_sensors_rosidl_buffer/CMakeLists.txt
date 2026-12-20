@@ -173,6 +173,7 @@ if(BUILD_TESTING)
   add_sensors_test(test_sensor_failure)
   add_sensors_test(test_node_and_qos)
   add_sensors_test(test_default_qos)
+  add_sensors_test(test_camera_info)
   # The worker pool alone, with encoders and sinks of the test: threads and lifetimes.
   ament_add_gtest(test_compression_pool test/compression/test_compression_pool.cpp)
   target_link_libraries(test_compression_pool ${PROJECT_NAME}-compression)

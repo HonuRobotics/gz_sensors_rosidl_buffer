@@ -463,7 +463,7 @@ void RosidlBufferSensors::camera_info(Sensor & s)
   info.distortion_model = "plumb_bob";
   info.d.assign(5, 0.0);
   // fx, fy, cx, cy of K and of P, and P's tx, ty.
-  double k[4], p[4], tx = 0, ty = 0;
+  double k[4] = {}, p[4] = {}, tx = 0, ty = 0;
   if (s.wide) {
     // As WideAngleCameraSensor: the focal length is the slope of the lens mapping
     // r = c1 f fun(theta / c2 + c3) (r in half image widths) at theta = 0.
@@ -491,27 +491,8 @@ void RosidlBufferSensors::camera_info(Sensor & s)
       info.d.assign(4, 0.0);
     }
   } else {
-    // The camera the intrinsics come from, and all the cameras of the sensor.
-    std::vector<gz::rendering::CameraPtr> cams;
-    for (gz::rendering::CameraPtr cam : {
-        std::static_pointer_cast<gz::rendering::Camera>(s.boxes_camera),
-        std::static_pointer_cast<gz::rendering::Camera>(s.depth),
-        std::static_pointer_cast<gz::rendering::Camera>(s.thermal),
-        std::static_pointer_cast<gz::rendering::Camera>(s.segmentation),
-        std::static_pointer_cast<gz::rendering::Camera>(s.labels), s.camera})
-    {
-      if (cam) {
-        cams.push_back(cam);
-      }
-    }
-    auto from_camera = [&](double * out) {
-        const auto m = gz::rendering::projectionToCameraIntrinsic(
-          cams.front()->ProjectionMatrix(), c.width, c.height);
-        out[0] = m(0, 0);
-        out[1] = m(1, 1);
-        out[2] = m(0, 2);
-        out[3] = m(1, 2);
-      };
+    // All the cameras of the sensor, the one the intrinsics come from first.
+    std::vector<gz::rendering::CameraPtr> cams = cameras_of(s);
     auto set_projection = [&](const double * v, double skew) {
         const auto m = projection_matrix(c.width, c.height, v[0], v[1], v[2], v[3], skew,
             c.near, c.far);
@@ -527,8 +508,6 @@ void RosidlBufferSensors::camera_info(Sensor & s)
       k[2] = intrinsics->Get<double>("cx", 160).first;
       k[3] = intrinsics->Get<double>("cy", 120).first;
       set_projection(k, intrinsics->Get<double>("s", 0).first);
-    } else {
-      from_camera(k);
     }
     const auto projection = c.lens ? c.lens->FindElement("projection") : nullptr;
     if (projection) {
@@ -539,17 +518,63 @@ void RosidlBufferSensors::camera_info(Sensor & s)
       tx = projection->Get<double>("tx", 0).first;
       ty = projection->Get<double>("ty", 0).first;
       set_projection(p, 0);
-    } else {
-      from_camera(p);
     }
+    s.k_from_camera = !intrinsics;
+    s.p_from_camera = !projection;
   }
   if (c.has_baseline) {
     tx = -p[0] * c.baseline;  // CameraSensor::SetBaseline
   }
   info.k = {k[0], 0, k[2], 0, k[1], k[3], 0, 0, 1};
   info.p = {p[0], 0, p[2], tx, 0, p[1], p[3], ty, 0, 0, 1, 0};
+  // What the camera's projection gives, now and again after its first render.
+  camera_intrinsics(s);
+  s.intrinsics_pending = s.k_from_camera || s.p_from_camera;
   s.info_pub = node_->create_publisher<sensor_msgs::msg::CameraInfo>(
     c.info_topic, ros_qos(c.qos));
+}
+
+std::vector<gz::rendering::CameraPtr> RosidlBufferSensors::cameras_of(const Sensor & s)
+{
+  std::vector<gz::rendering::CameraPtr> cams;
+  for (gz::rendering::CameraPtr cam : {
+      std::static_pointer_cast<gz::rendering::Camera>(s.boxes_camera),
+      std::static_pointer_cast<gz::rendering::Camera>(s.depth),
+      std::static_pointer_cast<gz::rendering::Camera>(s.thermal),
+      std::static_pointer_cast<gz::rendering::Camera>(s.segmentation),
+      std::static_pointer_cast<gz::rendering::Camera>(s.labels), s.camera})
+  {
+    if (cam) {
+      cams.push_back(cam);
+    }
+  }
+  return cams;
+}
+
+void RosidlBufferSensors::camera_intrinsics(Sensor & s)
+{
+  if (!s.k_from_camera && !s.p_from_camera) {
+    return;
+  }
+  const Config & c = s.cfg;
+  const auto m = gz::rendering::projectionToCameraIntrinsic(
+    cameras_of(s).front()->ProjectionMatrix(), c.width, c.height);
+  auto & info = s.info;
+  if (s.k_from_camera) {
+    info.k[0] = m(0, 0);
+    info.k[2] = m(0, 2);
+    info.k[4] = m(1, 1);
+    info.k[5] = m(1, 2);
+  }
+  if (s.p_from_camera) {
+    info.p[0] = m(0, 0);
+    info.p[2] = m(0, 2);
+    info.p[5] = m(1, 1);
+    info.p[6] = m(1, 2);
+    if (c.has_baseline) {
+      info.p[3] = -info.p[0] * c.baseline;  // CameraSensor::SetBaseline
+    }
+  }
 }
 
 void RosidlBufferSensors::attach_compression(Sensor & s, Output & o)
