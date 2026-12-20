@@ -636,11 +636,8 @@ private:
   static int & instances() {static int n = 0; return n;}
   static bool & owns_context() {static bool owns = false; return owns;}
 
-  gz::common::ConnectionPtr render_connection_;  // events::Render: on_render
-#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER
-  // events::OnDemandRenderConnections: frames only when PreUpdate asks for one.
-  gz::common::ConnectionPtr on_demand_connection_;
-#endif
+  // events::Render, or events::OnDemandRender where gz-sim has it: on_render
+  gz::common::ConnectionPtr render_connection_;
   bool log_timing_ = false;  // <log_timing>
 };
 
