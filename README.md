@@ -886,6 +886,17 @@ destroyed) when it is removed; spawned again, they are made again. The `/tf_stat
 frame is the link's name alone, as robot_state_publisher names a URDF's links: two robots
 with the same link names need their own `<frame_id>`s.
 
+### Render passes of other systems
+
+The plugin renders each sensor with render cameras of its own, in the same scene as
+Gazebo's. A system that adds a render pass to a sensor's camera (a lens effect, say) and
+wants the plugin's images to have it too finds them by name: the camera that renders a
+sensor's image is `rosidl_buffer#<n>_<sensor>`, where `<sensor>` is the sensor's name in the
+plugin (an SDF sensor's `<model>::<link>::<sensor>`, the name of Gazebo's own camera of it)
+and `<n>` a number that changes when the sensor is made again (a model respawned). A
+bounding box camera's boxes are rendered by `rosidl_buffer#<n>_<sensor>_boxes`, its image by
+the former. These names are kept: `test_render_camera_names` checks them.
+
 ## Measure
 
 `gz_sensors_rosidl_buffer_tools` has a system for measurements, kept out of the sensor

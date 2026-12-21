@@ -318,6 +318,8 @@ private:
   /// fails or, in the scene's PreRender, throws what nothing catches: a model spawned
   /// again would end the server. Nor does the scene take two sensors of a name (they
   /// crash in Ogre's destroyCamera, from their own failed initialization).
+  /// rosidl_buffer#<n>_<sensor>: other systems find the cameras by it (README, "Render
+  /// passes of other systems"); keep it.
   static std::string render_name(const std::string & sensor);
 
   /// A render object the scene was asked for; throws if the scene did not make it (the
