@@ -741,7 +741,8 @@ reset), messages are stamped with the step's sim time, and a rate that does not 
 step (7 Hz with 1 ms steps) keeps its mean rate. `<update_rate>0</update_rate>` renders at
 every step.
 
-If gz-sim can render on demand (gz-sim pull request 4405), the system asks for a frame only
+If gz-sim can render on demand (gz-sim pull request 4405, in `main` since `9b90fbd`), the
+system renders in `events::OnDemandRender` instead of `events::Render` and asks for a frame only
 at the steps where some sensor's period starts (30 Hz and 10 Hz sensors: 30 frames per sim
 second), and the scene is not rendered at every simulation step.
 

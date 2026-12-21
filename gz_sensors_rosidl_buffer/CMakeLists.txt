@@ -128,12 +128,12 @@ target_include_directories(${PROJECT_NAME}-schedule PUBLIC src)
 target_link_libraries(${PROJECT_NAME}-schedule PUBLIC ${PROJECT_NAME}-config)
 target_link_libraries(${PROJECT_NAME}-system ${PROJECT_NAME}-schedule)
 
-# Does gz-sim let a system render on demand (gz-sim issue 4246)?
+# Does gz-sim let a system render on demand (gz-sim issue 4246, pull request 4405)?
 include(CheckCXXSourceCompiles)
 set(CMAKE_REQUIRED_LIBRARIES gz-sim::gz-sim)
 check_cxx_source_compiles("
 #include <gz/sim/rendering/Events.hh>
-int main() {return sizeof(gz::sim::events::OnDemandRenderConnections) == 0;}
+int main() {return sizeof(gz::sim::events::OnDemandRender) == 0;}
 " GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
 unset(CMAKE_REQUIRED_LIBRARIES)
 if(GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
@@ -173,6 +173,13 @@ if(BUILD_TESTING)
   add_sensors_test(test_sensor_failure)
   add_sensors_test(test_node_and_qos)
   add_sensors_test(test_default_qos)
+  add_sensors_test(test_camera_info)
+  # With gz-sim's on demand rendering, the frames rendered: the sensors', not every step's.
+  add_sensors_test(test_render_on_demand)
+  if(GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
+    target_compile_definitions(test_render_on_demand PRIVATE
+      GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
+  endif()
   # The worker pool alone, with encoders and sinks of the test: threads and lifetimes.
   ament_add_gtest(test_compression_pool test/compression/test_compression_pool.cpp)
   target_link_libraries(test_compression_pool ${PROJECT_NAME}-compression)
