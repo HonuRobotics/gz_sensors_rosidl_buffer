@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.22)  # C++20, also for CUDA
 project(gz_sensors_rosidl_buffer LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -141,8 +141,12 @@ if(GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
   target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
 endif()
 
-# The gpu mode's check of its conversions against the CPU: what of it needs no GPU.
-target_sources(${PROJECT_NAME}-system PRIVATE src/rendering/first_frame_check.cpp)
+# The gpu mode's check of its conversions against the CPU: what of it needs no GPU (a
+# library of its own, which the tests link too).
+add_library(${PROJECT_NAME}-check STATIC src/rendering/first_frame_check.cpp)
+set_target_properties(${PROJECT_NAME}-check PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(${PROJECT_NAME}-check PUBLIC src)
+target_link_libraries(${PROJECT_NAME}-system ${PROJECT_NAME}-check)
 
 install(TARGETS ${PROJECT_NAME}-system LIBRARY DESTINATION lib)
 
@@ -184,9 +188,8 @@ if(BUILD_TESTING)
   # Every kind of sensor's messages, and in the gpu mode the cpu mode's data (a child run).
   find_package(tf2_msgs REQUIRED)
   add_sensors_test(test_sensor_outputs)
-  target_sources(test_sensor_outputs PRIVATE src/rendering/first_frame_check.cpp)
   target_include_directories(test_sensor_outputs PRIVATE src)
-  target_link_libraries(test_sensor_outputs ${vision_msgs_TARGETS} ${tf2_msgs_TARGETS}
+  target_link_libraries(test_sensor_outputs ${PROJECT_NAME}-check ${vision_msgs_TARGETS} ${tf2_msgs_TARGETS}
     ${point_cloud_interfaces_TARGETS} cloudini_lib::cloudini_lib opencv_core opencv_imgcodecs)
   # The worker pool alone, with encoders and sinks of the test: threads and lifetimes.
   ament_add_gtest(test_compression_pool test/compression/test_compression_pool.cpp)
@@ -264,9 +267,8 @@ int main() {point_cloud_transport::PointCloudCodec codec; return &codec == nullp
       target_link_libraries(${_test} point_cloud_transport::point_cloud_transport)
     endif()
   endforeach()
-  ament_add_gtest(test_first_frame_check test/rendering/test_first_frame_check.cpp
-    src/rendering/first_frame_check.cpp)
-  target_include_directories(test_first_frame_check PRIVATE src)
+  ament_add_gtest(test_first_frame_check test/rendering/test_first_frame_check.cpp)
+  target_link_libraries(test_first_frame_check ${PROJECT_NAME}-check)
 endif()
 ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/${PROJECT_NAME}.dsv.in")
 ament_package()

@@ -36,11 +36,14 @@
 
 #include <gtest/gtest.h>
 #include <spdlog/sinks/ostream_sink.h>
+#include <sys/prctl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -54,6 +57,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -93,6 +97,9 @@ constexpr double kHfov = 1.2;
 constexpr double kBoxDistance = 2.5;
 // The window of sim time whose messages the two modes compare.
 constexpr int64_t kFromNs = 1000000000, kToNs = 1400000000;
+// How long a run may take to record the window. In the gpu mode the cpu mode's run (a child
+// process) comes first: both, and their servers' start, fit in ctest's 300 s.
+constexpr std::chrono::seconds kWindowTimeout(120);
 
 /// A sensor's size, as elements.
 std::string size(int w = kW, int h = kH)
@@ -452,7 +459,7 @@ protected:
     sim_ = std::make_unique<Simulation>(sensors_world());
     recorder_ = std::make_unique<Recorder>(sim_->node());
     reached_ = sim_->spin_until(
-      [] {return recorder_->reached(kToNs);}, std::chrono::seconds(180));
+      [] {return recorder_->reached(kToNs);}, kWindowTimeout);
   }
 
   static void TearDownTestSuite()
@@ -460,6 +467,11 @@ protected:
     recorder_.reset();
     sim_.reset();
     console_.reset();
+    // The cpu mode's messages, written for this run only.
+    if (reference_dir_ && !reference_dir_->empty()) {
+      std::error_code ignored;
+      std::filesystem::remove_all(*reference_dir_, ignored);
+    }
   }
 
   /// Runs this test, in the cpu mode, in a child process that writes the messages of the
@@ -469,8 +481,14 @@ protected:
     const auto dir = std::filesystem::temp_directory_path() /
       ("sensor_outputs_cpu_" + std::to_string(::getpid()));
     std::filesystem::create_directories(dir);
+    const pid_t parent = ::getpid();
     const pid_t child = ::fork();
     if (child == 0) {
+      // Killed with this process (ctest's timeout): no Gazebo server is left behind, in the
+      // ROS domain of the tests that follow. The parent may already be gone.
+      if (::prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || ::getppid() != parent) {
+        ::_exit(126);
+      }
       ::setenv("SENSORS_TEST_MODE", "cpu", 1);
       ::setenv("SENSORS_TEST_REFERENCE", dir.c_str(), 1);
       const std::string self = std::filesystem::read_symlink("/proc/self/exe");
@@ -478,9 +496,21 @@ protected:
         "--gtest_filter=SensorOutputs.DISABLED_WriteTheReference", static_cast<char *>(nullptr));
       ::_exit(127);
     }
+    // Its own window, its server's start and stop: killed if it takes longer.
     int status = 0;
-    ::waitpid(child, &status, 0);
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    const auto end = std::chrono::steady_clock::now() + kWindowTimeout + std::chrono::seconds(30);
+    pid_t done = 0;
+    while ((done = ::waitpid(child, &status, WNOHANG)) == 0 &&
+      std::chrono::steady_clock::now() < end)
+    {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (done == 0) {
+      ::kill(child, SIGKILL);
+      ::waitpid(child, &status, 0);
+      return "";
+    }
+    if (done != child || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
       return "";
     }
     return dir.string();
@@ -869,8 +899,9 @@ TEST_F(SensorOutputs, TheGpuModePublishesTheDataOfTheCpuMode)
     if (topic.find("camera_info") != std::string::npos) {
       continue;  // CameraInfo: from the CPU in both modes, checked above
     }
-    size_t compared = 0;
+    size_t compared = 0, recorded = 0;
     for (const auto & [stamp, bytes] : recorder_->window(topic, kFromNs, kToNs)) {
+      ++recorded;
       std::ifstream in(std::filesystem::path(*reference_dir_) / file_name(topic, stamp),
         std::ios::binary);
       if (!in) {
@@ -912,6 +943,9 @@ TEST_F(SensorOutputs, TheGpuModePublishesTheDataOfTheCpuMode)
           gz_sensors_rosidl_buffer::mismatches(da, db)) << "points differ";
       }
     }
+    // Of how many: a drift shows here before the floor fails.
+    RecordProperty("compared " + topic, std::to_string(compared) + " of " +
+      std::to_string(recorded));
     EXPECT_GE(compared, 3u) << "too few frames of the same stamp in both modes";
   }
 }

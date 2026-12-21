@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.22)  # C++20, also for CUDA
 project(gz_sensors_rosidl_buffer_examples NONE)
 
 find_package(ament_cmake REQUIRED)

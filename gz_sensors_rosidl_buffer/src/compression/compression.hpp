@@ -322,6 +322,8 @@ private:
   // The channel each worker has a reference to (its job in flight), for close() to wait.
   std::vector<const Channel *> held_;
   // Joined by stop(), or by their destructors: no way out of the pool leaves one joinable.
+  // They take no std::stop_token: stop() (the destructor's, or the constructor's catch)
+  // is what ends them, with stop_; a jthread destroyed without it would wait for ever.
   std::vector<std::jthread> threads_;
   bool stop_ = false;
 };
