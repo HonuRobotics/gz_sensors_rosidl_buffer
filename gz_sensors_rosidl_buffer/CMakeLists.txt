@@ -129,6 +129,20 @@ target_include_directories(${PROJECT_NAME}-schedule PUBLIC src)
 target_link_libraries(${PROJECT_NAME}-schedule PUBLIC ${PROJECT_NAME}-config)
 target_link_libraries(${PROJECT_NAME}-system ${PROJECT_NAME}-schedule)
 
+# Has gz-sim its helpers for topic names in a model's namespace (gz-sim 11)? Without them
+# (gz-sim 10, Jetty) topic_names.hpp resolves the names as Jetty does: no namespaces.
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_LIBRARIES gz-sim::gz-sim)
+check_cxx_source_compiles("
+#include <gz/sim/Util.hh>
+int main() {gz::sim::TopicNameOptions o; return o.sdfElementName.size();}
+" GZ_SENSORS_ROSIDL_BUFFER_HAVE_RESOLVED_TOPIC_NAME)
+unset(CMAKE_REQUIRED_LIBRARIES)
+if(GZ_SENSORS_ROSIDL_BUFFER_HAVE_RESOLVED_TOPIC_NAME)
+  target_compile_definitions(${PROJECT_NAME}-system PRIVATE
+    GZ_SENSORS_ROSIDL_BUFFER_HAVE_RESOLVED_TOPIC_NAME)
+endif()
+
 # Does gz-sim let a system render on demand (gz-sim issue 4246, pull request 4405)?
 include(CheckCXXSourceCompiles)
 set(CMAKE_REQUIRED_LIBRARIES gz-sim::gz-sim)

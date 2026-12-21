@@ -523,7 +523,8 @@ What the `gpu` mode does with each frame, in Gazebo's render thread:
 
 ### Requirements
 
-- ROS 2 Rolling (where `rosidl::Buffer` is), on Ubuntu, with its Gazebo vendor packages
+- ROS 2 Rolling or Lyrical (where `rosidl::Buffer` is; Lyrical has Gazebo Jetty, whose
+  topics have no model namespaces), on Ubuntu, with its Gazebo vendor packages
   (`gz_sim_vendor`, `gz_rendering_vendor`, ...) and `vision_msgs` (the bounding box
   camera's boxes), OpenCV and libturbojpeg (the compressed images), `point_cloud_interfaces`
   and `cloudini_lib` (the `/cloudini` point clouds). rosdep installs them.

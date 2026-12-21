@@ -36,6 +36,7 @@
 
 #include "plugin/sensor_config.hpp"
 #include "plugin/stereo_baselines.hpp"
+#include "plugin/topic_names.hpp"
 
 namespace gz_sensors_rosidl_buffer
 {
@@ -174,9 +175,9 @@ bool RosidlBufferSensors::sdf_config(
   // model's namespace, or /world/<world>/model/<model>/link/<link>/sensor/<name>/<suffix>
   // (an RGB-D camera: without suffix).
   const std::string suffix = sdf_topic_suffix(type);
-  gz::sim::TopicNameOptions topic_options;
+  TopicNameOptions topic_options;
   topic_options.sdfElementName = "topic";
-  topic_options.topicNamespace = gz::sim::scopedNamespace(ecm, entity);
+  topic_options.topicNamespace = scopedNamespace(ecm, entity);
   const std::string prefix = gz::sim::scopedName(entity, ecm);
   if (!suffix.empty()) {
     topic_options.defaultTopicPrefix = prefix;
@@ -190,7 +191,7 @@ bool RosidlBufferSensors::sdf_config(
   if (!el) {
     el = std::make_shared<sdf::Element>();
   }
-  const std::string base = gz::sim::resolvedTopicName(el, topic_options);
+  const std::string base = resolvedTopicName(el, topic_options);
   if (base.empty()) {
     warn("no valid topic");
     return false;
@@ -266,10 +267,10 @@ bool RosidlBufferSensors::sdf_config(
   const std::string info = cam->CameraInfoTopic();
   std::string info_base;
   if (!info.empty() && info != "__default__" && cam->Element()) {
-    gz::sim::TopicNameOptions info_options;
+    TopicNameOptions info_options;
     info_options.sdfElementName = "camera_info_topic";
     info_options.topicNamespace = topic_options.topicNamespace;
-    info_base = gz::sim::resolvedTopicName(cam->Element(), info_options);
+    info_base = resolvedTopicName(cam->Element(), info_options);
   }
   if (!info_base.empty()) {
     c.info_topic = ros_topic(info_base);
