@@ -99,7 +99,10 @@ inline std::string world(const std::string & plugin_elements)
 class Simulation
 {
 public:
-  explicit Simulation(const std::string & sdf)
+  /// `before_run`, if given, is called with the server before it runs (to add systems).
+  explicit Simulation(
+    const std::string & sdf,
+    const std::function<void(gz::sim::Server &)> & before_run = {})
   {
     // The system under test, from the build tree (SYSTEM_PLUGIN_DIR, set by CMake).
     const char * path = std::getenv("GZ_SIM_SYSTEM_PLUGIN_PATH");
@@ -117,6 +120,9 @@ public:
     config.SetSdfString(sdf);
     config.SetHeadlessRendering(true);
     server_ = std::make_unique<gz::sim::Server>(config);
+    if (before_run) {
+      before_run(*server_);
+    }
     server_->Run(false, 0, false);
   }
 
