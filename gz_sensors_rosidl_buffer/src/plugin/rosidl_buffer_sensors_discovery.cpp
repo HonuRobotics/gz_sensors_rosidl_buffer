@@ -226,6 +226,7 @@ bool RosidlBufferSensors::sdf_config(
     c.vertical_samples = static_cast<int>(lidar->VerticalScanSamples());
     c.vertical_min = lidar->VerticalScanMinAngle().Radian();
     c.vertical_max = lidar->VerticalScanMaxAngle().Radian();
+    c.visibility_mask = lidar->VisibilityMask();
     c.near = lidar->RangeMin();
     c.far = lidar->RangeMax();
     if (lidar->HorizontalScanResolution() != 1.0 || lidar->VerticalScanResolution() != 1.0) {
@@ -245,6 +246,7 @@ bool RosidlBufferSensors::sdf_config(
   c.width = static_cast<int>(cam->ImageWidth());
   c.height = static_cast<int>(cam->ImageHeight());
   c.hfov = cam->HorizontalFov().Radian();
+  c.visibility_mask = cam->VisibilityMask();
   c.near = cam->NearClip();
   c.far = cam->FarClip();
   // As the plugin's elements: Gazebo's camera takes <anti_aliasing>, its other sensors

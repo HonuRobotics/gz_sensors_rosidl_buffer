@@ -396,6 +396,7 @@ bool RosidlBufferSensors::setup(const Config & c)
       s->rays->SetRayCount(c.samples);
       s->rays->SetVerticalRayCount(c.vertical_samples);
       s->rays->SetLocalPose(c.pose);
+      s->rays->SetVisibilityMask(c.visibility_mask);
       parent->AddChild(s->rays);
       s->c1 = s->rays->ConnectNewGpuRaysFrame(
         [sp](const float * d, unsigned int w, unsigned int h, unsigned int ch,
@@ -795,6 +796,7 @@ void RosidlBufferSensors::set_view(gz::rendering::Camera & camera, const Config 
   camera.SetAspectRatio(static_cast<double>(c.width) / c.height);
   camera.SetHFOV(c.hfov);
   camera.SetLocalPose(c.pose);
+  camera.SetVisibilityMask(c.visibility_mask);
 }
 
 void RosidlBufferSensors::set_camera(gz::rendering::Camera & camera, const Config & c)

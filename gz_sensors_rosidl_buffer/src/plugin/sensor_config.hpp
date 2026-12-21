@@ -138,6 +138,9 @@ struct Config
   int width = 1280, height = 720;  // pixels (cameras)
   double hfov = 1.5, near = 0.1, far = 30.0;  // radians; meters (a lidar's range too)
   int anti_aliasing = 4;  // samples; see default_anti_aliasing
+  // What it sees, as SDF's <visibility_mask>: the visuals whose <visibility_flags> share a
+  // bit with it (all by default).
+  uint32_t visibility_mask = 0xFFFFFFFFu;
   bool points = true;  // rgbd_camera, depth_camera: also publish the point cloud
   // camera, depth_camera, wide_angle_camera, thermal_camera: the image; lidar: the points;
   // segmentation_camera: the base of its two topics.

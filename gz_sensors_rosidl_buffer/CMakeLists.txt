@@ -186,6 +186,7 @@ if(BUILD_TESTING)
   add_sensors_test(test_node_and_qos)
   add_sensors_test(test_default_qos)
   add_sensors_test(test_camera_info)
+  add_sensors_test(test_visibility_mask)
   # With gz-sim's on demand rendering, the frames rendered: the sensors', not every step's.
   add_sensors_test(test_render_on_demand)
   if(GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)

@@ -823,7 +823,8 @@ are those `ros_gz_bridge` would give for Gazebo's sensor:
   CameraInfo; a wide angle camera's mapping), `<noise>` (camera, RGB-D and depth cameras),
   `<segmentation_type>`, `<box_type>`, `<format>` `L8`/`L16` of a thermal camera and the
   `<resolution>`, `<min_temp>` and `<max_temp>` of gz-sim's ThermalSensor system in it;
-  `<lidar>` `<scan>` samples and angles, `<range>` and `<noise>`. They are applied as for
+  `<lidar>` `<scan>` samples and angles, `<range>` and `<noise>`; every sensor's
+  `<visibility_mask>` (it sees the visuals whose `<visibility_flags>` share a bit with it). They are applied as for
   the plugin's own elements (see the sections above).
 - **Pose**: the sensor's pose in its link, resolved by gz-sim (`relative_to` included); the
   sensor moves with the link.
