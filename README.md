@@ -611,6 +611,20 @@ each a `<name>.txt` (a line `cloud <width> <height> <point_step> - <number of fi
 a line `<field> <offset> <datatype>` per field) and a `<name>.bin` (the points' bytes);
 without it those tests are skipped.
 
+Coverage of `src/`, measured with `gcov` on a build with
+`-DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="--coverage -O0"` (the GPU cloudini test
+needs more than its 60 s there: run its program again by hand):
+
+| Build and tests | Lines | Functions |
+|---|---|---|
+| as CI: no GPU, the cpu mode | 89 % | 96 % |
+| with `cuda_buffer` on an NVIDIA GPU, plus the tests that take `SENSORS_TEST_MODE=gpu` run in that mode | 94 % | 99.7 % |
+
+What no test reaches without a GPU is the gpu mode's conversion
+(`rosidl_buffer_sensors_gpu.cpp`); with one, what is left is the `qc` storage, which only
+runs on its boards, and the errors of OpenGL, CUDA and the render engine that a test cannot
+cause.
+
 The tests also run the ROS 2 linters (`ament_lint_common`: copyright, cpplint,
 uncrustify, lint_cmake, xmllint, flake8, pep257) on the three packages, with 100-column
 lines. To format the C++ code as uncrustify wants it:
