@@ -503,6 +503,17 @@ workstation:
   row of a message must be a multiple of 64 bytes (the storage is imported into GL as a
   dma-buf): camera widths that are multiples of 64 pixels (16 for a depth camera, 32 for a
   `mono16` thermal camera), lidars with a multiple of 8 samples.
+  Two more things with `qc_buffer`:
+  - **CPU readers get the current frame.** The pool's blocks are mapped cached on the CPU,
+    so before a frame is published its cache lines are invalidated: one `DMA_BUF_IOCTL_SYNC`
+    per frame and output. A CPU reader then reads that frame, not lines of an earlier frame
+    of the same block. Such readers include the backend's copy for a subscriber that does
+    not take qc buffers, and the plugin's own check.
+  - **Some outputs are copied.** If GL does not import an output's dma-buf, the output is
+    converted into a texture of its own, read back and copied into the buffer, with a
+    warning that gives the bytes per frame. On the IQ-9075 this happens to outputs of one
+    row, such as a 2D lidar's points. It is done only for outputs of at most 256 kB a
+    frame; a larger one stops its sensor.
 
 What the `gpu` mode does with each frame, in Gazebo's render thread:
 
@@ -947,6 +958,9 @@ Sources include each other relative to `src/` (`#include "compression/compressio
 - **`qc` storage, a sensor refused with "a row must be a multiple of 64 bytes"**: use a
   camera width that is a multiple of 64 pixels (16 for a depth camera, 32 for a `mono16`
   thermal camera), or a lidar with a multiple of 8 samples.
+- **`qc` storage, "its qc buffer is not imported into GL"**: GL could not import that
+  output's dma-buf. Up to 256 kB a frame, the output is copied into it instead, at the cost
+  the warning gives; a larger output stops its sensor.
 - **A thermal image all at the ambient temperature**: the objects have no temperature: add
   gz-sim's Thermal system to their visuals (see [Thermal camera](#thermal-camera)).
 
