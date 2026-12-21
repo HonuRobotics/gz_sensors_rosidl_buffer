@@ -218,7 +218,10 @@ private:
     rclcpp::PublisherBase::SharedPtr pub;  // of Image or PointCloud2, as is_cloud(kind)
     // Its compressed twin (<compression>), if any: encoded in the worker pool.
     std::shared_ptr<compression::Channel> compressed;
-    unsigned int texture = 0;  // CUDA path: converted image, copied to the buffer
+    // The converted image when it is copied into the message's buffer: the CUDA path's, and
+    // the qc path's for a buffer that is not imported into GL (copied_into_dmabuf).
+    unsigned int texture = 0;
+    bool copied_into_dmabuf = false;
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
     cudaGraphicsResource_t resource = nullptr;
 #endif
@@ -530,6 +533,7 @@ private:
   std::atomic<uint64_t> resets_{0};  // counted by Reset, seen by the render thread
   uint64_t seen_resets_ = 0;  // render thread only
   uint64_t incomplete_frames_ = 0;  // qc storage: not published (fill_gpu); render thread only
+  uint64_t sync_failures_ = 0;  // qc storage: DMA_BUF_IOCTL_SYNC that failed; render thread
   // When the sensors are due: PreUpdate asks for a frame then.
   RenderSchedule schedule_;
   uint64_t render_events_ = 0;  // render thread only
