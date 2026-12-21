@@ -73,7 +73,8 @@ struct Messages
 };
 
 /// What is written to stdout and stderr (Gazebo's console among it) from the making of
-/// this to text(), which also writes it back where it was going.
+/// this to text(), which also writes it back where it was going. A test that ends before
+/// its text() (a failed ASSERT) gives both back as well: gtest has one capturer of each.
 class CapturedConsole
 {
 public:
@@ -83,14 +84,32 @@ public:
     testing::internal::CaptureStderr();
   }
 
+  ~CapturedConsole()
+  {
+    if (capturing_) {
+      text();
+    }
+  }
+
+  CapturedConsole(const CapturedConsole &) = delete;
+  CapturedConsole & operator=(const CapturedConsole &) = delete;
+
+  /// What was written since the making of this; once, and nothing is captured after it.
   std::string text()
   {
+    if (!capturing_) {
+      return {};
+    }
+    capturing_ = false;
     const std::string out = testing::internal::GetCapturedStdout();
     const std::string err = testing::internal::GetCapturedStderr();
     std::cout << out << std::flush;
     std::cerr << err << std::flush;
     return out + err;
   }
+
+private:
+  bool capturing_ = true;
 };
 
 /// Whether `text` has `what`.

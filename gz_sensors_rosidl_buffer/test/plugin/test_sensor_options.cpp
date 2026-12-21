@@ -23,8 +23,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "gz/common/Console.hh"
 #include "gz/msgs/boolean.pb.h"
@@ -72,7 +75,7 @@ const char * const kLenses[] = {
 /// A wide angle camera named after its lens type, small and slow (six faces a frame).
 std::string wide(const std::string & type)
 {
-  return "<wide_angle_camera name=\"wide_" + type + "\"><width>32</width><height>32</height>"
+  return "<wide_angle_camera name=\"wide_" + type + "\"><width>64</width><height>32</height>"
          "<update_rate>5</update_rate><lens><type>" + type + "</type><custom_function>"
          "<c1>1.05</c1><c2>4</c2><f>1</f><fun>tan</fun></custom_function>"
          "<scale_to_hfov>true</scale_to_hfov><cutoff_angle>1.5</cutoff_angle>"
@@ -228,8 +231,14 @@ TEST_F(SensorOptions, CloudsAreAlsoCompressed)
   EXPECT_EQ(64u, deep->width);
   EXPECT_EQ(48u, deep->height);
   EXPECT_EQ(0u, publishers("/plain/points/cloudini"));
-  // <encoder>gpu</encoder>: cloudini's is for the clouds of the gpu mode with cuda storage.
-  EXPECT_EQ(!kGpu, has(*log_, "ring: /ring/points: the GPU cloudini encoder needs"));
+  // <encoder>gpu</encoder>: cloudini's is for the clouds of the gpu mode with cuda storage,
+  // in a build that has it. Anywhere else the plugin says so and uses the CPU one.
+  const std::string needs = "ring: /ring/points: the GPU cloudini encoder needs ";
+  if (kGpu && env("SENSORS_TEST_STORAGE", "cuda") == "cuda") {
+    EXPECT_FALSE(has(*log_, needs + "the gpu mode with cuda storage"));
+  } else {
+    EXPECT_TRUE(has(*log_, needs));
+  }
 }
 
 // <lens>: the intrinsics and the projection are CameraInfo's K and P.
@@ -352,7 +361,7 @@ TEST_F(SensorOptions, EachLensOfAWideAngleCamera)
     SCOPED_TRACE(type);
     const auto image = latest<Image>("/wide_" + std::string(type) + "/image");
     ASSERT_TRUE(image);
-    EXPECT_EQ(32u, image->width);
+    EXPECT_EQ(64u, image->width);
     EXPECT_EQ(32u, image->height);
     // The scene is in it: not one color.
     const auto [low, high] = std::minmax_element(image->data.begin(), image->data.end());
@@ -371,14 +380,19 @@ TEST_F(SensorOptions, ASensorHasItsOwnRate)
 {
   EXPECT_TRUE(has(*log_, "fast every step"));
   EXPECT_TRUE(has(*log_, "wide_custom 5 Hz"));
-  Messages<Image> fast(sim_->node(), "/fast/image");
-  ASSERT_TRUE(sim_->spin_until([&]() {return fast.count >= 2;}));
-  const rclcpp::Time first(fast.last->header.stamp);
-  const int before = fast.count;
-  ASSERT_TRUE(sim_->spin_until([&]() {return fast.count >= before + 50;}));
-  const rclcpp::Time last(fast.last->header.stamp);
-  // 50 frames or more (the subscription keeps 3) in as many milliseconds or more.
-  EXPECT_GE((last - first).nanoseconds(), 50 * 1000000LL);
+  // The stamps of 50 frames: a frame lost on the way widens a gap, and nothing narrows
+  // one, so the narrowest is the sensor's period: one step, not two.
+  std::vector<rclcpp::Time> stamps;
+  const auto sub = sim_->node().create_subscription<Image>(
+    "/fast/image", 100, [&stamps](Image::ConstSharedPtr image) {
+      stamps.emplace_back(image->header.stamp);
+    });
+  ASSERT_TRUE(sim_->spin_until([&]() {return stamps.size() >= 50;}));
+  int64_t narrowest = std::numeric_limits<int64_t>::max();
+  for (size_t i = 1; i < stamps.size(); ++i) {
+    narrowest = std::min(narrowest, (stamps[i] - stamps[i - 1]).nanoseconds());
+  }
+  EXPECT_EQ(1000000, narrowest);
   // <log_timing>: a line every 300 frames of the sensors.
   CapturedConsole console;
   Messages<Image> more(sim_->node(), "/fast/image");
