@@ -13,7 +13,8 @@
 // limitations under the License.
 
 // The topic names of Gazebo's sensors: gz-sim's own helpers where it has them (gz-sim 11),
-// and what they do without model namespaces, which gz-sim 10 (Jetty) does not have.
+// and otherwise jetty::, what they do without model namespaces, which gz-sim 10 (Jetty)
+// does not have. jetty:: is compiled with either, so that its test runs with both.
 
 #ifndef PLUGIN__TOPIC_NAMES_HPP_
 #define PLUGIN__TOPIC_NAMES_HPP_
@@ -28,24 +29,20 @@
 namespace gz_sensors_rosidl_buffer
 {
 
-#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_RESOLVED_TOPIC_NAME
-using gz::sim::TopicNameOptions;
-using gz::sim::resolvedTopicName;
-using gz::sim::scopedNamespace;
-#else
+namespace jetty
+{
+
+/// gz::sim::TopicNameOptions.
 struct TopicNameOptions
 {
   std::string sdfElementName;
-  std::string topicNamespace;
+  std::string topicNamespace;  // always empty in Jetty
   std::string defaultTopicPrefix;
   std::string defaultTopicSuffix;
 };
 
-inline std::string scopedNamespace(const gz::sim::EntityComponentManager &, gz::sim::Entity)
-{
-  return "";
-}
-
+/// gz::sim::resolvedTopicName with an empty namespace: the sdfElementName element if it is
+/// there, else the suffix, after the prefix and a '/' if the suffix is relative.
 inline std::string resolvedTopicName(
   const std::shared_ptr<const sdf::Element> & sdf, const TopicNameOptions & options)
 {
@@ -53,16 +50,48 @@ inline std::string resolvedTopicName(
   if (sdf->HasElement(options.sdfElementName)) {
     custom = sdf->Get<std::string>(options.sdfElementName);
   }
-  if (custom == "__default__") {
-    custom.clear();
-  }
   std::string by_default = options.defaultTopicSuffix;
-  if (!by_default.empty() && by_default.front() != '/' && !options.defaultTopicPrefix.empty()) {
-    by_default = options.defaultTopicPrefix + "/" + by_default;
+  if (!by_default.empty() && by_default.front() != '/') {
+    std::string prefix = options.defaultTopicPrefix;
+    if (!prefix.empty() && prefix.back() != '/') {
+      prefix += '/';
+    }
+    by_default = prefix + by_default;
   }
   return gz::sim::validTopic({custom, by_default});
 }
+
+}  // namespace jetty
+
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_RESOLVED_TOPIC_NAME
+using gz::sim::TopicNameOptions;
+using gz::sim::scopedNamespace;
+#else
+using jetty::TopicNameOptions;
+
+inline std::string scopedNamespace(const gz::sim::EntityComponentManager &, gz::sim::Entity)
+{
+  return "";
+}
 #endif
+
+/// gz-sim's resolvedTopicName, or jetty::'s, with an element of "__default__" (SDF's
+/// default) taken as none: gz-sim 11 would take it for a topic name, and Jetty
+/// (sdf::Sensor::Topic) for none, so that both distributions name the topic as SDF means.
+inline std::string resolved_topic_name(
+  std::shared_ptr<const sdf::Element> sdf, const TopicNameOptions & options)
+{
+  if (sdf->HasElement(options.sdfElementName) &&
+    sdf->Get<std::string>(options.sdfElementName) == "__default__")
+  {
+    sdf = std::make_shared<const sdf::Element>();
+  }
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_RESOLVED_TOPIC_NAME
+  return gz::sim::resolvedTopicName(sdf, options);
+#else
+  return jetty::resolvedTopicName(sdf, options);
+#endif
+}
 
 }  // namespace gz_sensors_rosidl_buffer
 

@@ -393,7 +393,10 @@ Sizes of the example's clouds (one encode on one core of an i7-12700K, ZSTD; LZ4
 
 A node decodes it by subscribing to the raw topic through `point_cloud_transport` with the
 `cloudini` transport (`point_cloud_transport::TransportHints("cloudini")`); it gets the
-`sensor_msgs/PointCloud2`.
+`sensor_msgs/PointCloud2`. A node that decodes with a `point_cloud_transport::PointCloudCodec`
+of its own must keep the codec for as long as the clouds it decoded: the codec unloads
+its plugins when it is destroyed, and the cloud's `rosidl::Buffer`, filled by the plugin,
+has its code in the plugin's library (destroying the cloud after the codec can crash).
 
 #### On the GPU
 

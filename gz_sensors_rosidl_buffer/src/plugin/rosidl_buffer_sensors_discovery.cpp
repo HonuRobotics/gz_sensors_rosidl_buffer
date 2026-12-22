@@ -191,7 +191,7 @@ bool RosidlBufferSensors::sdf_config(
   if (!el) {
     el = std::make_shared<sdf::Element>();
   }
-  const std::string base = resolvedTopicName(el, topic_options);
+  const std::string base = resolved_topic_name(el, topic_options);
   if (base.empty()) {
     warn("no valid topic");
     return false;
@@ -270,7 +270,7 @@ bool RosidlBufferSensors::sdf_config(
     TopicNameOptions info_options;
     info_options.sdfElementName = "camera_info_topic";
     info_options.topicNamespace = topic_options.topicNamespace;
-    info_base = resolvedTopicName(cam->Element(), info_options);
+    info_base = resolved_topic_name(cam->Element(), info_options);
   }
   if (!info_base.empty()) {
     c.info_topic = ros_topic(info_base);
