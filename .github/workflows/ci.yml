@@ -6,28 +6,33 @@ on:
   pull_request:
 
 jobs:
-  rolling:
+  cpu:
     # The cpu mode only: GitHub's runners have no GPU, and cuda_buffer and qc_buffer
     # need one. The gpu mode is compiled by the job below, and tested outside the CI.
+    # Lyrical has Gazebo Jetty (gz-sim 10), Rolling a later Gazebo.
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [rolling, lyrical]
     runs-on: ubuntu-latest
-    container: ros:rolling
+    container: ros:${{ matrix.distro }}
     steps:
       - uses: actions/checkout@v4
         with:
           path: src/gz_sensors_rosidl_buffer
       - name: Dependencies
         run: |
-          # The image comes from an older sync of ros2-testing, where Rolling is released:
-          # bring all of it to the current sync before rosdep adds packages from it, or new
+          # The image comes from an older sync of ros2-testing: bring all of it to the
+          # current sync before rosdep adds packages from it, or new
           # packages (point_cloud_transport) do not link with old ones (class_loader).
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y
-          rosdep update --rosdistro rolling
-          rosdep install -y --rosdistro rolling --from-paths src --ignore-src
+          rosdep update --rosdistro ${{ matrix.distro }}
+          rosdep install -y --rosdistro ${{ matrix.distro }} --from-paths src --ignore-src
       - name: Build and test
         shell: bash
         run: |
-          source /opt/ros/rolling/setup.bash
+          source /opt/ros/${{ matrix.distro }}/setup.bash
           colcon build --event-handlers console_direct+
           colcon test --event-handlers console_direct+
           colcon test-result --verbose

@@ -264,7 +264,9 @@ inline Decoded decode(const CompressedPointCloud2 & msg)
   // As a subscriber gets it: serialized (PointCloudCodec::decodeTyped is not exported).
   rclcpp::SerializedMessage serialized;
   rclcpp::Serialization<CompressedPointCloud2>().serialize_message(&msg, &serialized);
-  point_cloud_transport::PointCloudCodec codec;
+  // Kept for the life of the process: the codec unloads its plugins when it goes, and the
+  // buffer of a message the plugin filled has its code there.
+  static point_cloud_transport::PointCloudCodec codec;
   if (!codec.decode("cloudini", serialized, d.ros)) {
     ADD_FAILURE() << "point_cloud_transport's cloudini plugin did not decode it";
   }
