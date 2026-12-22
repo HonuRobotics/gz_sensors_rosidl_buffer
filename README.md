@@ -407,7 +407,10 @@ Sizes of the example's clouds (one encode on one core of an i7-12700K, ZSTD; LZ4
 
 A node decodes it by subscribing to the raw topic through `point_cloud_transport` with the
 `cloudini` transport (`point_cloud_transport::TransportHints("cloudini")`); it gets the
-`sensor_msgs/PointCloud2`.
+`sensor_msgs/PointCloud2`. A node that decodes with a `point_cloud_transport::PointCloudCodec`
+of its own must keep the codec for as long as the clouds it decoded: the codec unloads
+its plugins when it is destroyed, and the cloud's `rosidl::Buffer`, filled by the plugin,
+has its code in the plugin's library (destroying the cloud after the codec can crash).
 
 #### On the GPU
 
@@ -537,7 +540,8 @@ What the `gpu` mode does with each frame, in Gazebo's render thread:
 
 ### Requirements
 
-- ROS 2 Rolling (where `rosidl::Buffer` is), on Ubuntu, with its Gazebo vendor packages
+- ROS 2 Rolling or Lyrical (where `rosidl::Buffer` is; Lyrical has Gazebo Jetty, whose
+  topics have no model namespaces), on Ubuntu, with its Gazebo vendor packages
   (`gz_sim_vendor`, `gz_rendering_vendor`, ...) and `vision_msgs` (the bounding box
   camera's boxes), OpenCV and libturbojpeg (the compressed images), `point_cloud_interfaces`
   and `cloudini_lib` (the `/cloudini` point clouds). rosdep installs them.
@@ -900,6 +904,28 @@ start once its links are in the render scene, and stop (publishers and render ob
 destroyed) when it is removed; spawned again, they are made again. The `/tf_static` parent
 frame is the link's name alone, as robot_state_publisher names a URDF's links: two robots
 with the same link names need their own `<frame_id>`s.
+
+### Render passes of other systems
+
+The plugin renders each sensor with render cameras of its own, in the same scene as
+Gazebo's. A system that adds a render pass to a sensor's camera (a lens effect, say) and
+wants the plugin's images to have it too finds them by name. These names are kept, and
+`test_render_camera_names` checks them:
+
+- `rosidl_buffer#<n>_<sensor>`: the render sensor of every kind of sensor (the camera, the
+  depth camera of an RGB-D or depth camera, the wide angle, thermal or segmentation camera,
+  the GPU lidar), and the camera that renders a bounding box camera's image.
+- `rosidl_buffer#<n>_<sensor>_boxes`: the camera that renders a bounding box camera's boxes.
+
+`<sensor>` is the sensor's name in the plugin (an SDF sensor's `<model>::<link>::<sensor>`,
+the name of Gazebo's own camera of it). `<n>` is a number that changes when the sensor is
+made again (its model respawned): a system keeps no camera by its full name, but each
+time it looks (when it adds its passes to new render sensors, say) takes the one whose name
+is `rosidl_buffer#`, digits, `_` and the sensor's name (a regular expression such as
+`rosidl_buffer#[0-9]+_<sensor>`, as the test's; not a suffix alone, which `my_<sensor>`
+would also have). Other
+render sensors of the plugin, such as the second camera of a panoptic segmentation camera
+(`_labels`), are not part of this and may change.
 
 ## Measure
 

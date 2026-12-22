@@ -129,17 +129,29 @@ target_include_directories(${PROJECT_NAME}-schedule PUBLIC src)
 target_link_libraries(${PROJECT_NAME}-schedule PUBLIC ${PROJECT_NAME}-config)
 target_link_libraries(${PROJECT_NAME}-system ${PROJECT_NAME}-schedule)
 
-# Does gz-sim let a system render on demand (gz-sim issue 4246, pull request 4405)?
+# Does gz-sim compile `source`, a feature only some of its versions have? Then the system is
+# built with the definition `name`.
 include(CheckCXXSourceCompiles)
-set(CMAKE_REQUIRED_LIBRARIES gz-sim::gz-sim)
-check_cxx_source_compiles("
+function(check_gz_sim_feature name source)
+  set(CMAKE_REQUIRED_LIBRARIES gz-sim::gz-sim)
+  check_cxx_source_compiles("${source}" ${name})
+  if(${name})
+    target_compile_definitions(${PROJECT_NAME}-system PRIVATE ${name})
+  endif()
+endfunction()
+
+# Has gz-sim its helpers for topic names in a model's namespace (gz-sim 11)? Without them
+# (gz-sim 10, Jetty) topic_names.hpp resolves the names as Jetty does: no namespaces.
+check_gz_sim_feature(GZ_SENSORS_ROSIDL_BUFFER_HAVE_RESOLVED_TOPIC_NAME "
+#include <gz/sim/Util.hh>
+int main() {gz::sim::TopicNameOptions o; return o.sdfElementName.size();}
+")
+
+# Does gz-sim let a system render on demand (gz-sim issue 4246, pull request 4405)?
+check_gz_sim_feature(GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER "
 #include <gz/sim/rendering/Events.hh>
 int main() {return sizeof(gz::sim::events::OnDemandRender) == 0;}
-" GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
-unset(CMAKE_REQUIRED_LIBRARIES)
-if(GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
-  target_compile_definitions(${PROJECT_NAME}-system PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
-endif()
+")
 
 # The gpu mode's check of its conversions against the CPU: what of it needs no GPU (a
 # library of its own, which the tests link too).
@@ -188,6 +200,9 @@ if(BUILD_TESTING)
   add_sensors_test(test_camera_info)
   add_sensors_test(test_visibility_mask)
   target_link_libraries(test_visibility_mask ${vision_msgs_TARGETS})
+  # The render cameras' names, which other systems find them by.
+  add_sensors_test(test_render_camera_names)
+  target_link_libraries(test_render_camera_names gz-rendering::gz-rendering)
   # With gz-sim's on demand rendering, the frames rendered: the sensors', not every step's.
   add_sensors_test(test_render_on_demand)
   if(GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
@@ -233,6 +248,13 @@ int main() {return image_transport::getLoadableTransports().size() > 1000;}"
   target_link_libraries(test_render_schedule ${PROJECT_NAME}-schedule)
   ament_add_gtest(test_stereo_baselines test/plugin/test_stereo_baselines.cpp)
   target_link_libraries(test_stereo_baselines ${PROJECT_NAME}-schedule)
+  ament_add_gtest(test_topic_names test/plugin/test_topic_names.cpp)
+  target_include_directories(test_topic_names PRIVATE src)
+  target_link_libraries(test_topic_names gz-sim::gz-sim)
+  if(GZ_SENSORS_ROSIDL_BUFFER_HAVE_RESOLVED_TOPIC_NAME)
+    target_compile_definitions(test_topic_names PRIVATE
+      GZ_SENSORS_ROSIDL_BUFFER_HAVE_RESOLVED_TOPIC_NAME)
+  endif()
   ament_add_gtest(test_range_noise test/rendering/test_range_noise.cpp)
   target_include_directories(test_range_noise PRIVATE src)
   ament_add_gtest(test_sensor_config test/plugin/test_sensor_config.cpp)
