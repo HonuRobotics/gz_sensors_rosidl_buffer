@@ -12,8 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// The plugin's render cameras are named rosidl_buffer#<n>_<sensor>: systems that add a
-// render pass to a sensor's camera find them by it (README, "Render passes of other
+// The plugin's render sensors are named rosidl_buffer#<n>_<sensor> (and a bounding box
+// camera's boxes rosidl_buffer#<n>_<sensor>_boxes): systems that add a render pass to a
+// sensor's camera find them by it (README, "Render passes of other
 // systems"). The server runs in this process, so its render scene is this test's too.
 
 #include <gtest/gtest.h>
@@ -35,10 +36,19 @@ using gz_sensors_rosidl_buffer_test::world;
 
 TEST(RenderCameraNames, TheCamerasAreNamedAfterTheirSensor)
 {
-  Simulation sim(world(std::string("<camera name=\"cam\">") + kSize + "</camera>" +
-    "<bounding_box_camera name=\"boxes\">" + kSize + "</bounding_box_camera>"));
-  Listener cam(sim.node(), "/cam/image"), boxes(sim.node(), "/boxes/image");
+  std::string sensors = "<lidar name=\"lidar\"><samples>32</samples>"
+    "<vertical_samples>1</vertical_samples><near>0.1</near><far>10</far></lidar>";
+  for (const char * kind : {"camera", "bounding_box_camera", "rgbd_camera", "depth_camera",
+      "wide_angle_camera", "thermal_camera", "segmentation_camera"})
+  {
+    sensors += std::string("<") + kind + " name=\"" + kind + "\">" + kSize + "</" + kind + ">";
+  }
+  Simulation sim(world(sensors));
+  Listener cam(sim.node(), "/camera/image"), boxes(sim.node(), "/bounding_box_camera/image");
   ASSERT_TRUE(sim.spin_until([&]() {return cam.image && boxes.image;}));
+  // The plugin's sensors are all made: the scene is read with the server stopped, so that
+  // its render thread does not use it meanwhile.
+  sim.server().Stop();
   auto scene = gz::rendering::sceneFromFirstRenderEngine();
   ASSERT_NE(nullptr, scene);
   // Every sensor of the scene whose name is the plugin's, with its number taken out
@@ -51,7 +61,11 @@ TEST(RenderCameraNames, TheCamerasAreNamedAfterTheirSensor)
       names.insert(m[1]);
     }
   }
-  EXPECT_EQ(1u, names.count("cam"));
-  EXPECT_EQ(1u, names.count("boxes"));  // the bounding box camera's image
-  EXPECT_EQ(1u, names.count("boxes_boxes"));  // its boxes
+  for (const char * sensor : {"camera", "rgbd_camera", "depth_camera", "wide_angle_camera",
+      "thermal_camera", "segmentation_camera", "lidar",
+      "bounding_box_camera",  // the bounding box camera's image
+      "bounding_box_camera_boxes"})  // its boxes
+  {
+    EXPECT_EQ(1u, names.count(sensor)) << sensor;
+  }
 }
