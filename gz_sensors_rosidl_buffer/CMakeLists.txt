@@ -198,6 +198,9 @@ if(BUILD_TESTING)
   add_sensors_test(test_node_and_qos)
   add_sensors_test(test_default_qos)
   add_sensors_test(test_camera_info)
+  # The render cameras' names, which other systems find them by.
+  add_sensors_test(test_render_camera_names)
+  target_link_libraries(test_render_camera_names gz-rendering::gz-rendering)
   # With gz-sim's on demand rendering, the frames rendered: the sensors', not every step's.
   add_sensors_test(test_render_on_demand)
   if(GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)

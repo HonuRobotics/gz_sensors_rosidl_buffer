@@ -890,6 +890,28 @@ destroyed) when it is removed; spawned again, they are made again. The `/tf_stat
 frame is the link's name alone, as robot_state_publisher names a URDF's links: two robots
 with the same link names need their own `<frame_id>`s.
 
+### Render passes of other systems
+
+The plugin renders each sensor with render cameras of its own, in the same scene as
+Gazebo's. A system that adds a render pass to a sensor's camera (a lens effect, say) and
+wants the plugin's images to have it too finds them by name. These names are kept, and
+`test_render_camera_names` checks them:
+
+- `rosidl_buffer#<n>_<sensor>`: the render sensor of every kind of sensor (the camera, the
+  depth camera of an RGB-D or depth camera, the wide angle, thermal or segmentation camera,
+  the GPU lidar), and the camera that renders a bounding box camera's image.
+- `rosidl_buffer#<n>_<sensor>_boxes`: the camera that renders a bounding box camera's boxes.
+
+`<sensor>` is the sensor's name in the plugin (an SDF sensor's `<model>::<link>::<sensor>`,
+the name of Gazebo's own camera of it). `<n>` is a number that changes when the sensor is
+made again (its model respawned): a system keeps no camera by its full name, but each
+time it looks (when it adds its passes to new render sensors, say) takes the one whose name
+is `rosidl_buffer#`, digits, `_` and the sensor's name (a regular expression such as
+`rosidl_buffer#[0-9]+_<sensor>`, as the test's; not a suffix alone, which `my_<sensor>`
+would also have). Other
+render sensors of the plugin, such as the second camera of a panoptic segmentation camera
+(`_labels`), are not part of this and may change.
+
 ## Measure
 
 `gz_sensors_rosidl_buffer_tools` has a system for measurements, kept out of the sensor
