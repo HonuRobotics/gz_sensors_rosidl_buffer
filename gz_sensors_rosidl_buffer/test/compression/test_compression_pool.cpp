@@ -112,7 +112,8 @@ public:
       probe_->on_encode(in.header().stamp.sec);
     }
     EXPECT_TRUE(out.empty());
-    out.assign(in.host_bytes(), in.host_bytes() + in.size());
+    const auto bytes = in.host_bytes();
+    out.assign(bytes.begin(), bytes.end());
     format = "probe";
   }
 

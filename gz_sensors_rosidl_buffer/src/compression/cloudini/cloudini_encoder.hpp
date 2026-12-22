@@ -30,6 +30,7 @@
 #define COMPRESSION__CLOUDINI__CLOUDINI_ENCODER_HPP_
 
 #include <cstdint>
+#include <span>  // NOLINT(build/include_order): C++20, unknown to cpplint
 #include <string>
 #include <vector>
 
@@ -61,15 +62,16 @@ public:
   explicit CloudiniEncoder(const CloudiniSettings & settings = {});
 
   /// Encodes `data`, raw.width * raw.height points of raw.point_step bytes laid out as
-  /// raw.fields, into `out` (CompressedPointCloud2::compressed_data). raw.data is not read:
-  /// it may be in GPU memory, or moved out. Not thread safe: one encoder per output (it keeps
-  /// the V6 state of the stream).
+  /// raw.fields, into `out` (CompressedPointCloud2::compressed_data); throws
+  /// std::invalid_argument if `data` is smaller than that. raw.data is not read: it may be
+  /// in GPU memory, or moved out. Not thread safe: one encoder per output (it keeps the V6
+  /// state of the stream).
   void encode(
-    const sensor_msgs::msg::PointCloud2 & raw, const uint8_t * data,
+    const sensor_msgs::msg::PointCloud2 & raw, std::span<const uint8_t> data,
     std::vector<uint8_t> & out);
   /// The same, into a whole message (see fill()).
   void encode(
-    const sensor_msgs::msg::PointCloud2 & raw, const uint8_t * data,
+    const sensor_msgs::msg::PointCloud2 & raw, std::span<const uint8_t> data,
     point_cloud_interfaces::msg::CompressedPointCloud2 & out);
   /// Everything of `out` but compressed_data, from `raw` (header, size, fields, steps,
   /// is_dense; raw.data not read), as cloudini_ros, and format "cloudini".

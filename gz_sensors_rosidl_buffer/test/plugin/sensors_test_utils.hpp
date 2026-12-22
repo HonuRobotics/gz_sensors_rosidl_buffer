@@ -40,6 +40,19 @@
 namespace gz_sensors_rosidl_buffer_test
 {
 
+/// An environment variable's value, or `otherwise` without it.
+inline std::string env(const char * name, const char * otherwise)
+{
+  const char * value = std::getenv(name);
+  return value ? value : otherwise;
+}
+
+/// The mode under test (SENSORS_TEST_MODE: cpu, the default, or gpu) and the storage of the
+/// gpu mode (SENSORS_TEST_STORAGE: cuda, the default, or qc).
+inline std::string test_mode() {return env("SENSORS_TEST_MODE", "cpu");}
+inline std::string test_storage() {return env("SENSORS_TEST_STORAGE", "cuda");}
+inline bool testing_gpu() {return test_mode() == "gpu";}
+
 /// The size of the tests' images, as elements of a sensor.
 inline const char * const kSize = "<width>64</width><height>48</height>";
 
@@ -119,7 +132,8 @@ inline bool has(const std::string & text, const std::string & what)
 }
 
 /// A world with a lit box in front of the origin, the Sensors system and the plugin with
-/// `plugin_elements` (the sensors, and anything else of its <plugin>) in the cpu mode.
+/// `plugin_elements` (the sensors, and anything else of its <plugin>) in the mode under
+/// test (test_mode(), test_storage()).
 inline std::string world(const std::string & plugin_elements)
 {
   return
@@ -135,7 +149,9 @@ inline std::string world(const std::string & plugin_elements)
     </plugin>
     <plugin filename="gz_sensors_rosidl_buffer-system"
             name="gz_sensors_rosidl_buffer::RosidlBufferSensors">
-      <mode>cpu</mode>
+      <mode>)"
+    +
+    test_mode() + "</mode><storage>" + test_storage() + R"(</storage>
       <rate>30</rate>)"
     +
     plugin_elements +

@@ -86,6 +86,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <span>  // NOLINT(build/include_order): C++20, unknown to cpplint
 #include <string>
 #include <thread>
 #include <vector>
@@ -174,8 +175,8 @@ public:
   /// The bytes of data() in CPU memory: data().data() for a cpu buffer, else a copy made
   /// once, on the first call, in the calling thread (the worker's): for cuda, in that
   /// thread's pinned staging buffer, valid until the thread copies its next frame (that is,
-  /// during the encode).
-  const uint8_t * host_bytes() const;
+  /// during the encode). Its size is size().
+  std::span<const uint8_t> host_bytes() const;
   /// The size of data(), in bytes.
   size_t size() const {return data().size();}
   /// Milliseconds the copy of host_bytes() took (0 for a cpu buffer).
@@ -320,7 +321,10 @@ private:
   std::deque<std::shared_ptr<Channel>> ready_;
   // The channel each worker has a reference to (its job in flight), for close() to wait.
   std::vector<const Channel *> held_;
-  std::vector<std::thread> threads_;
+  // Joined by stop(), or by their destructors: no way out of the pool leaves one joinable.
+  // They take no std::stop_token: stop() (the destructor's, or the constructor's catch)
+  // is what ends them, with stop_; a jthread destroyed without it would wait for ever.
+  std::vector<std::jthread> threads_;
   bool stop_ = false;
 };
 

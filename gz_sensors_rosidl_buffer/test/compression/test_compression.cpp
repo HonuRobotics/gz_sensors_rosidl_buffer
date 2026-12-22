@@ -177,7 +177,8 @@ public:
     const int now = ++inside;
     max_inside = std::max(max_inside.load(), now);
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    out.assign(in.host_bytes(), in.host_bytes() + in.size());
+    const auto bytes = in.host_bytes();
+    out.assign(bytes.begin(), bytes.end());
     format = "slow";
     --inside;
   }
@@ -476,7 +477,7 @@ TEST(Compression, CudaInputToTheCpu)
   EXPECT_FALSE(in.stored_in(Storage::kQc));
   // In a thread of its own, as a worker: the copy is valid in that thread.
   const bool same = std::async(std::launch::async, [&in, &bytes]() {
-        return std::memcmp(in.host_bytes(), bytes.data(), bytes.size()) == 0;
+        return std::memcmp(in.host_bytes().data(), bytes.data(), bytes.size()) == 0;
       }).get();
   EXPECT_TRUE(same);
   EXPECT_GT(in.copy_ms(), 0.0);

@@ -27,25 +27,18 @@
 #include "gz/msgs/entity.pb.h"
 #include "gz/msgs/entity_factory.pb.h"
 #include "gz/transport/Node.hh"
+#include "plugin/sensors_test_utils.hpp"
 
 namespace gz_sensors_rosidl_buffer_test
 {
-
-/// An environment variable's value, or `otherwise` without it.
-inline std::string env(const char * name, const char * otherwise)
-{
-  const char * value = std::getenv(name);
-  return value ? value : otherwise;
-}
 
 /// The plugin with `elements`, in the mode under test.
 inline std::string plugin(const std::string & elements)
 {
   return std::string("<plugin filename=\"gz_sensors_rosidl_buffer-system\" ") +
          "name=\"gz_sensors_rosidl_buffer::RosidlBufferSensors\"><mode>" +
-         env("SENSORS_TEST_MODE", "cpu") + "</mode><storage>" +
-         env("SENSORS_TEST_STORAGE", "cuda") + "</storage><rate>30</rate>" + elements +
-         "</plugin>";
+         test_mode() + "</mode><storage>" + test_storage() + "</storage><rate>30</rate>" +
+         elements + "</plugin>";
 }
 
 /// A model of one link, as a file to spawn; `inside` goes in the <model>.

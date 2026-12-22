@@ -67,20 +67,20 @@ const float kNaN = std::numeric_limits<float>::quiet_NaN();
 
 TEST(Mismatches, CountsTheBytesThatDiffer)
 {
-  EXPECT_EQ(0u, mismatches({}, {}));
-  EXPECT_EQ(0u, mismatches({1, 2, 3}, {1, 2, 3}));
-  EXPECT_EQ(1u, mismatches({1, 2, 3}, {1, 2, 4}));
-  EXPECT_EQ(3u, mismatches({1, 2, 3}, {3, 1, 2}));
+  EXPECT_EQ(0u, mismatches(Bytes{}, Bytes{}));
+  EXPECT_EQ(0u, mismatches(Bytes{1, 2, 3}, Bytes{1, 2, 3}));
+  EXPECT_EQ(1u, mismatches(Bytes{1, 2, 3}, Bytes{1, 2, 4}));
+  EXPECT_EQ(3u, mismatches(Bytes{1, 2, 3}, Bytes{3, 1, 2}));
   // Bytes are exact: the tolerance is of floats.
-  EXPECT_EQ(1u, mismatches({100}, {101}, false, 0.5f));
+  EXPECT_EQ(1u, mismatches(Bytes{100}, Bytes{101}, false, 0.5f));
 }
 
 TEST(Mismatches, BuffersOfDifferentSizesDifferInEverything)
 {
-  EXPECT_EQ(5u, mismatches({1, 2, 3}, {1, 2, 3, 4, 5}));
-  EXPECT_EQ(5u, mismatches({1, 2, 3, 4, 5}, {1, 2, 3}));
+  EXPECT_EQ(5u, mismatches(Bytes{1, 2, 3}, Bytes{1, 2, 3, 4, 5}));
+  EXPECT_EQ(5u, mismatches(Bytes{1, 2, 3, 4, 5}, Bytes{1, 2, 3}));
   // What a failed read back of the conversion gives: nothing.
-  EXPECT_EQ(4u, mismatches({}, {1, 2, 3, 4}));
+  EXPECT_EQ(4u, mismatches(Bytes{}, Bytes{1, 2, 3, 4}));
   EXPECT_EQ(8u, mismatches(floats({1.0f}), floats({1.0f, 2.0f}), true, 1e-5f));
 }
 

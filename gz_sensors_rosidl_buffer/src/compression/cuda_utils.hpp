@@ -69,11 +69,16 @@ struct FreeHost
 using Stream = std::unique_ptr<std::remove_pointer_t<cudaStream_t>, Release>;
 /// An event.
 using Event = std::unique_ptr<std::remove_pointer_t<cudaEvent_t>, Release>;
+/// What device or page-locked memory can hold: types the CUDA copies move as bytes (which
+/// also have a trivial destructor: cudaFree runs none).
+template<typename T>
+concept CudaMemoryType = std::is_trivially_copyable_v<T>;
+
 /// Device memory (cudaMalloc).
-template<typename T = uint8_t>
+template<CudaMemoryType T = uint8_t>
 using DeviceMemory = std::unique_ptr<T, FreeDevice>;
 /// Page-locked host memory (cudaMallocHost, cudaHostAlloc).
-template<typename T = uint8_t>
+template<CudaMemoryType T = uint8_t>
 using HostMemory = std::unique_ptr<T, FreeHost>;
 
 /// A stream that does not synchronize with the default stream. `what` is cuda_check's.
@@ -94,7 +99,7 @@ inline Event make_event(const char * what = "cudaEventCreate")
 }
 
 /// `bytes` of device memory (not `bytes` elements).
-template<typename T = uint8_t>
+template<CudaMemoryType T = uint8_t>
 DeviceMemory<T> device_memory(size_t bytes, const char * what = "cudaMalloc")
 {
   void * memory = nullptr;
@@ -104,7 +109,7 @@ DeviceMemory<T> device_memory(size_t bytes, const char * what = "cudaMalloc")
 
 /// `bytes` of page-locked host memory; with cudaHostAllocMapped in `flags`, memory the
 /// device can address too (cudaHostGetDevicePointer).
-template<typename T = uint8_t>
+template<CudaMemoryType T = uint8_t>
 HostMemory<T> host_memory(
   size_t bytes, const char * what = "cudaMallocHost", unsigned int flags = cudaHostAllocDefault)
 {

@@ -328,7 +328,7 @@ size_t check_cloud(
 
   // Resolutions refined as the CPU encoder does.
   CompressedPointCloud2 cpu_msg;
-  cpu.encode(c.meta, c.data.data(), cpu_msg);
+  cpu.encode(c.meta, c.data, cpu_msg);
   std::vector<std::vector<uint8_t>> chunks;
   gpu.stage1(c.meta, dev.get(), chunks);
   const auto & info = gpu.last_info();
@@ -408,7 +408,7 @@ void time_cloud(const Cloud & c)
       EXPECT_EQ(cudaMemcpy(host.data(), dev.get(), host.size(), cudaMemcpyDeviceToHost),
         cudaSuccess);
       stamp(2);
-      cpu.encode(c.meta, host.data(), out);
+      cpu.encode(c.meta, host, out);
       stamp(3);
       for (int i = 0; k > 0 && i < 3; ++i) {
         t[2 * i].push_back(w[i + 1] - w[i]);
@@ -594,7 +594,7 @@ TEST(CloudiniGpuOutputEncoder, ACudaCloudIsEncodedWhereItIsAndACpuOneOnTheCpu)
   const CloudiniSettings s;
   CloudiniEncoder cpu(s);
   CompressedPointCloud2 cpu_msg;
-  cpu.encode(c.meta, c.data.data(), cpu_msg);
+  cpu.encode(c.meta, c.data, cpu_msg);
   const Decoded ref = decode(cpu_msg);
 
   // As the plugin publishes it: the message's data in a cuda_buffer, written on a stream
@@ -683,6 +683,13 @@ TEST(CudaOwners, CheckThrowsWithTheErrorAndWhat)
     EXPECT_EQ(std::string("the step: ") + cudaGetErrorString(cudaErrorInvalidValue), e.what());
   }
 }
+
+// Device and page-locked memory hold what the CUDA copies move as bytes, and need no
+// constructor or destructor: a type that has them does not compile there.
+static_assert(gz_sensors_rosidl_buffer::cuda::CudaMemoryType<uint8_t>);
+static_assert(gz_sensors_rosidl_buffer::cuda::CudaMemoryType<float>);
+static_assert(!gz_sensors_rosidl_buffer::cuda::CudaMemoryType<std::string>);
+static_assert(!gz_sensors_rosidl_buffer::cuda::CudaMemoryType<std::vector<uint8_t>>);
 
 TEST(CudaOwners, DeviceMemoryGoesBackWithItsOwner)
 {
