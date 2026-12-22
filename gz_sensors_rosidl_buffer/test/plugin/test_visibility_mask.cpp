@@ -211,7 +211,8 @@ TEST(VisibilityMask, ASensorSeesOnlyTheVisualsItsMaskShares)
   // The bounding box camera's image is the masked camera's, with the boxes drawn on it.
   // gz-rendering applies the mask to the boxes since its pull request 1434 (in Gazebo
   // Rotary's main; not in Rolling's gz_rendering_vendor 0.5.3): before, the box is
-  // detected still, and drawn on the background.
+  // detected still, and drawn on the background. Once every gz-rendering the plugin supports
+  // has 1434, expect masked_boxes' detections empty and its image of one pixel instead.
   EXPECT_EQ(1u, open_boxes.last->detections.size());
   EXPECT_LE(masked_boxes.last->detections.size(), 1u);
   ASSERT_TRUE(masked_boxes_image);
