@@ -55,8 +55,10 @@ A sensor with a `<parent>` link moves with it, and its pose is published in `/tf
 A sensor with a `<visibility_mask>` (a number, decimal or after `0x`; every kind of sensor
 takes it, and an SDF sensor's `<camera>` or `<lidar>` has it) sees only the visuals whose
 `<visibility_flags>` share a bit with it, as Gazebo's sensors: a world can hide the water
-from a lidar. gz-rendering applies it to the camera, the wide angle camera, the bounding
-box camera and the lidar. Its depth camera (so the depth and the RGB-D cameras), thermal
+from a lidar. gz-rendering applies it to the camera, the wide angle camera and the lidar,
+and to the bounding box camera's boxes since its pull request 1434 (in Gazebo Rotary's
+`main`; with an older gz-rendering the boxes include the hidden visuals, drawn on an image
+without them). Its depth camera (so the depth and the RGB-D cameras), thermal
 camera and segmentation camera see every visual whatever their mask, as Gazebo's own
 sensors of those kinds do; the plugin warns when one of them has a mask. A value that is
 not a 32-bit number leaves the sensor out. Without a mask, or with SDF's default (every

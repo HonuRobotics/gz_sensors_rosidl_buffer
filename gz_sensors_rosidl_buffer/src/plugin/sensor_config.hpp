@@ -192,7 +192,8 @@ bool visibility_mask_of(const std::string & text, uint32_t & mask);
 
 /// Whether gz-rendering's sensor of a kind applies its visibility mask. Its depth camera
 /// (so the depth and RGB-D cameras), thermal camera and segmentation camera render every
-/// visual whatever their mask, and so do Gazebo's own sensors of those kinds.
+/// visual whatever their mask, and so do Gazebo's own sensors of those kinds. (Its bounding
+/// box camera applies it to the boxes since gz-rendering pull request 1434.)
 bool applies_visibility_mask(SensorType type);
 
 /// The anti-aliasing of the camera of a kind of sensor when it gives none, as Gazebo's

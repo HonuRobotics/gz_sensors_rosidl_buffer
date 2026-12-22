@@ -16,9 +16,9 @@
 // <visibility_mask>, as Gazebo's: the plugin's own sensors and the SDF ones. (A world can
 // hide a surface from a lidar this way: VRX hides the sea from its lidars.) Each kind, with
 // a mask and without, in front of a box seen only by flag 8: gz-rendering applies the mask
-// to the camera, the wide angle camera, the bounding box camera and the lidar; its depth
-// (so the depth and RGB-D cameras), thermal and segmentation cameras see every visual, and
-// the plugin says so.
+// to the camera, the wide angle camera and the lidar, and to the bounding box camera's boxes
+// since its pull request 1434; its depth (so the depth and RGB-D cameras), thermal and
+// segmentation cameras see every visual, and the plugin says so.
 
 #include <gtest/gtest.h>
 
@@ -190,13 +190,16 @@ TEST(VisibilityMask, ASensorSeesOnlyTheVisualsItsMaskShares)
   // apply it see only the background, and the others see the box still, with a warning.
   // (If one of those does not see it, gz-rendering applies the mask now: change
   // applies_visibility_mask, its warning and the README.)
+  const Image * masked_boxes_image = nullptr;
   for (const Shown & s : shown) {
     SCOPED_TRACE(s.image->sub->get_topic_name());
     const std::string kind = s.sensor.substr(0, s.sensor.rfind('_'));
     const bool applies = kind == "camera" || kind == "wide_angle_camera" ||
       kind == "bounding_box_camera";
     const bool masked_sensor = s.sensor.ends_with("_masked");
-    if (masked_sensor && applies) {
+    if (masked_sensor && kind == "bounding_box_camera") {
+      masked_boxes_image = s.image->last.get();  // below
+    } else if (masked_sensor && applies) {
       EXPECT_EQ(1u, pixels(*s.image->last));
     } else {
       EXPECT_GT(pixels(*s.image->last), 1u);
@@ -205,6 +208,12 @@ TEST(VisibilityMask, ASensorSeesOnlyTheVisualsItsMaskShares)
       " does not apply <visibility_mask>";
     EXPECT_EQ(masked_sensor && !applies, has(log, warning)) << warning;
   }
-  EXPECT_TRUE(masked_boxes.last->detections.empty());
+  // The bounding box camera's image is the masked camera's, with the boxes drawn on it.
+  // gz-rendering applies the mask to the boxes since its pull request 1434 (in Gazebo
+  // Rotary's main; not in Rolling's gz_rendering_vendor 0.5.3): before, the box is
+  // detected still, and drawn on the background.
   EXPECT_EQ(1u, open_boxes.last->detections.size());
+  EXPECT_LE(masked_boxes.last->detections.size(), 1u);
+  ASSERT_TRUE(masked_boxes_image);
+  EXPECT_EQ(masked_boxes.last->detections.empty(), pixels(*masked_boxes_image) == 1u);
 }
