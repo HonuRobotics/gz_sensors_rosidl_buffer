@@ -22,6 +22,7 @@
 //     <storage>cuda</storage>   <!-- gpu mode: cuda | qc -->
 //     <rate>30</rate>           <!-- Hz, the sensors' default <update_rate> -->
 //     <log_timing>false</log_timing>           <!-- optional: render and publish times -->
+//     <always_render>false</always_render>     <!-- optional: render with no subscriber too -->
 //     <sdf_sensors>false</sdf_sensors>  <!-- optional: also the SDF <sensor>s (see below) -->
 //     <compression>...</compression>  <!-- optional: every sensor's default (see below) -->
 //     <compression_threads>4</compression_threads>  <!-- optional: the encoders' threads -->
@@ -434,6 +435,7 @@ void RosidlBufferSensors::Configure(
   storage_name_ = sdf->Get<std::string>("storage", to_string(Storage::kCpu)).first;
   const double rate = sdf->Get<double>("rate", 30.0).first;
   log_timing_ = sdf->Get<bool>("log_timing", false).first;
+  always_render_ = sdf->Get<bool>("always_render", false).first;
   // The plugin's <compression>: the default of every sensor (the SDF sensors take it).
   compression_ = compression::read_settings(sdf, compression::Settings(), "plugin");
   compression_threads_ = compression::read_threads(sdf);

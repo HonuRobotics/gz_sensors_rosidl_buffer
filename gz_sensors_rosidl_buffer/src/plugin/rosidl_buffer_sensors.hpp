@@ -290,6 +290,8 @@ private:
     const uint8_t * colored_frame = nullptr;
     // gpu mode: every output's first message was checked; no more CPU readback.
     bool checked = false;
+    // Rendered at least once: its first frame is rendered whoever listens (see wanted).
+    bool rendered = false;
     // LaserScan of a lidar (<laser_scan>): not a rosidl::Buffer, so not an Output.
     rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr scan_pub;
     bool scan_checked = false;  // gpu mode: its first LaserScan was checked
@@ -363,6 +365,14 @@ private:
 
   /// Whether an output's compressed twin has subscribers.
   static bool compressing(const Output & o);
+
+  /// Whether a sensor is rendered in a frame it is due in: while one of its topics has a
+  /// subscriber (an output, raw or compressed, its LaserScan, its boxes or its
+  /// CameraInfo), as gz-sensors renders a sensor only while it has connections; and
+  /// always for its first frame, until its camera's intrinsics are taken, and with
+  /// <always_render>. The gpu mode checks its outputs on the frames it publishes, once
+  /// someone listens. Render thread.
+  bool wanted(const Sensor & s) const;
 
   /// Stops a sensor's publishers.
   void unpublish(Sensor & s);
@@ -646,6 +656,7 @@ private:
   // events::Render, or events::OnDemandRender where gz-sim has it: on_render
   gz::common::ConnectionPtr render_connection_;
   bool log_timing_ = false;  // <log_timing>
+  bool always_render_ = false;  // <always_render>: render with no subscriber too
 };
 
 }  // namespace gz_sensors_rosidl_buffer

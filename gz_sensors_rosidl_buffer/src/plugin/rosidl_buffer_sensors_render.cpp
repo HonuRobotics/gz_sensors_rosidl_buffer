@@ -179,12 +179,18 @@ void RosidlBufferSensors::on_render()
         continue;
       }
       s->slot = slot;
+      // Nobody listens: not rendered, as gz-sensors renders a sensor only while it has
+      // connections. A subscriber that comes gets frames from the next period on.
+      if (!wanted(*s)) {
+        continue;
+      }
       // The lidar noise of this frame: new for every frame and sensor, the same in
       // both modes and runs.
       s->geometry.seed = noise_hash(static_cast<uint32_t>(slot)) ^
         noise_hash(static_cast<uint32_t>(i) + 0x9e3779b9u);
       const auto t0 = Clock::now();
       render(*s);
+      s->rendered = true;
       if (s->intrinsics_pending) {
         // Rendered once: its camera now has the projection it renders with.
         camera_intrinsics(*s);
@@ -613,6 +619,24 @@ void RosidlBufferSensors::fill_cpu(Sensor & s, const Output & o, uint8_t * out)
     default:
       break;
   }
+}
+
+bool RosidlBufferSensors::wanted(const Sensor & s) const
+{
+  // Not the gpu mode's check of its outputs, which can take up to 300 frames of a scene
+  // the same upside down: it is made on the frames published, once someone listens.
+  if (always_render_ || !s.rendered || s.intrinsics_pending) {
+    return true;
+  }
+  const auto heard = [](const rclcpp::PublisherBase * pub) {
+      return pub && pub->get_subscription_count() > 0;
+    };
+  for (const auto & o : s.outputs) {
+    if (heard(o.pub.get()) || compressing(o)) {
+      return true;
+    }
+  }
+  return heard(s.scan_pub.get()) || heard(s.boxes_pub.get()) || heard(s.info_pub.get());
 }
 
 }  // namespace gz_sensors_rosidl_buffer
