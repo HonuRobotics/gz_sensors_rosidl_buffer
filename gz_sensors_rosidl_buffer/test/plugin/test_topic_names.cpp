@@ -116,10 +116,10 @@ TEST(TopicNames, DefaultIsNoTopic)
 // Without a namespace, as gz-sim 11's helper.
 TEST(TopicNames, AsGzSimWithoutANamespace)
 {
-  for (const std::string topic : {"", "lidar", "/a/lidar", "a b"}) {
-    for (const std::string suffix : {"", "scan", "/abs"}) {
-      for (const std::string prefix : {"", "/p", "/p/"}) {
-        SCOPED_TRACE("<topic>" + topic + " prefix " + prefix + " suffix " + suffix);
+  for (const char * topic : {"", "lidar", "/a/lidar", "a b"}) {
+    for (const char * suffix : {"", "scan", "/abs"}) {
+      for (const char * prefix : {"", "/p", "/p/"}) {
+        SCOPED_TRACE(std::string("<topic>") + topic + " prefix " + prefix + " suffix " + suffix);
         jetty::TopicNameOptions j;
         gz::sim::TopicNameOptions g;
         j.sdfElementName = g.sdfElementName = "topic";
