@@ -198,6 +198,8 @@ if(BUILD_TESTING)
   add_sensors_test(test_node_and_qos)
   add_sensors_test(test_default_qos)
   add_sensors_test(test_camera_info)
+  # An SDF depth camera's <depth_camera><clip>, as Gazebo's sensor applies it.
+  add_sensors_test(test_depth_clip)
   add_sensors_test(test_visibility_mask)
   target_link_libraries(test_visibility_mask ${vision_msgs_TARGETS})
   # The render cameras' names, which other systems find them by.

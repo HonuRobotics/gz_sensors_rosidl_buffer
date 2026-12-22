@@ -282,6 +282,14 @@ bool RosidlBufferSensors::setup(const Config & c)
       s->depth = made(scene_->CreateDepthCamera(render_name(c.name)),
           "depth camera");
       set_view(*s->depth, c);
+      // <depth_camera><clip>, as gz-sensors sets it: the depth camera marks what lies
+      // outside, in the depth image and the points alike
+      if (c.depth_far > 0.0) {
+        s->depth->SetDepthFarClipPlane(c.depth_far);
+      }
+      if (c.depth_near > 0.0) {
+        s->depth->SetDepthNearClipPlane(c.depth_near);
+      }
       s->depth->SetAntiAliasing(c.anti_aliasing);
       s->depth->CreateDepthTexture();
       add_noise_pass(s->depth, c);

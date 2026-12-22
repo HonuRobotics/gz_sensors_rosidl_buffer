@@ -871,9 +871,12 @@ are those `ros_gz_bridge` would give for Gazebo's sensor:
   [Use it in a world](#use-it-in-a-world)); 0, SDF's default, renders at every simulation
   step, as in Gazebo. The plugin's `<rate>` does not apply to SDF sensors.
 
+An RGB-D or depth camera's `<depth_camera><clip>`, the depth's own range, is applied as
+Gazebo applies it: what lies outside it is out of range in the depth image and the points
+(a ZED2's colour reaches 300 m and its depth 20 m).
+
 What the plugin does not do yet is logged for each sensor and left out: `<distortion>`,
-`<triggered>`, `<depth_camera><clip>`, camera image formats other than `R8G8B8` (the image
-is `rgb8`), and a lidar `<resolution>` other than 1. `<noise>` is applied where Gazebo's
+`<triggered>`, camera image formats other than `R8G8B8` (the image is `rgb8`), and a lidar `<resolution>` other than 1. `<noise>` is applied where Gazebo's
 sensor has it (see above), else ignored with a warning. As in the rest of the plugin, a wide angle camera applies `<cutoff_angle>` and
 `<env_texture_size>`, which gz-sensors ignores.
 
