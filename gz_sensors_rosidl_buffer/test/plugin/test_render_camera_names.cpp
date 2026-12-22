@@ -37,7 +37,7 @@ TEST(RenderCameraNames, TheCamerasAreNamedAfterTheirSensor)
 {
   Simulation sim(world(std::string("<camera name=\"cam\">") + kSize + "</camera>" +
     "<bounding_box_camera name=\"boxes\">" + kSize + "</bounding_box_camera>"));
-  Listener cam(sim.node(), "/cam/image"), boxes(sim.node(), "/boxes_image");
+  Listener cam(sim.node(), "/cam/image"), boxes(sim.node(), "/boxes/image");
   ASSERT_TRUE(sim.spin_until([&]() {return cam.image && boxes.image;}));
   auto scene = gz::rendering::sceneFromFirstRenderEngine();
   ASSERT_NE(nullptr, scene);
