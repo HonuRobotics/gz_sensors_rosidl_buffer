@@ -44,7 +44,6 @@
 #include "vision_msgs/msg/detection3_d_array.hpp"
 
 using gz_sensors_rosidl_buffer_test::CapturedConsole;
-using gz_sensors_rosidl_buffer_test::env;
 using gz_sensors_rosidl_buffer_test::has;
 using gz_sensors_rosidl_buffer_test::kSize;
 using gz_sensors_rosidl_buffer_test::Messages;
@@ -54,6 +53,8 @@ using gz_sensors_rosidl_buffer_test::remove_model;
 using gz_sensors_rosidl_buffer_test::Simulation;
 using gz_sensors_rosidl_buffer_test::spawn_model;
 using gz_sensors_rosidl_buffer_test::spawn_world;
+using gz_sensors_rosidl_buffer_test::test_storage;
+using gz_sensors_rosidl_buffer_test::testing_gpu;
 using point_cloud_interfaces::msg::CompressedPointCloud2;
 using sensor_msgs::msg::CameraInfo;
 using sensor_msgs::msg::CompressedImage;
@@ -65,8 +66,6 @@ using vision_msgs::msg::Detection3DArray;
 
 namespace
 {
-
-const bool kGpu = env("SENSORS_TEST_MODE", "cpu") == "gpu";
 
 /// The mappings of a wide angle camera's <lens><type>; the last one is not one.
 const char * const kLenses[] = {
@@ -234,7 +233,7 @@ TEST_F(SensorOptions, CloudsAreAlsoCompressed)
   // <encoder>gpu</encoder>: cloudini's is for the clouds of the gpu mode with cuda storage,
   // in a build that has it. Anywhere else the plugin says so and uses the CPU one.
   const std::string needs = "ring: /ring/points: the GPU cloudini encoder needs ";
-  if (kGpu && env("SENSORS_TEST_STORAGE", "cuda") == "cuda") {
+  if (testing_gpu() && test_storage() == "cuda") {
     EXPECT_FALSE(has(*log_, needs + "the gpu mode with cuda storage"));
   } else {
     EXPECT_TRUE(has(*log_, needs));
