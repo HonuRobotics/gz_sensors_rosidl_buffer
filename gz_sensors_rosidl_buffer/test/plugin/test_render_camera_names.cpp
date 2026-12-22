@@ -46,9 +46,9 @@ TEST(RenderCameraNames, TheCamerasAreNamedAfterTheirSensor)
   Simulation sim(world(sensors));
   Listener cam(sim.node(), "/camera/image"), boxes(sim.node(), "/bounding_box_camera/image");
   ASSERT_TRUE(sim.spin_until([&]() {return cam.image && boxes.image;}));
-  // The plugin's sensors are all made: the scene is read with the server stopped, so that
-  // its render thread does not use it meanwhile.
-  sim.server().Stop();
+  // The plugin's sensors are all made, and none is added or removed while the scene is read.
+  // (It is read with the server running: stopping it unloads the render engine and its
+  // scene.)
   auto scene = gz::rendering::sceneFromFirstRenderEngine();
   ASSERT_NE(nullptr, scene);
   // Every sensor of the scene whose name is the plugin's, with its number taken out
