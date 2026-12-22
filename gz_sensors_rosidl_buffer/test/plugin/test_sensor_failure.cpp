@@ -43,12 +43,13 @@ using gz_sensors_rosidl_buffer_test::remove_model;
 using gz_sensors_rosidl_buffer_test::spawn_model;
 using gz_sensors_rosidl_buffer_test::spawn_world;
 using gz_sensors_rosidl_buffer_test::Simulation;
+using gz_sensors_rosidl_buffer_test::testing_gpu;
 using sensor_msgs::msg::PointCloud2;
 
 namespace
 {
 
-const bool kGpu = env("SENSORS_TEST_MODE", "cpu") == "gpu";
+const bool kGpu = testing_gpu();
 
 /// A lidar whose cloud the gpu mode cannot convert (see the top of the file).
 std::string wide_lidar(const std::string & name, const std::string & inside = "")
