@@ -50,6 +50,18 @@ in CPU memory.
 A sensor with a `<parent>` link moves with it, and its pose is published in `/tf_static`
 (from the link to the sensor, the `frame_id` of its messages).
 
+### Visibility masks
+
+A sensor with a `<visibility_mask>` (a number, decimal or after `0x`; every kind of sensor
+takes it, and an SDF sensor's `<camera>` or `<lidar>` has it) sees only the visuals whose
+`<visibility_flags>` share a bit with it, as Gazebo's sensors: a world can hide the water
+from a lidar. gz-rendering applies it to the camera, the wide angle camera, the bounding
+box camera and the lidar. Its depth camera (so the depth and the RGB-D cameras), thermal
+camera and segmentation camera see every visual whatever their mask, as Gazebo's own
+sensors of those kinds do; the plugin warns when one of them has a mask. A value that is
+not a 32-bit number leaves the sensor out. Without a mask, or with SDF's default (every
+bit), a sensor keeps gz-rendering's default: every visual but those of the GUI.
+
 ### Topics and QoS
 
 Each instance of the plugin publishes from one node, `gz_sensors_rosidl_buffer` (a model's
@@ -823,9 +835,9 @@ are those `ros_gz_bridge` would give for Gazebo's sensor:
   CameraInfo; a wide angle camera's mapping), `<noise>` (camera, RGB-D and depth cameras),
   `<segmentation_type>`, `<box_type>`, `<format>` `L8`/`L16` of a thermal camera and the
   `<resolution>`, `<min_temp>` and `<max_temp>` of gz-sim's ThermalSensor system in it;
-  `<lidar>` `<scan>` samples and angles, `<range>` and `<noise>`; every sensor's
-  `<visibility_mask>` (it sees the visuals whose `<visibility_flags>` share a bit with it). They are applied as for
-  the plugin's own elements (see the sections above).
+  `<lidar>` `<scan>` samples and angles, `<range>` and `<noise>`; the `<visibility_mask>`
+  of a `<camera>` or a `<lidar>` (see [Visibility masks](#visibility-masks)). They are
+  applied as for the plugin's own elements (see the sections above).
 - **Pose**: the sensor's pose in its link, resolved by gz-sim (`relative_to` included); the
   sensor moves with the link.
 - **Topics**: those of Gazebo's sensor, from `<topic>` (relative to the model's namespace) or,

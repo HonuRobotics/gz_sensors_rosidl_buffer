@@ -16,7 +16,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <exception>
+#include <limits>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -172,6 +174,35 @@ bool panoptic_of(std::string seg, bool & panoptic)
   std::transform(seg.begin(), seg.end(), seg.begin(), ::tolower);
   panoptic = seg != "semantic";
   return seg == "semantic" || seg == "panoptic" || seg == "instance";
+}
+
+bool visibility_mask_of(const std::string & text, uint32_t & mask)
+{
+  const bool hex = text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
+  const size_t first = hex ? 2 : 0;
+  if (text.size() == first) {
+    return false;
+  }
+  uint64_t value = 0;
+  for (size_t i = first; i < text.size(); ++i) {
+    const auto ch = static_cast<unsigned char>(text[i]);
+    if (hex ? !std::isxdigit(ch) : !std::isdigit(ch)) {
+      return false;
+    }
+    const int digit = std::isdigit(ch) ? ch - '0' : std::tolower(ch) - 'a' + 10;
+    value = value * (hex ? 16 : 10) + digit;
+    if (value > std::numeric_limits<uint32_t>::max()) {
+      return false;
+    }
+  }
+  mask = static_cast<uint32_t>(value);
+  return true;
+}
+
+bool applies_visibility_mask(SensorType type)
+{
+  return type != SensorType::kDepthCamera && type != SensorType::kRgbdCamera &&
+         type != SensorType::kThermalCamera && type != SensorType::kSegmentationCamera;
 }
 
 int default_anti_aliasing(SensorType type)

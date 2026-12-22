@@ -75,6 +75,7 @@ std::string sensors()
          "<thermal_camera name=\"deep\">" + kSize + "<format>L32</format></thermal_camera>"
          "<segmentation_camera name=\"vague\">" + kSize +
          "<segmentation_type>roughly</segmentation_type></segmentation_camera>" +
+         camera("hidden", "<visibility_mask>-1</visibility_mask>") +
          camera("last");
 }
 
@@ -161,16 +162,18 @@ TEST_F(PluginConfiguration, AnUnknownQosElementIsIgnored)
   EXPECT_TRUE(publishes("/lifespan/image"));
 }
 
-// A sensor with a type of boxes, a thermal format or a segmentation that is none is left
-// out, with what it can be; the sensors around it are made.
+// A sensor with a type of boxes, a thermal format, a segmentation or a visibility mask that
+// is none is left out, with what it can be; the sensors around it are made.
 TEST_F(PluginConfiguration, ASensorWithAWrongElementIsLeftOut)
 {
   EXPECT_TRUE(has(*log_, "hyper: unknown box_type [4d] (2d, visible_2d, full_2d or 3d)"));
   EXPECT_TRUE(has(*log_, "deep: unknown format [L32] (L16 or L8)"));
   EXPECT_TRUE(has(*log_,
     "vague: segmentation_type must be semantic, panoptic or instance, not [roughly]"));
+  EXPECT_TRUE(has(*log_, "hidden: visibility_mask must be a number from 0 to 4294967295 "
+    "(or 0x and hexadecimal), not [-1]"));
   for (const char * topic : {"/hyper/image", "/hyper/boxes", "/deep/image",
-      "/vague/colored_map", "/vague/labels_map"})
+      "/vague/colored_map", "/vague/labels_map", "/hidden/image"})
   {
     EXPECT_EQ(0u, publishers(topic)) << topic;
   }

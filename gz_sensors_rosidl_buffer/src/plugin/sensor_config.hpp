@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -139,8 +140,8 @@ struct Config
   double hfov = 1.5, near = 0.1, far = 30.0;  // radians; meters (a lidar's range too)
   int anti_aliasing = 4;  // samples; see default_anti_aliasing
   // What it sees, as SDF's <visibility_mask>: the visuals whose <visibility_flags> share a
-  // bit with it (all by default).
-  uint32_t visibility_mask = 0xFFFFFFFFu;
+  // bit with it. None: gz-rendering's default (GZ_VISIBILITY_ALL), as before masks.
+  std::optional<uint32_t> visibility_mask;
   bool points = true;  // rgbd_camera, depth_camera: also publish the point cloud
   // camera, depth_camera, wide_angle_camera, thermal_camera: the image; lidar: the points;
   // segmentation_camera: the base of its two topics.
@@ -184,6 +185,15 @@ bool box_type_of(const std::string & box, gz::rendering::BoundingBoxType & type)
 
 /// A <segmentation_type>: false if unknown, else whether it is panoptic (or instance).
 bool panoptic_of(std::string seg, bool & panoptic);
+
+/// A <visibility_mask>: a number from 0 to 4294967295, decimal or hexadecimal after 0x;
+/// false if it is not one.
+bool visibility_mask_of(const std::string & text, uint32_t & mask);
+
+/// Whether gz-rendering's sensor of a kind applies its visibility mask. Its depth camera
+/// (so the depth and RGB-D cameras), thermal camera and segmentation camera render every
+/// visual whatever their mask, and so do Gazebo's own sensors of those kinds.
+bool applies_visibility_mask(SensorType type);
 
 /// The anti-aliasing of the camera of a kind of sensor when it gives none, as Gazebo's
 /// sensors have it: a camera 4, the bounding box sensor's camera none, the others 2.
