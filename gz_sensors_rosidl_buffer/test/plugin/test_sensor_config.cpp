@@ -584,3 +584,34 @@ TEST(SensorConfig, StoragesByName)
     EXPECT_EQ(Storage::kQc, storage) << "[" << name << "]";
   }
 }
+
+// A <visibility_mask> is a 32-bit number, decimal or after 0x; the kinds whose
+// gz-rendering sensor applies it.
+TEST(SensorConfig, VisibilityMasks)
+{
+  using gz_sensors_rosidl_buffer::visibility_mask_of;
+  uint32_t mask = 1;
+  EXPECT_TRUE(visibility_mask_of("7", mask));
+  EXPECT_EQ(7u, mask);
+  EXPECT_TRUE(visibility_mask_of("0", mask));
+  EXPECT_EQ(0u, mask);
+  EXPECT_TRUE(visibility_mask_of("4294967295", mask));
+  EXPECT_EQ(0xFFFFFFFFu, mask);
+  EXPECT_TRUE(visibility_mask_of("0x0FFFFFFF", mask));
+  EXPECT_EQ(0x0FFFFFFFu, mask);
+  EXPECT_TRUE(visibility_mask_of("0xff", mask));
+  EXPECT_EQ(255u, mask);
+  for (const char * text : {"", "-1", "4294967296", "0x100000000", "0x", "7 ", "seven",
+      "+7", "1e3", "0xg"})
+  {
+    mask = 1;
+    EXPECT_FALSE(visibility_mask_of(text, mask)) << "[" << text << "]";
+    EXPECT_EQ(1u, mask) << "[" << text << "]";
+  }
+  using gz_sensors_rosidl_buffer::applies_visibility_mask;
+  for (const SensorType type : kSensorTypes) {
+    const bool applies = type == SensorType::kCamera || type == SensorType::kWideAngleCamera ||
+      type == SensorType::kBoundingBoxCamera || type == SensorType::kLidar;
+    EXPECT_EQ(applies, applies_visibility_mask(type)) << to_string(type);
+  }
+}

@@ -198,6 +198,8 @@ if(BUILD_TESTING)
   add_sensors_test(test_node_and_qos)
   add_sensors_test(test_default_qos)
   add_sensors_test(test_camera_info)
+  add_sensors_test(test_visibility_mask)
+  target_link_libraries(test_visibility_mask ${vision_msgs_TARGETS})
   # The render cameras' names, which other systems find them by.
   add_sensors_test(test_render_camera_names)
   target_link_libraries(test_render_camera_names gz-rendering::gz-rendering)

@@ -36,6 +36,7 @@
 //       <width>1280</width><height>720</height>
 //       <horizontal_fov>1.5</horizontal_fov><near>0.1</near><far>30</far>
 //       <anti_aliasing>4</anti_aliasing>
+//       <visibility_mask>7</visibility_mask>  <!-- optional (every sensor); see README -->
 //       <topic>/cam0/image</topic>
 //       <camera_info_topic>/cam0/camera_info</camera_info_topic>  <!-- optional -->
 //       <lens>                    <!-- optional, as SDF's camera <lens>: the projection -->
@@ -505,6 +506,17 @@ void RosidlBufferSensors::Configure(
       c.near = el->Get<double>("near", c.near).first;
       c.far = el->Get<double>("far", c.far).first;
       c.anti_aliasing = el->Get<int>("anti_aliasing", default_anti_aliasing(c.type)).first;
+      if (el->HasElement("visibility_mask")) {
+        const auto text = el->Get<std::string>("visibility_mask");
+        uint32_t mask = 0;
+        if (!visibility_mask_of(text, mask)) {
+          gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": visibility_mask must be a "
+                << "number from 0 to 4294967295 (or 0x and hexadecimal), not [" << text
+                << "]\n";
+          continue;
+        }
+        c.visibility_mask = mask;
+      }
       if (el->HasElement("lens")) {
         c.lens = el->FindElement("lens");
         c.env_texture_size = c.lens->Get<int>("env_texture_size", c.env_texture_size).first;

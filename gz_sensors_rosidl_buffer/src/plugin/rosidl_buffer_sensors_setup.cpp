@@ -241,6 +241,11 @@ bool RosidlBufferSensors::setup(const Config & c)
       s->link = parent;
     }
     s->name.take(c.name);
+    if (c.visibility_mask && !applies_visibility_mask(c.type)) {
+      gzwarn << "[gz_sensors_rosidl_buffer] " << c.name << ": gz-rendering's "
+             << to_string(c.type) << " does not apply <visibility_mask>: it sees every "
+             << "visual, as Gazebo's own sensor of that kind\n";
+    }
     Sensor * sp = s.get();
     const rclcpp::QoS qos = ros_qos(c.qos);
     if (c.type == SensorType::kCamera) {
@@ -396,6 +401,9 @@ bool RosidlBufferSensors::setup(const Config & c)
       s->rays->SetRayCount(c.samples);
       s->rays->SetVerticalRayCount(c.vertical_samples);
       s->rays->SetLocalPose(c.pose);
+      if (c.visibility_mask) {
+        s->rays->SetVisibilityMask(*c.visibility_mask);
+      }
       parent->AddChild(s->rays);
       s->c1 = s->rays->ConnectNewGpuRaysFrame(
         [sp](const float * d, unsigned int w, unsigned int h, unsigned int ch,
@@ -795,6 +803,9 @@ void RosidlBufferSensors::set_view(gz::rendering::Camera & camera, const Config 
   camera.SetAspectRatio(static_cast<double>(c.width) / c.height);
   camera.SetHFOV(c.hfov);
   camera.SetLocalPose(c.pose);
+  if (c.visibility_mask) {
+    camera.SetVisibilityMask(*c.visibility_mask);
+  }
 }
 
 void RosidlBufferSensors::set_camera(gz::rendering::Camera & camera, const Config & c)

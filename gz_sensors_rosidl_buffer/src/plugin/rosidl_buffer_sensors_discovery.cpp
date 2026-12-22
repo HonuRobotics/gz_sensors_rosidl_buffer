@@ -19,8 +19,11 @@
 #include "plugin/rosidl_buffer_sensors.hpp"
 
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -65,6 +68,17 @@ const char * sdf_topic_suffix(SensorType type)
       return "";
   }
   return "";
+}
+
+/// An SDF sensor's <visibility_mask>, but SDF's default (every bit) as none: the sensor
+/// keeps gz-rendering's default, which differs only in the bits gz-rendering keeps for
+/// the GUI's selection visuals, and Ogre2Camera does not warn of its reserved bits.
+std::optional<uint32_t> sdf_visibility_mask(uint32_t mask)
+{
+  if (mask == std::numeric_limits<uint32_t>::max()) {
+    return std::nullopt;
+  }
+  return mask;
 }
 
 /// Whether `is` holds for an entity or for one it is in (its link, its model, ...).
@@ -227,6 +241,7 @@ bool RosidlBufferSensors::sdf_config(
     c.vertical_samples = static_cast<int>(lidar->VerticalScanSamples());
     c.vertical_min = lidar->VerticalScanMinAngle().Radian();
     c.vertical_max = lidar->VerticalScanMaxAngle().Radian();
+    c.visibility_mask = sdf_visibility_mask(lidar->VisibilityMask());
     c.near = lidar->RangeMin();
     c.far = lidar->RangeMax();
     if (lidar->HorizontalScanResolution() != 1.0 || lidar->VerticalScanResolution() != 1.0) {
@@ -246,6 +261,7 @@ bool RosidlBufferSensors::sdf_config(
   c.width = static_cast<int>(cam->ImageWidth());
   c.height = static_cast<int>(cam->ImageHeight());
   c.hfov = cam->HorizontalFov().Radian();
+  c.visibility_mask = sdf_visibility_mask(cam->VisibilityMask());
   c.near = cam->NearClip();
   c.far = cam->FarClip();
   // As the plugin's elements: Gazebo's camera takes <anti_aliasing>, its other sensors
