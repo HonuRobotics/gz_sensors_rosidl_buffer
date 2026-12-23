@@ -573,6 +573,8 @@ private:
   uint64_t sync_failures_ = 0;  // qc storage: DMA_BUF_IOCTL_SYNC that failed; render thread
   // When the sensors are due: PreUpdate asks for a frame then.
   RenderSchedule schedule_;
+  // An entity was marked for removal (PostUpdate's thread): PreUpdate asks for a frame.
+  std::atomic<bool> removed_{false};
   uint64_t render_events_ = 0;  // render thread only
   uint64_t sensors_made_ = 0;  // render thread only: the latest Sensor::id
   double ambient_ = 288.15, gradient_ = -0.0065;  // the world's atmosphere

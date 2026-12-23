@@ -776,7 +776,17 @@ void RosidlBufferSensors::PreUpdate(
   if (!events_ || info.paused) {
     return;
   }
-  if (schedule_.due(to_ns(info.simTime), origin_ns_)) {
+  // The sensors of a removed model, and what a removed model's own plugin left
+  // (orphans), go in on_render only: a frame for them too, whatever the schedule says.
+  // Idle sensors ask for none, and this instance may have no sensors left at all.
+  // A failed instance returns from on_render before it takes the orphans: it asks
+  // for no frame for them, or it would ask at every step for good.
+  bool cleanup = removed_.exchange(false);
+  if (!cleanup && !failed_) {
+    std::lock_guard<std::mutex> lock(orphans().mutex);
+    cleanup = !orphans().instances.empty();
+  }
+  if (schedule_.due(to_ns(info.simTime), origin_ns_) || cleanup) {
     events_->Emit<gz::sim::events::ForceRender>();
   }
 #else
@@ -787,6 +797,11 @@ void RosidlBufferSensors::PreUpdate(
 void RosidlBufferSensors::PostUpdate(
   const gz::sim::UpdateInfo &, const gz::sim::EntityComponentManager & ecm)
 {
+  // Something goes at the end of this step: the next one renders, so that on_render
+  // drops the sensors whose link went (the render scene removes it in that frame).
+  if (ecm.HasEntitiesMarkedForRemoval()) {
+    removed_ = true;
+  }
   if (!sdf_sensors_) {
     return;
   }
