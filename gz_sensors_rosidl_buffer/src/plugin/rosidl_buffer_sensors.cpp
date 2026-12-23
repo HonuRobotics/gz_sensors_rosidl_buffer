@@ -650,15 +650,19 @@ void RosidlBufferSensors::queue(std::vector<Config> configs)
 
 void RosidlBufferSensors::schedule_frames()
 {
-  std::vector<int64_t> periods;
+  // A sensor that renders only while someone listens asks for the frames of its periods
+  // only then: the simulation thread checks, so that a subscriber that comes gets frames
+  // even if nothing else makes the scene render.
+  std::vector<RenderSchedule::Sensor> sensors;
   for (const auto & s : sensors_) {
-    periods.push_back(s->cfg.period_ns);
+    sensors.emplace_back(s->cfg.period_ns,
+      always_wanted(*s) ? RenderSchedule::Wanted() : s->listened, s->id);
   }
   std::lock_guard<std::mutex> lock(pending_mutex_);
   for (const auto & c : pending_) {
-    periods.push_back(c.period_ns);
+    sensors.emplace_back(c.period_ns);
   }
-  schedule_.set(std::move(periods));
+  schedule_.set(std::move(sensors));
 }
 
 void RosidlBufferSensors::configure_noise(const sdf::Element & el, Config & c)

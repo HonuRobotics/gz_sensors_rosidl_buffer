@@ -789,13 +789,16 @@ raw or compressed, its LaserScan, its boxes or its CameraInfo), as Gazebo render
 only while it has connections: with nobody listening it costs the GPU nothing, and a
 subscriber that comes gets frames from the sensor's next period. Each sensor's first frame
 is rendered whoever listens (a camera takes its intrinsics from it); the gpu mode checks a
-sensor's outputs on the frames it publishes, once someone listens. `<always_render>true</always_render>` renders every sensor at its rate
-whatever the subscribers, as before.
+sensor's outputs on the frames it publishes, once someone listens.
+`<always_render>true</always_render>` renders every sensor at its rate whatever the
+subscribers, as before.
 
 If gz-sim can render on demand (gz-sim pull request 4405, in `main` since `9b90fbd`), the
 system renders in `events::OnDemandRender` instead of `events::Render` and asks for a frame only
-at the steps where some sensor's period starts (30 Hz and 10 Hz sensors: 30 frames per sim
-second), and the scene is not rendered at every simulation step.
+at the steps where the period of some sensor that someone listens to starts (30 Hz and 10 Hz
+sensors: 30 frames per sim second), and the scene is not rendered at every simulation step.
+With nobody listening to any sensor, gz-sim renders no frames for the plugin after their
+first ones.
 
 ## Use the SDF sensors of a world/robot
 
