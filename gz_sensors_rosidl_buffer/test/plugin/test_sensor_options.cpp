@@ -398,7 +398,10 @@ TEST_F(SensorOptions, ASensorHasItsOwnRate)
   ASSERT_TRUE(sim_->spin_until([&]() {return more.count >= 400;}));
   const std::string log = console.text();
   EXPECT_TRUE(has(log, "mean per sensor frame over"));
-  EXPECT_TRUE(has(log, "convert + publish"));
+  // The raw messages are published off the render thread (<publish_threads>, 1 by
+  // default): posted in its time, and its waits for a busy publisher logged.
+  EXPECT_TRUE(has(log, "convert + post"));
+  EXPECT_TRUE(has(log, "publish threads: 1; the render thread waited for a publish"));
 }
 
 // A sensor whose parent link is not in the scene waits for it: for a model spawned later.

@@ -800,6 +800,14 @@ sensors: 30 frames per sim second), and the scene is not rendered at every simul
 With nobody listening to any sensor, gz-sim renders no frames for the plugin after their
 first ones.
 
+The raw messages are published off the render thread, in `<publish_threads>` threads (1 by
+default; 0 publishes them in the render thread). Publishing a frame to a subscriber on the
+CPU copies it from the GPU (in the `gpu` mode), serializes it and writes it to the
+middleware: milliseconds per frame that the render thread, and the simulation with it,
+would otherwise wait for. Each output has at most one publish running and one waiting: a
+frame that comes while one waits makes the render thread wait for it, so no frame is dropped
+and each topic's messages stay in order.
+
 ## Use the SDF sensors of a world/robot
 
 The plugin can take the standard SDF `<sensor>`s of links, as worlds and robot models have

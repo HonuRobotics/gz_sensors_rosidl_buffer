@@ -680,6 +680,9 @@ void RosidlBufferSensors::unpublish(Sensor & s)
     if (o.compressed && pool_) {
       pool_->close(*o.compressed);
     }
+    if (publisher_) {
+      publisher_->drain(&o);
+    }
     o.compressed.reset();
     o.pub.reset();
   }

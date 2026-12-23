@@ -47,6 +47,7 @@
 
 #include "compression/compression.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
+#include "plugin/publish_queue.hpp"
 #include "plugin/render_schedule.hpp"
 #include "plugin/sensor_config.hpp"
 #include "plugin/stereo_baselines.hpp"
@@ -478,17 +479,31 @@ private:
   /// Publishes an output's message and, while its compressed topic has subscribers, hands
   /// it to the encoder: shared, read in a worker thread (the raw publisher does not keep
   /// it: inter-process publishing writes it out before returning).
+  /// With <publish_threads>, the raw message is published in one of those threads
+  /// (PublishQueue), not here in the render thread.
   template<typename MsgT>
   void send(Output & o, std::unique_ptr<MsgT> msg)
   {
     auto pub = std::static_pointer_cast<rclcpp::Publisher<MsgT>>(o.pub);
     if (!compressing(o)) {
-      pub->publish(std::move(msg));
+      if (publisher_) {
+        // std::function needs a copyable job: the message moves through a shared holder,
+        // and is published by unique_ptr (no copy, also intra-process).
+        auto holder = std::make_shared<std::unique_ptr<MsgT>>(std::move(msg));
+        publisher_->post(&o, [pub, holder] {pub->publish(std::move(*holder));},
+          pub->get_topic_name());
+      } else {
+        pub->publish(std::move(msg));
+      }
       return;
     }
     std::shared_ptr<const MsgT> shared(std::move(msg));
     if (pub->get_subscription_count() > 0) {
-      pub->publish(*shared);
+      if (publisher_) {
+        publisher_->post(&o, [pub, shared] {pub->publish(*shared);}, pub->get_topic_name());
+      } else {
+        pub->publish(*shared);
+      }
     }
     pool_->post(o.compressed, compression::Input(shared));
   }
@@ -667,6 +682,8 @@ private:
   gz::common::ConnectionPtr render_connection_;
   bool log_timing_ = false;  // <log_timing>
   bool always_render_ = false;  // <always_render>: render with no subscriber too
+  unsigned int publish_threads_ = 1;  // <publish_threads>; 0: publish in the render thread
+  std::unique_ptr<PublishQueue> publisher_;  // with publish_threads_
 };
 
 }  // namespace gz_sensors_rosidl_buffer
