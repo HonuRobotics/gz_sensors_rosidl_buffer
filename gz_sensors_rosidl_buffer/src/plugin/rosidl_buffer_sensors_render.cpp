@@ -179,12 +179,18 @@ void RosidlBufferSensors::on_render()
         continue;
       }
       s->slot = slot;
+      // Nobody listens: not rendered, as gz-sensors renders a sensor only while it has
+      // connections. A subscriber that comes gets frames from the next period on.
+      if (!wanted(*s)) {
+        continue;
+      }
       // The lidar noise of this frame: new for every frame and sensor, the same in
       // both modes and runs.
       s->geometry.seed = noise_hash(static_cast<uint32_t>(slot)) ^
         noise_hash(static_cast<uint32_t>(i) + 0x9e3779b9u);
       const auto t0 = Clock::now();
       render(*s);
+      s->rendered = true;
       if (s->intrinsics_pending) {
         // Rendered once: its camera now has the projection it renders with.
         camera_intrinsics(*s);
@@ -613,6 +619,53 @@ void RosidlBufferSensors::fill_cpu(Sensor & s, const Output & o, uint8_t * out)
     default:
       break;
   }
+}
+
+bool RosidlBufferSensors::always_wanted(const Sensor & s) const
+{
+  // Not the gpu mode's check of its outputs, which can take up to 300 frames of a scene
+  // the same upside down: it is made on the frames published, once someone listens.
+  return always_render_ || !s.rendered || s.intrinsics_pending;
+}
+
+bool RosidlBufferSensors::wanted(const Sensor & s) const
+{
+  return always_wanted(s) || (s.listened && s.listened());
+}
+
+RenderSchedule::Wanted RosidlBufferSensors::listened_to(const Sensor & s)
+{
+  std::vector<std::weak_ptr<rclcpp::PublisherBase>> pubs;
+  std::vector<std::weak_ptr<compression::Channel>> channels;
+  for (const auto & o : s.outputs) {
+    if (o.pub) {
+      pubs.push_back(o.pub);
+    }
+    if (o.compressed) {
+      channels.push_back(o.compressed);
+    }
+  }
+  const rclcpp::PublisherBase::SharedPtr others[] = {s.scan_pub, s.boxes_pub, s.info_pub};
+  for (const auto & pub : others) {
+    if (pub) {
+      pubs.push_back(pub);
+    }
+  }
+  return [pubs = std::move(pubs), channels = std::move(channels)]() {
+           for (const auto & weak : pubs) {
+             const auto pub = weak.lock();
+             if (pub && pub->get_subscription_count() > 0) {
+               return true;
+             }
+           }
+           for (const auto & weak : channels) {
+             const auto channel = weak.lock();
+             if (channel && channel->wanted()) {
+               return true;
+             }
+           }
+           return false;
+         };
 }
 
 }  // namespace gz_sensors_rosidl_buffer

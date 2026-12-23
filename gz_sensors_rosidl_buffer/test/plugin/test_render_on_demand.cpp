@@ -14,7 +14,8 @@
 //
 // Where gz-sim renders on demand (gz-sim pull request 4405), the plugin asks only for the
 // frames its sensors need: a camera at 30 Hz gets its 30 frames per simulated second, and
-// the Sensors system renders about as many, not one per step (1000 per second).
+// the Sensors system renders about as many, not one per step (1000 per second); and none
+// once nobody listens to it.
 // The frames are counted by a system connected to events::OnDemandPostRender, which is
 // emitted in every frame rendered and, unlike PostRender, does not make Gazebo render.
 
@@ -125,6 +126,17 @@ TEST(RenderOnDemand, OnlyTheFramesOfTheSensorsAreRendered)
   EXPECT_GE(rendered, expected - 2) << ran << " steps";
   // Every step would be 1000 per second; allow a few frames more than the camera's.
   EXPECT_LE(rendered, expected + 10) << ran << " steps, " << published << " images";
+
+  // Nobody listens any more: the camera asks for no frames, and the Sensors system renders
+  // none (but the frame or two of the period the subscriber went in).
+  sub.reset();
+  sim.spin_until([] {return false;}, std::chrono::seconds(1));
+  const int idle_frames = counter->frames, idle_steps = counter->steps;
+  ASSERT_TRUE(sim.spin_until([&] {return counter->steps - idle_steps >= 2000;},
+    std::chrono::seconds(240)));
+  const int idle = counter->frames - idle_frames;
+  RecordProperty("idle_frames", idle);
+  EXPECT_LE(idle, 2) << counter->steps - idle_steps << " steps with nobody listening";
 #endif
 }
 

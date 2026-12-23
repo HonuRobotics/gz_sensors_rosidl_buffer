@@ -29,17 +29,21 @@ void RenderSchedule::add(int64_t period)
   if (stopped_) {
     return;
   }
-  periods_.insert(std::upper_bound(periods_.begin(), periods_.end(), period), period);
+  // Its next period is worked out at the frame asked for. A set() not taken yet was told
+  // before it was queued (the caller's lock): it is in that one too.
+  known_.push_back({Sensor(period), kUnknown});
+  if (given_new_) {
+    given_.emplace_back(period);
+  }
   requested_ = true;
 }
 
-void RenderSchedule::set(std::vector<int64_t> periods)
+void RenderSchedule::set(std::vector<Sensor> sensors)
 {
-  std::sort(periods.begin(), periods.end());
   std::lock_guard<std::mutex> lock(mutex_);
-  if (!stopped_ && periods != periods_) {
-    periods_ = std::move(periods);
-    changed_ = true;
+  if (!stopped_) {
+    given_ = std::move(sensors);
+    given_new_ = true;
   }
 }
 
@@ -53,24 +57,78 @@ void RenderSchedule::stop()
 {
   std::lock_guard<std::mutex> lock(mutex_);
   stopped_ = true;
-  periods_.clear();
+  known_.clear();
+  given_.clear();
+  given_new_ = false;
   requested_ = false;
+}
+
+void RenderSchedule::take_set()
+{
+  if (!given_new_) {
+    return;
+  }
+  given_new_ = false;
+  // Those known keep the start of their next period: one that went just before it (and
+  // the frame nobody needs now) is not asked for, and none of those left misses one. A
+  // sensor just made (its own key now) is the one queued with its period (key 0).
+  std::vector<bool> taken(known_.size(), false);
+  const auto find = [&](uint64_t key, int64_t period) -> int64_t {
+      for (size_t i = 0; i < known_.size(); ++i) {
+        if (!taken[i] && known_[i].sensor.key == key && known_[i].sensor.period == period) {
+          taken[i] = true;
+          return known_[i].next;
+        }
+      }
+      return kNone;
+    };
+  std::vector<Known> known;
+  known.reserve(given_.size());
+  for (auto & sensor : given_) {
+    int64_t next = find(sensor.key, sensor.period);
+    if (next == kNone && sensor.key != 0) {
+      next = find(0, sensor.period);
+    }
+    known.push_back({std::move(sensor), next == kNone ? kUnknown : next});
+  }
+  given_.clear();
+  known_ = std::move(known);
 }
 
 bool RenderSchedule::due(int64_t now, int64_t origin)
 {
   std::lock_guard<std::mutex> lock(mutex_);
-  // Without sensors nothing is due, and a request waits for the first one. With them:
-  // a request, or the start of a period reached since the last frame. If only the set
-  // changed (sensors went), no start of a period of those left was missed (they were in
-  // the set next_ came from): this step needs no frame, but next_ is theirs from now on.
-  const bool due = !periods_.empty() && (requested_ || now >= next_);
-  if (due || changed_) {
-    next_ = std::numeric_limits<int64_t>::max();
-    for (const int64_t period : periods_) {
-      next_ = std::min(next_, next_due(now, origin, period));
+  take_set();
+  // Without sensors nothing is due, and a request waits for the first one. With them: a
+  // request, or the start of a period of a sensor someone wants, reached since that
+  // sensor's last frame (or its last period nobody wanted).
+  if (known_.empty()) {
+    next_ = kNever;
+    return false;
+  }
+  bool due = requested_;
+  bool reached = now >= next_;
+  for (const auto & k : known_) {
+    reached = reached || k.next == kUnknown;
+  }
+  if (!due && reached) {
+    for (const auto & k : known_) {
+      if (k.next != kUnknown && k.next <= now && (!k.sensor.wanted || k.sensor.wanted())) {
+        due = true;
+        break;
+      }
     }
-    changed_ = false;
+  }
+  if (due || reached) {
+    // A frame: every sensor's next period from here (the render thread renders those
+    // whose period started, if wanted). No frame: the periods nobody wanted are passed.
+    next_ = kNever;
+    for (auto & k : known_) {
+      if (due || k.next == kUnknown || k.next <= now) {
+        k.next = next_due(now, origin, k.sensor.period);
+      }
+      next_ = std::min(next_, k.next);
+    }
   }
   if (due) {
     requested_ = false;
@@ -81,7 +139,18 @@ bool RenderSchedule::due(int64_t now, int64_t origin)
 std::vector<int64_t> RenderSchedule::periods() const
 {
   std::lock_guard<std::mutex> lock(mutex_);
-  return periods_;
+  std::vector<int64_t> periods;
+  if (given_new_) {
+    for (const auto & sensor : given_) {
+      periods.push_back(sensor.period);
+    }
+  } else {
+    for (const auto & k : known_) {
+      periods.push_back(k.sensor.period);
+    }
+  }
+  std::sort(periods.begin(), periods.end());
+  return periods;
 }
 
 }  // namespace gz_sensors_rosidl_buffer

@@ -291,6 +291,12 @@ private:
     const uint8_t * colored_frame = nullptr;
     // gpu mode: every output's first message was checked; no more CPU readback.
     bool checked = false;
+    // Rendered at least once: its first frame is rendered whoever listens (see wanted).
+    bool rendered = false;
+    // Whether one of its topics has a subscriber (listened_to), for wanted() here and for
+    // PreUpdate's frame requests on the simulation thread; and what tells it apart there.
+    RenderSchedule::Wanted listened;
+    uint64_t id = 0;
     // LaserScan of a lidar (<laser_scan>): not a rosidl::Buffer, so not an Output.
     rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr scan_pub;
     bool scan_checked = false;  // gpu mode: its first LaserScan was checked
@@ -364,6 +370,19 @@ private:
 
   /// Whether an output's compressed twin has subscribers.
   static bool compressing(const Output & o);
+
+  /// Whether a sensor is rendered in a frame it is due in: while one of its topics has a
+  /// subscriber (listened), as gz-sensors renders a sensor only while it has connections;
+  /// and always for its first frame, until its camera's intrinsics are taken, and with
+  /// <always_render> (always_wanted). The gpu mode checks its outputs on the frames it
+  /// publishes, once someone listens. Render thread.
+  bool wanted(const Sensor & s) const;
+  bool always_wanted(const Sensor & s) const;
+
+  /// Whether one of a sensor's topics has a subscriber: an output, raw or compressed, its
+  /// LaserScan, its boxes or its CameraInfo. It holds its publishers weakly, so it can be
+  /// called from any thread, also once the sensor is gone (false then).
+  static RenderSchedule::Wanted listened_to(const Sensor & s);
 
   /// Stops a sensor's publishers.
   void unpublish(Sensor & s);
@@ -554,6 +573,7 @@ private:
   // When the sensors are due: PreUpdate asks for a frame then.
   RenderSchedule schedule_;
   uint64_t render_events_ = 0;  // render thread only
+  uint64_t sensors_made_ = 0;  // render thread only: the latest Sensor::id
   double ambient_ = 288.15, gradient_ = -0.0065;  // the world's atmosphere
   // SDF sensors: whether the plugin takes them, and the model it is in (a world: none).
   bool sdf_sensors_ = false;
@@ -660,6 +680,7 @@ private:
   // events::Render, or events::OnDemandRender where gz-sim has it: on_render
   gz::common::ConnectionPtr render_connection_;
   bool log_timing_ = false;  // <log_timing>
+  bool always_render_ = false;  // <always_render>: render with no subscriber too
   unsigned int publish_threads_ = 1;  // <publish_threads>; 0: publish in the render thread
   std::unique_ptr<PublishQueue> publisher_;  // with publish_threads_
 };
