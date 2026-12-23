@@ -239,8 +239,9 @@
 // Applied as for the plugin's elements: <noise> (camera, RGB-D and depth cameras, lidar),
 // <lens> (<intrinsics>, <projection>; a wide angle camera's mapping). A thermal camera takes
 // <resolution>, <min_temp> and <max_temp> from gz-sim's ThermalSensor system in it.
-// Not applied, and logged: <distortion>, <triggered>, <depth_camera><clip>, camera image
-// formats other than R8G8B8 (the image is rgb8), a lidar <resolution> other than 1.
+// Not applied, and logged: <distortion>, <triggered>, camera image formats other than
+// R8G8B8 (the image is rgb8), a lidar <resolution> other than 1; <depth_camera><clip> with
+// a gz-rendering whose depth camera has no depth range of its own (gz-rendering 10).
 // In a model (a <plugin> of the model, or a URDF's <gazebo><plugin>) <sdf_sensors> is true by
 // default and takes that model's sensors (with its nested models'); a world's plugin then
 // leaves them to it. Gazebo's Sensors system also makes its own sensor of each of them, but

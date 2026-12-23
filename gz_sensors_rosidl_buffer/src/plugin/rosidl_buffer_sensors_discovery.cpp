@@ -303,8 +303,24 @@ bool RosidlBufferSensors::sdf_config(
   if (cam->Triggered()) {
     warn("<triggered> is not supported: it publishes at its rate");
   }
-  if (cam->HasDepthCamera() && (cam->HasDepthNearClip() || cam->HasDepthFarClip())) {
-    warn("<depth_camera><clip> is not applied (the depth is clipped at <clip>)");
+  // The depth's own range, as gz-sensors' RGB-D and depth cameras take it; where
+  // gz-rendering's depth camera has none (gz-rendering 10), not applied.
+  if (cam->HasDepthCamera() &&
+    (type == SensorType::kRgbdCamera || type == SensorType::kDepthCamera))
+  {
+#ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_DEPTH_CLIP
+    if (cam->HasDepthNearClip()) {
+      c.depth_near = cam->DepthNearClip();
+    }
+    if (cam->HasDepthFarClip()) {
+      c.depth_far = cam->DepthFarClip();
+    }
+#else
+    if (cam->HasDepthNearClip() || cam->HasDepthFarClip()) {
+      warn("<depth_camera><clip> is not applied with this gz-rendering (the depth is "
+        "clipped at <clip>)");
+    }
+#endif
   }
   if (type == SensorType::kCamera && cam->PixelFormat() != sdf::PixelFormatType::RGB_INT8) {
     warn("image format " + cam->PixelFormatStr() + " is not supported: it publishes rgb8");

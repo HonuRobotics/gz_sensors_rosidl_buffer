@@ -138,6 +138,10 @@ struct Config
   int64_t period_ns = 0;  // of `rate`, see period_of
   int width = 1280, height = 720;  // pixels (cameras)
   double hfov = 1.5, near = 0.1, far = 30.0;  // radians; meters (a lidar's range too)
+  // rgbd_camera, depth_camera: the depth's own range (an SDF sensor's
+  // <depth_camera><clip>), m; 0 for none, the depth then clipped at near and far. As
+  // gz-sensors, what lies outside is marked so by gz-rendering's depth camera.
+  double depth_near = 0.0, depth_far = 0.0;
   int anti_aliasing = 4;  // samples; see default_anti_aliasing
   // What it sees, as SDF's <visibility_mask>: the visuals whose <visibility_flags> share a
   // bit with it. None: gz-rendering's default (GZ_VISIBILITY_ALL), as before masks.
