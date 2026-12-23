@@ -13,10 +13,12 @@
 // limitations under the License.
 //
 // The frames the system asks for where Gazebo renders on demand: one at the first step of
-// each period of each sensor there is, and none for the sensors that are gone.
+// each period of each sensor there is that someone wants, and none for the sensors that
+// are gone.
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <cstdint>
 #include <thread>
 #include <vector>
@@ -47,7 +49,8 @@ Times frames(RenderSchedule & schedule, int64_t from, int64_t to, int64_t origin
 /// What the render thread does at a frame, when every sensor queued is still there.
 void rendered(RenderSchedule & schedule)
 {
-  schedule.set(schedule.periods());
+  const Times periods = schedule.periods();
+  schedule.set({periods.begin(), periods.end()});
 }
 
 }  // namespace
@@ -233,6 +236,76 @@ TEST(RenderSchedule, StoppedItAsksForNoFrameAgain)
   for (int64_t t = 1000000; t < 2000000000; t += 1000000) {
     ASSERT_FALSE(schedule.due(t, 0)) << t;
   }
+}
+
+TEST(RenderSchedule, ASensorNobodyWantsAsksForNoFrames)
+{
+  RenderSchedule schedule;
+  schedule.add(100 * kMs);
+  // Its first frame, whoever listens; then the render thread made it (its own key now),
+  // and it renders only while someone listens.
+  EXPECT_TRUE(schedule.due(0, 0));
+  bool heard = false;
+  int asked = 0;
+  schedule.set({RenderSchedule::Sensor(100 * kMs, [&]() {++asked; return heard;}, 1)});
+  EXPECT_TRUE(frames(schedule, kMs, 1050 * kMs).empty());
+  // Asked once a period, not at every step.
+  EXPECT_EQ(10, asked);
+  // A subscriber comes in the middle of a period: the frame of the next one.
+  heard = true;
+  EXPECT_EQ((Times{1100 * kMs, 1200 * kMs}), frames(schedule, 1050 * kMs, 1300 * kMs));
+  // And goes.
+  heard = false;
+  EXPECT_TRUE(frames(schedule, 1300 * kMs, 2 * kSecond).empty());
+}
+
+TEST(RenderSchedule, TheOthersAreNotHeldUpByOneNobodyWants)
+{
+  RenderSchedule schedule;
+  schedule.add(100 * kMs);
+  schedule.add(30 * kMs);
+  EXPECT_TRUE(schedule.due(0, 0));
+  schedule.set({RenderSchedule::Sensor(100 * kMs, []() {return false;}, 1),
+      RenderSchedule::Sensor(30 * kMs, {}, 2)});
+  // The 30 ms camera's frames only, the 10 Hz one's not.
+  EXPECT_EQ((Times{30 * kMs, 60 * kMs, 90 * kMs, 120 * kMs, 150 * kMs, 180 * kMs, 210 * kMs}),
+    frames(schedule, kMs, 220 * kMs));
+}
+
+TEST(RenderSchedule, ARequestIsDueWhoeverListens)
+{
+  // A reset, or a sensor queued: their frames are asked for anyway.
+  RenderSchedule schedule;
+  schedule.add(100 * kMs);
+  EXPECT_TRUE(schedule.due(0, 0));
+  schedule.set({RenderSchedule::Sensor(100 * kMs, []() {return false;}, 1)});
+  EXPECT_TRUE(frames(schedule, kMs, 500 * kMs).empty());
+  schedule.request();
+  EXPECT_EQ((Times{500 * kMs}), frames(schedule, 500 * kMs, kSecond, 500 * kMs));
+}
+
+TEST(RenderSchedule, AQueuedSensorKeepsItsPeriodOnceMade)
+{
+  // The render thread makes it between two of its periods: as a sensor of its own key it
+  // keeps the next one the queued sensor had.
+  RenderSchedule schedule;
+  schedule.add(100 * kMs);
+  EXPECT_EQ(1u, frames(schedule, 0, 99 * kMs).size());
+  schedule.set({RenderSchedule::Sensor(100 * kMs, {}, 7)});
+  // The simulation thread's next step is past the start of that period: its frame then.
+  EXPECT_EQ((Times{120 * kMs, 200 * kMs}), frames(schedule, 120 * kMs, 250 * kMs));
+}
+
+TEST(RenderSchedule, ASensorQueuedJustAfterTheRenderThreadLookedIsNotLost)
+{
+  // The render thread told its set, then a sensor was queued, before the simulation
+  // thread's next step.
+  RenderSchedule schedule;
+  schedule.add(100 * kMs);
+  EXPECT_TRUE(schedule.due(0, 0));
+  schedule.set({100 * kMs});
+  schedule.add(10 * kMs);
+  EXPECT_EQ((Times{1 * kMs, 10 * kMs, 20 * kMs}), frames(schedule, kMs, 30 * kMs));
 }
 
 TEST(RenderSchedule, ItsThreads)
