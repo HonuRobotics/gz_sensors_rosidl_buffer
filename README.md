@@ -73,6 +73,12 @@ an executor to answer or nobody writes to: it has no parameter services (`ros2 p
 does not list it), no type description service, and no `/parameter_events` or `/rosout`
 publisher (the plugin logs with Gazebo's console).
 
+The plugin's nodes are in a ROS context of the plugin's own, which the last instance shuts
+down. `rclcpp`'s default context is left to whoever initializes it: another system of the
+server that uses ROS (`gz_ros2_control`, say) keeps its context when a model with this
+plugin is removed, and what that system gives `rclcpp::init` (remappings, a namespace) does
+not reach the plugin's nodes.
+
 By default every publisher, those of the CameraInfo and of the compressed topics too, keeps
 the last 3 messages and is reliable (volatile). `<qos>` changes that, in the `<plugin>` for
 every sensor, or in a sensor element for that sensor (what it does not give is the
