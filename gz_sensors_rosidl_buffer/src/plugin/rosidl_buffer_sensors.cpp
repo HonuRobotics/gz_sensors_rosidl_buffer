@@ -764,8 +764,10 @@ void RosidlBufferSensors::PreUpdate(
   // The sensors of a removed model, and what a removed model's own plugin left
   // (orphans), go in on_render only: a frame for them too, whatever the schedule says.
   // Idle sensors ask for none, and this instance may have no sensors left at all.
+  // A failed instance returns from on_render before it takes the orphans: it asks
+  // for no frame for them, or it would ask at every step for good.
   bool cleanup = removed_.exchange(false);
-  if (!cleanup) {
+  if (!cleanup && !failed_) {
     std::lock_guard<std::mutex> lock(orphans().mutex);
     cleanup = !orphans().instances.empty();
   }
