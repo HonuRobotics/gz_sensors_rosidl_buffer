@@ -25,6 +25,8 @@
 //     <sdf_sensors>false</sdf_sensors>  <!-- optional: also the SDF <sensor>s (see below) -->
 //     <compression>...</compression>  <!-- optional: every sensor's default (see below) -->
 //     <compression_threads>4</compression_threads>  <!-- optional: the encoders' threads -->
+//     <publish_threads>1</publish_threads>  <!-- optional: publish the raw messages off the
+//                                                render thread; 0: in it (see README) -->
 //     <qos>                           <!-- optional: of every publisher; also in a sensor -->
 //       <depth>3</depth>                        <!-- the last N messages, at least 1 -->
 //       <reliability>reliable</reliability>     <!-- reliable | best_effort -->
@@ -390,8 +392,9 @@ RosidlBufferSensors::~RosidlBufferSensors()
   for (auto & s : sensors_) {
     unpublish(*s);
   }
-  // The encodes in flight finish (their channels publish) before the node goes.
+  // The encodes and publishes in flight finish before the node goes.
   pool_.reset();
+  publisher_.reset();
   tf_static_.reset();
   node_.reset();
   // The render objects, and what the gpu mode made in the render thread's GL context
@@ -437,6 +440,17 @@ void RosidlBufferSensors::Configure(
   // The plugin's <compression>: the default of every sensor (the SDF sensors take it).
   compression_ = compression::read_settings(sdf, compression::Settings(), "plugin");
   compression_threads_ = compression::read_threads(sdf);
+  {
+    const int threads = sdf->Get<int>("publish_threads", 1).first;
+    publish_threads_ = static_cast<unsigned int>(std::clamp(threads, 0, 16));
+    if (threads != static_cast<int>(publish_threads_)) {
+      gzwarn << "[gz_sensors_rosidl_buffer] <publish_threads> " << threads
+             << " out of [0, 16], using " << publish_threads_ << "\n";
+    }
+    if (publish_threads_ > 0) {
+      publisher_ = std::make_unique<PublishQueue>(publish_threads_);
+    }
+  }
   // The plugin's <qos>: the default of every sensor (the SDF sensors take it).
   std::string qos_error;
   warn_unknown_qos(*sdf, "the plugin");

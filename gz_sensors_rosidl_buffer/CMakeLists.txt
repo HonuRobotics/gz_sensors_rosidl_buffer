@@ -123,7 +123,7 @@ endif()
 # When the system asks for frames and the SDF cameras' stereo baselines, apart so that
 # their tests link them without Gazebo.
 add_library(${PROJECT_NAME}-schedule STATIC src/plugin/render_schedule.cpp
-  src/plugin/stereo_baselines.cpp)
+  src/plugin/stereo_baselines.cpp src/plugin/publish_queue.cpp)
 set_target_properties(${PROJECT_NAME}-schedule PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(${PROJECT_NAME}-schedule PUBLIC src)
 target_link_libraries(${PROJECT_NAME}-schedule PUBLIC ${PROJECT_NAME}-config)
@@ -248,6 +248,8 @@ int main() {return image_transport::getLoadableTransports().size() > 1000;}"
   target_link_libraries(test_render_schedule ${PROJECT_NAME}-schedule)
   ament_add_gtest(test_stereo_baselines test/plugin/test_stereo_baselines.cpp)
   target_link_libraries(test_stereo_baselines ${PROJECT_NAME}-schedule)
+  ament_add_gtest(test_publish_queue test/plugin/test_publish_queue.cpp)
+  target_link_libraries(test_publish_queue ${PROJECT_NAME}-schedule)
   ament_add_gtest(test_topic_names test/plugin/test_topic_names.cpp)
   target_include_directories(test_topic_names PRIVATE src)
   target_link_libraries(test_topic_names gz-sim::gz-sim)
