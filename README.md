@@ -798,7 +798,8 @@ system renders in `events::OnDemandRender` instead of `events::Render` and asks 
 at the steps where the period of some sensor that someone listens to starts (30 Hz and 10 Hz
 sensors: 30 frames per sim second), and the scene is not rendered at every simulation step.
 With nobody listening to any sensor, gz-sim renders no frames for the plugin after their
-first ones.
+first ones, but one after a model is removed, in which the plugin lets go of the removed
+model's sensors.
 
 ## Use the SDF sensors of a world/robot
 
