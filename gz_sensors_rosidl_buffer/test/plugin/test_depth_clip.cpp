@@ -16,7 +16,8 @@
 // Gazebo's sensor applies it: three depth cameras look at the box, whose face is 2.5 m
 // ahead, one with no range of its own, one whose range ends at 2 m and one that starts at
 // 3 m. The middle of each depth image is what Gazebo's own sensor of it gives (over
-// gz-transport), and only the first sees the box.
+// gz-transport), and only the first sees the box. Skipped where gz-rendering's depth camera
+// has no range of its own (gz-rendering 10, Jetty), where the plugin does not apply it.
 
 #include <gtest/gtest.h>
 
@@ -24,7 +25,9 @@
 
 #include <cmath>
 #include <cstring>
+#include <iostream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -119,6 +122,12 @@ bool same(float a, float b)
 
 TEST(DepthClip, TheDepthsOwnRangeAsGazebos)
 {
+#ifndef GZ_SENSORS_ROSIDL_BUFFER_HAVE_DEPTH_CLIP
+  // Nor does Gazebo's own depth camera there: gz-sensors 10 applies the range only to its
+  // RGB-D camera, so there is nothing to compare with.
+  GTEST_SKIP() << "this gz-rendering's depth camera has no depth range of its own "
+    "(gz-rendering pull request 1418): <depth_camera><clip> is not applied";
+#endif
   Simulation sim(clip_world());
   GazeboDepths gazebo;
   std::map<std::string, std::unique_ptr<Listener>> plugin;

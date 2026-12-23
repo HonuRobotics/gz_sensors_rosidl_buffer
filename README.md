@@ -884,10 +884,13 @@ are those `ros_gz_bridge` would give for Gazebo's sensor:
 
 An RGB-D or depth camera's `<depth_camera><clip>`, the depth's own range, is applied as
 Gazebo applies it: what lies outside it is out of range in the depth image and the points
-(a ZED2's colour reaches 300 m and its depth 20 m).
+(a ZED2's colour reaches 300 m and its depth 20 m). It needs gz-rendering's depth range
+(gz-rendering pull request 1418, not in gz-rendering 10): with Jetty it is logged as not
+applied, and the depth is clipped at `<clip>`.
 
 What the plugin does not do yet is logged for each sensor and left out: `<distortion>`,
-`<triggered>`, camera image formats other than `R8G8B8` (the image is `rgb8`), and a lidar `<resolution>` other than 1. `<noise>` is applied where Gazebo's
+`<triggered>`, camera image formats other than `R8G8B8` (the image is `rgb8`), and a lidar
+`<resolution>` other than 1. `<noise>` is applied where Gazebo's
 sensor has it (see above), else ignored with a warning. As in the rest of the plugin, a wide angle camera applies `<cutoff_angle>` and
 `<env_texture_size>`, which gz-sensors ignores.
 

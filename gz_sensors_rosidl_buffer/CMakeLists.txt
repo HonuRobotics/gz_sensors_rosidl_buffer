@@ -129,11 +129,11 @@ target_include_directories(${PROJECT_NAME}-schedule PUBLIC src)
 target_link_libraries(${PROJECT_NAME}-schedule PUBLIC ${PROJECT_NAME}-config)
 target_link_libraries(${PROJECT_NAME}-system ${PROJECT_NAME}-schedule)
 
-# Does gz-sim compile `source`, a feature only some of its versions have? Then the system is
-# built with the definition `name`.
+# Does `library` (gz-sim or gz-rendering) compile `source`, a feature only some of its
+# versions have? Then the system is built with the definition `name`.
 include(CheckCXXSourceCompiles)
-function(check_gz_sim_feature name source)
-  set(CMAKE_REQUIRED_LIBRARIES gz-sim::gz-sim)
+function(check_gz_feature name library source)
+  set(CMAKE_REQUIRED_LIBRARIES ${library})
   check_cxx_source_compiles("${source}" ${name})
   if(${name})
     target_compile_definitions(${PROJECT_NAME}-system PRIVATE ${name})
@@ -142,15 +142,22 @@ endfunction()
 
 # Has gz-sim its helpers for topic names in a model's namespace (gz-sim 11)? Without them
 # (gz-sim 10, Jetty) topic_names.hpp resolves the names as Jetty does: no namespaces.
-check_gz_sim_feature(GZ_SENSORS_ROSIDL_BUFFER_HAVE_RESOLVED_TOPIC_NAME "
+check_gz_feature(GZ_SENSORS_ROSIDL_BUFFER_HAVE_RESOLVED_TOPIC_NAME gz-sim::gz-sim "
 #include <gz/sim/Util.hh>
 int main() {gz::sim::TopicNameOptions o; return o.sdfElementName.size();}
 ")
 
 # Does gz-sim let a system render on demand (gz-sim issue 4246, pull request 4405)?
-check_gz_sim_feature(GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER "
+check_gz_feature(GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER gz-sim::gz-sim "
 #include <gz/sim/rendering/Events.hh>
 int main() {return sizeof(gz::sim::events::OnDemandRender) == 0;}
+")
+
+# Has gz-rendering's depth camera a depth range of its own (gz-rendering pull request 1418,
+# not in gz-rendering 10)? Without it an SDF <depth_camera><clip> is not applied.
+check_gz_feature(GZ_SENSORS_ROSIDL_BUFFER_HAVE_DEPTH_CLIP gz-rendering::gz-rendering "
+#include <gz/rendering/DepthCamera.hh>
+int main() {gz::rendering::DepthCamera * c = nullptr; c->SetDepthFarClipPlane(1.0); return 0;}
 ")
 
 # The gpu mode's check of its conversions against the CPU: what of it needs no GPU (a
@@ -206,6 +213,9 @@ if(BUILD_TESTING)
   add_sensors_test(test_camera_info)
   # An SDF depth camera's <depth_camera><clip>, as Gazebo's sensor applies it.
   add_sensors_test(test_depth_clip)
+  if(GZ_SENSORS_ROSIDL_BUFFER_HAVE_DEPTH_CLIP)
+    target_compile_definitions(test_depth_clip PRIVATE GZ_SENSORS_ROSIDL_BUFFER_HAVE_DEPTH_CLIP)
+  endif()
   add_sensors_test(test_visibility_mask)
   target_link_libraries(test_visibility_mask ${vision_msgs_TARGETS})
   # The render cameras' names, which other systems find them by.
