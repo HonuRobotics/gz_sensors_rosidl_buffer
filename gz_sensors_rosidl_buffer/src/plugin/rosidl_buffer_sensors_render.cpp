@@ -239,10 +239,18 @@ void RosidlBufferSensors::on_render()
       timing_[0] += std::chrono::duration<double, std::milli>(t1 - t0).count();
       timing_[1] += std::chrono::duration<double, std::milli>(t2 - t1).count();
       if (++timed_ % 300 == 0 && log_timing_) {
+        // With <publish_threads> the raw messages are only posted here: the waits are
+        // the render thread's for a publisher still busy with the frame before.
         gzmsg << "[gz_sensors_rosidl_buffer] mean per sensor frame over " << timed_ << ": render "
-              << timing_[0] / timed_ << " ms, " << to_string(mode_) << " convert + publish "
+              << timing_[0] / timed_ << " ms, " << to_string(mode_)
+              << (publisher_ ? " convert + post " : " convert + publish ")
               << timing_[1] / timed_ << " ms; " << render_events_ << " render events by sim time "
               << sim_ns * 1e-9 << " s\n";
+        if (publisher_) {
+          gzmsg << "[gz_sensors_rosidl_buffer] publish threads: " << publisher_->threads()
+                << "; the render thread waited for a publish " << publisher_->waits()
+                << " times, " << publisher_->wait_ns() * 1e-6 << " ms in all\n";
+        }
         for (auto & sensor : sensors_) {
           for (auto & out : sensor->outputs) {
             const std::string line = out.compressed ? out.compressed->report() : "";

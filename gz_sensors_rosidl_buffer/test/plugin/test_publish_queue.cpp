@@ -116,14 +116,15 @@ TEST(PublishQueue, OutputsDoNotWaitForEachOther)
   release = true;
 }
 
-// A publish that throws is logged and does not stop the queue.
+// A publish that throws is logged (the first of its output) and does not stop the queue.
 TEST(PublishQueue, AThrowingPublishIsSurvived)
 {
   PublishQueue queue(1);
   std::atomic<int> done{0};
   int key = 0;
-  queue.post(&key, [] {throw std::runtime_error("no");});
-  queue.post(&key, [&] {++done;});
+  queue.post(&key, [] {throw std::runtime_error("no");}, "/topic");
+  queue.post(&key, [] {throw std::runtime_error("again");}, "/topic");
+  queue.post(&key, [&] {++done;}, "/topic");
   queue.drain(&key);
   EXPECT_EQ(1, done.load());
 }

@@ -21,6 +21,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -49,8 +50,9 @@ public:
   PublishQueue & operator=(const PublishQueue &) = delete;
 
   /// Queues an output's publish (render thread). Waits while that output already has
-  /// one waiting.
-  void post(const void * key, std::function<void()> job);
+  /// one waiting. `name` (its topic) is what an error of its publishes is logged with:
+  /// the first only, as a publisher that fails keeps failing.
+  void post(const void * key, std::function<void()> job, const char * name = "");
   /// Waits until nothing of an output is waiting or running (before its publisher goes).
   /// Not from a publish.
   void drain(const void * key);
@@ -66,6 +68,8 @@ private:
   {
     std::function<void()> waiting;
     bool running = false;
+    std::string name;  // what post() was given first
+    bool failed = false;  // a publish threw: logged, the others are not
   };
 
   void work();

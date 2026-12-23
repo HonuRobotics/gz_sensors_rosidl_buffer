@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <string>
 #include <utility>
 
 #include <gz/common/Console.hh>
@@ -40,7 +41,7 @@ PublishQueue::~PublishQueue()
     // Everything posted is published.
     changed_.wait(lock, [this] {
         return std::all_of(slots_.begin(), slots_.end(), [](const auto & s) {
-          return !s.second.waiting && !s.second.running;
+                 return !s.second.waiting && !s.second.running;
         });
       });
     stop_ = true;
@@ -51,10 +52,13 @@ PublishQueue::~PublishQueue()
   }
 }
 
-void PublishQueue::post(const void * key, std::function<void()> job)
+void PublishQueue::post(const void * key, std::function<void()> job, const char * name)
 {
   std::unique_lock<std::mutex> lock(mutex_);
   Slot & slot = slots_[key];
+  if (slot.name.empty()) {
+    slot.name = name;
+  }
   if (slot.waiting) {
     const auto start = std::chrono::steady_clock::now();
     changed_.wait(lock, [&slot] {return !slot.waiting;});
@@ -97,23 +101,38 @@ void PublishQueue::work()
     slot.running = true;
     lock.unlock();
     changed_.notify_all();  // a poster waiting for this slot can go on
+    // Before, a publish that threw stopped the sensor or the plugin (on_render). Here the
+    // others go on; the output's next frames are tried, and their errors not logged.
+    bool threw = true;
+    std::string error;
     try {
       job();
+      threw = false;
     } catch (const std::exception & e) {
-      gzerr << "[gz_sensors_rosidl_buffer] publishing a frame failed: " << e.what() << "\n";
+      error = e.what();
     } catch (...) {
-      gzerr << "[gz_sensors_rosidl_buffer] publishing a frame failed\n";
+      error = "unknown error";
     }
     job = nullptr;  // the message goes here, not under the lock
     lock.lock();
     // Slots are erased only while nothing of theirs runs (drain), so this one is still
     // there.
     Slot & done = slots_[key];
+    const bool first_failure = threw && !done.failed;
+    done.failed = done.failed || threw;
+    const std::string name = first_failure ? done.name : std::string();
     done.running = false;
     if (done.waiting) {
       ready_.push_back(key);
     }
     changed_.notify_all();
+    if (first_failure) {
+      lock.unlock();
+      gzerr << "[gz_sensors_rosidl_buffer] publishing a frame" <<
+        (name.empty() ? std::string() : " of " + name) << " failed: " << error <<
+        "; its next failures are not logged\n";
+      lock.lock();
+    }
   }
 }
 

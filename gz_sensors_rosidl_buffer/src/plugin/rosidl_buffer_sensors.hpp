@@ -490,7 +490,8 @@ private:
         // std::function needs a copyable job: the message moves through a shared holder,
         // and is published by unique_ptr (no copy, also intra-process).
         auto holder = std::make_shared<std::unique_ptr<MsgT>>(std::move(msg));
-        publisher_->post(&o, [pub, holder] {pub->publish(std::move(*holder));});
+        publisher_->post(&o, [pub, holder] {pub->publish(std::move(*holder));},
+          pub->get_topic_name());
       } else {
         pub->publish(std::move(msg));
       }
@@ -499,7 +500,7 @@ private:
     std::shared_ptr<const MsgT> shared(std::move(msg));
     if (pub->get_subscription_count() > 0) {
       if (publisher_) {
-        publisher_->post(&o, [pub, shared] {pub->publish(*shared);});
+        publisher_->post(&o, [pub, shared] {pub->publish(*shared);}, pub->get_topic_name());
       } else {
         pub->publish(*shared);
       }
