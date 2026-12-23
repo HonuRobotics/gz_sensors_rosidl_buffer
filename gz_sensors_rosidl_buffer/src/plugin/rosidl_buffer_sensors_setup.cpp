@@ -455,6 +455,8 @@ bool RosidlBufferSensors::setup(const Config & c)
     for (auto & o : s->outputs) {
       attach_compression(*s, o);
     }
+    s->listened = listened_to(*s);
+    s->id = ++sensors_made_;
     sensors_.push_back(std::move(s));
   } catch (const std::exception & e) {
     gzerr << "[gz_sensors_rosidl_buffer] " << c.name << ": cannot create the sensor: "

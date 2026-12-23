@@ -175,9 +175,15 @@ if(BUILD_TESTING)
   target_compile_definitions(test_plugin PRIVATE
     PLUGIN_PATH="$<TARGET_FILE:${PROJECT_NAME}-system>")
   add_dependencies(test_plugin ${PROJECT_NAME}-system)
-  # The system in a running simulation (a Gazebo server in the test, headless rendering).
+  # The system in a running simulation (a Gazebo server in the test, headless rendering),
+  # from test/plugin/<name>.cpp or the source given (the same test built again: one server
+  # per process).
   function(add_sensors_test name)
-    ament_add_gtest(${name} test/plugin/${name}.cpp TIMEOUT 300)
+    set(source test/plugin/${name}.cpp)
+    if(ARGC GREATER 1)
+      set(source ${ARGV1})
+    endif()
+    ament_add_gtest(${name} ${source} TIMEOUT 300)
     target_include_directories(${name} PRIVATE test)
     target_link_libraries(${name} gz-sim::gz-sim rclcpp::rclcpp ${sensor_msgs_TARGETS})
     target_compile_definitions(${name} PRIVATE
@@ -205,6 +211,10 @@ if(BUILD_TESTING)
   # The render cameras' names, which other systems find them by.
   add_sensors_test(test_render_camera_names)
   target_link_libraries(test_render_camera_names gz-rendering::gz-rendering)
+  # A sensor renders only while it has a subscriber; with <always_render>, always.
+  add_sensors_test(test_render_when_subscribed)
+  add_sensors_test(test_render_always test/plugin/test_render_when_subscribed.cpp)
+  target_compile_definitions(test_render_always PRIVATE TEST_ALWAYS_RENDER)
   # With gz-sim's on demand rendering, the frames rendered: the sensors', not every step's.
   add_sensors_test(test_render_on_demand)
   if(GZ_SENSORS_ROSIDL_BUFFER_HAVE_ON_DEMAND_RENDER)
