@@ -516,7 +516,11 @@ workstation:
   The first frames of each sensor are checked against a CPU read back. The conversion writes 4
   bytes of a row at a time, so a row of an image must be a multiple of 4 bytes: `rgb8` and
   `mono8` widths that are multiples of 4 pixels, even `mono16` widths (the `cpu` mode takes
-  any width). With `qc_buffer` each
+  any width). `<storage>cpu</storage>`, which every build has and needs no accelerator,
+  reads the converted bytes back into CPU `rosidl::Buffer`s: the same conversions on any
+  OpenGL 4.5, Mesa's software renderer included. The frames still go through CPU memory:
+  it is there to try and to test the conversions (the CI does) where there is no
+  accelerator, not to save a copy. With `qc_buffer` each
   row of a message must be a multiple of 64 bytes (the storage is imported into GL as a
   dma-buf): camera widths that are multiples of 64 pixels (16 for a depth camera, 32 for a
   `mono16` thermal camera), lidars with a multiple of 8 samples.
@@ -549,7 +553,8 @@ What the `gpu` mode does with each frame, in Gazebo's render thread:
   JPEG encoder of the compressed images.
 - For the `gpu` mode, a render context of OpenGL 4.5 or later (the conversions use direct
   state access; the plugin says so and stops if the context is older).
-- For the `gpu` mode, at least one accelerator storage from
+- For the `gpu` mode with an accelerator's storage (its `cpu` storage needs none), at least
+  one from
   [rosidl_buffer_backends](https://github.com/ros2/rosidl_buffer_backends):
   - `cuda_buffer`, for NVIDIA GPUs: also the CUDA toolkit (`nvcc`, `cudart`), and
     `libzstd-dev` and `liblz4-dev` for the GPU cloudini encoder (built when CMake finds a
@@ -558,7 +563,8 @@ What the `gpu` mode does with each frame, in Gazebo's render thread:
     `-DCMAKE_CUDA_ARCHITECTURES=...`, e.g. `86` to build faster for an RTX 30x0);
   - `qc_buffer`, for Qualcomm platforms: see its README for what it needs.
 
-  Without either, the plugin builds with the `cpu` mode only.
+  Without either, the plugin builds with the `cpu` mode, and the `gpu` mode with its `cpu`
+  storage only.
 
 ### With the cpu mode only
 
@@ -684,7 +690,7 @@ ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py mode:=gpu storag
 | Argument | Values | Default |
 |---|---|---|
 | `mode` | `cpu`, `gpu` | `cpu` |
-| `storage` | `cuda`, `qc` (gpu mode) | `cuda` |
+| `storage` | `cuda`, `qc`, `cpu` (gpu mode) | `cuda` |
 | `headless` | `true`: only the server, rendering without a display | `false` |
 | `rviz` | `true`: RViz with the images, the point clouds and the laser scan (`rviz/sensors.rviz`) | `false` |
 | `world` | `sensors`: the plugin's own elements; `sdf_sensors`: the same kinds of sensors as SDF `<sensor>`s of a robot (`worlds/sdf_sensors.sdf.in`, with Gazebo's topics: `/camera/image`, `/rgbd/depth_image`, `/lidar`, ...) | `sensors` |
@@ -1035,7 +1041,9 @@ Sources include each other relative to `src/` (`#include "compression/compressio
   often the plugin was built before the storage: set `GZ_SENSORS_ROSIDL_BUFFER_WITH_CUDA=1`
   (or `_WITH_QC=1`) and rebuild it with
   `colcon build --packages-select gz_sensors_rosidl_buffer --cmake-force-configure`. Or use
-  the `cpu` mode.
+  the `cpu` mode, or the `cpu` storage, which every build has.
+- **`the gpu mode needs a <storage>`**: the `gpu` mode has no storage by default: add a
+  `<storage>` with one of those the message lists.
 - **`qc` storage, a sensor refused with "a row must be a multiple of 64 bytes"**: use a
   camera width that is a multiple of 64 pixels (16 for a depth camera, 32 for a `mono16`
   thermal camera), or a lidar with a multiple of 8 samples.

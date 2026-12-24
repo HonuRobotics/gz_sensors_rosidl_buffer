@@ -220,8 +220,9 @@ private:
     rclcpp::PublisherBase::SharedPtr pub;  // of Image or PointCloud2, as is_cloud(kind)
     // Its compressed twin (<compression>), if any: encoded in the worker pool.
     std::shared_ptr<compression::Channel> compressed;
-    // The converted image when it is copied into the message's buffer: the CUDA path's, and
-    // the qc path's for a buffer that is not imported into GL (copied_into_dmabuf).
+    // The converted image when it is copied into the message's buffer: the cpu storage's
+    // (read back), the CUDA path's, and the qc path's for a buffer that is not imported into
+    // GL (copied_into_dmabuf).
     unsigned int texture = 0;
     bool copied_into_dmabuf = false;
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER

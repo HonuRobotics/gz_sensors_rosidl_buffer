@@ -90,6 +90,8 @@ protected:
       spawn_world(plugin(sensors()) +
         instance("warp", "<mode>warp</mode>") +
         instance("nowhere", "<mode>gpu</mode><storage>nowhere</storage>") +
+        instance("unsaid", "<mode>gpu</mode>") +
+        instance("readback", "<mode>gpu</mode><storage>cpu</storage>") +
         instance("never", "<qos><reliability>never</reliability></qos>") +
         instance("zero", "<qos><depth>0</depth></qos>") +
         instance("fine", "<mode>cpu</mode><storage>nowhere</storage>")));
@@ -133,6 +135,21 @@ TEST_F(PluginConfiguration, AnUnknownModeOrStorageStopsItsInstance)
   EXPECT_EQ(0u, publishers("/warp/image"));
   EXPECT_TRUE(has(*log_, "storage 'nowhere' is not available for the gpu mode: this build has ["));
   EXPECT_EQ(0u, publishers("/nowhere/image"));
+}
+
+// The gpu mode has no storage by default: an instance that does not say one says so, with
+// those of the build, and has no sensors.
+TEST_F(PluginConfiguration, TheGpuModeNeedsItsStorage)
+{
+  EXPECT_TRUE(has(*log_, "the gpu mode needs a <storage>: this build has ["));
+  EXPECT_EQ(0u, publishers("/unsaid/image"));
+}
+
+// Every build has the gpu mode's cpu storage: the frames converted on the GPU and read
+// back to CPU memory, on whatever OpenGL 4.5 the server renders with.
+TEST_F(PluginConfiguration, TheGpuModeTakesTheCpuStorage)
+{
+  EXPECT_TRUE(publishes("/readback/image"));
 }
 
 // The cpu mode does not look at <storage>.

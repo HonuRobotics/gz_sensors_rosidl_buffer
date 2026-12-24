@@ -385,6 +385,26 @@ bool RosidlBufferSensors::fill_gpu(Sensor & s, Output & o, rosidl::Buffer<uint8_
     update_overlay(s, o);
   }
   const size_t bytes = o.bytes();
+  if (storage_ == Storage::kCpu) {
+    // No accelerator: the message's bytes, converted into a texture as for the others, are
+    // read back to CPU memory, on whatever OpenGL 4.5 the server renders with. It is the
+    // storage that every build has, and the one the CI tests the gpu mode's conversions in.
+    if (!o.texture) {
+      o.texture = packer_.make_texture(o.kind, o.elements, o.rows);
+    }
+    convert(s, o, src, o.texture);
+    // The read waits for the conversion.
+    Bytes rows = GlPacker::read(o.texture, o.kind, o.elements, o.rows);
+    if (rows.size() != bytes) {
+      throw std::runtime_error("kind " + std::to_string(o.kind) + ": the conversion read " +
+              "back " + std::to_string(rows.size()) + " bytes of " + std::to_string(bytes));
+    }
+    if (reference_.count(&o)) {
+      check_message(s, o, rows);
+    }
+    data = std::move(rows);
+    return true;
+  }
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
   if (storage_ == Storage::kCuda) {
     if (!o.texture) {

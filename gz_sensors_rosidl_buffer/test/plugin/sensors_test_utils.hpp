@@ -48,7 +48,8 @@ inline std::string env(const char * name, const char * otherwise)
 }
 
 /// The mode under test (SENSORS_TEST_MODE: cpu, the default, or gpu) and the storage of the
-/// gpu mode (SENSORS_TEST_STORAGE: cuda, the default, or qc).
+/// gpu mode (SENSORS_TEST_STORAGE: cuda, the default, qc, or cpu, which needs no
+/// accelerator).
 inline std::string test_mode() {return env("SENSORS_TEST_MODE", "cpu");}
 inline std::string test_storage() {return env("SENSORS_TEST_STORAGE", "cuda");}
 inline bool testing_gpu() {return test_mode() == "gpu";}

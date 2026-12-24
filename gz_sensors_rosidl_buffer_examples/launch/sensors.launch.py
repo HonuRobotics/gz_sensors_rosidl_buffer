@@ -15,7 +15,7 @@
 Gazebo with the example world: every kind of sensor of gz_sensors_rosidl_buffer in ROS 2.
 
   ros2 launch gz_sensors_rosidl_buffer_examples sensors.launch.py [mode:=cpu|gpu]
-      [storage:=cuda|qc] [headless:=true] [rviz:=true] [world:=sensors|sdf_sensors]
+      [storage:=cuda|qc|cpu] [headless:=true] [rviz:=true] [world:=sensors|sdf_sensors]
 
 Topics:
   sensor_msgs/Image: /camera/image, /rgbd/image, /rgbd/depth, /depth/depth,
@@ -72,7 +72,7 @@ def generate_launch_description():
         DeclareLaunchArgument('mode', default_value='cpu',
                               description='cpu: CPU rosidl::Buffers; gpu: accelerator storage'),
         DeclareLaunchArgument('storage', default_value='cuda',
-                              description='storage of the gpu mode: cuda or qc'),
+                              description='storage of the gpu mode: cuda, qc or cpu'),
         DeclareLaunchArgument('headless', default_value='false',
                               description='only the server, rendering without a display'),
         DeclareLaunchArgument('rviz', default_value='false',

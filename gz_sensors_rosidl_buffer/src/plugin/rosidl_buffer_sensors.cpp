@@ -19,7 +19,7 @@
 //   <plugin filename="gz_sensors_rosidl_buffer-system"
 //           name="gz_sensors_rosidl_buffer::RosidlBufferSensors">
 //     <mode>gpu</mode>          <!-- cpu | gpu -->
-//     <storage>cuda</storage>   <!-- gpu mode: cuda | qc -->
+//     <storage>cuda</storage>   <!-- gpu mode: cuda | qc | cpu -->
 //     <rate>30</rate>           <!-- Hz, the sensors' default <update_rate> -->
 //     <log_timing>false</log_timing>           <!-- optional: render and publish times -->
 //     <always_render>false</always_render>     <!-- optional: render with no subscriber too -->
@@ -111,10 +111,13 @@
 //         publishes it in CPU rosidl::Buffers;
 //   gpu   converts each sensor's data into message bytes on the GPU, into
 //         accelerator storage (cuda_buffer or qc_buffer): it never goes through the
-//         CPU. On its first frames each output is checked against a CPU readback, which
-//         also tells the order of the rows of its texture (first_frame_check.hpp): until
-//         a frame that is not the same upside down, 300 frames at most. A warning says
-//         what differs; floats of a cloud that are not finite (no return) are the same.
+//         CPU. With the cpu storage, which every build has and needs no accelerator, the
+//         converted bytes are read back into a CPU rosidl::Buffer: the same conversions,
+//         on whatever OpenGL 4.5 the server renders with. On its first frames each output
+//         is checked against a CPU readback, which also tells the order of the rows of its
+//         texture (first_frame_check.hpp): until a frame that is not the same upside down,
+//         300 frames at most. A warning says what differs; floats of a cloud that are not
+//         finite (no return) are the same.
 // <mode> defaults to cpu. <storage> must be given in the gpu mode, as one this build has:
 // without it (or with another value) the plugin logs an error with the storages it was
 // built with and makes no sensor.
@@ -343,12 +346,13 @@ namespace gz_sensors_rosidl_buffer
 namespace
 {
 
-/// Whether this build can write `storage` in the gpu mode (never the CPU's).
+/// Whether this build can write `storage` in the gpu mode: the CPU's (the conversions'
+/// result read back) in every build, an accelerator's in a build with its backend.
 bool storage_built(Storage storage)
 {
   switch (storage) {
     case Storage::kCpu:
-      return false;
+      return true;
     case Storage::kCuda:
 #ifdef GZ_SENSORS_ROSIDL_BUFFER_HAVE_CUDA_BUFFER
       return true;
@@ -369,7 +373,7 @@ bool storage_built(Storage storage)
 std::string built_storages()
 {
   std::string out;
-  for (const Storage s : {Storage::kCuda, Storage::kQc}) {
+  for (const Storage s : {Storage::kCpu, Storage::kCuda, Storage::kQc}) {
     if (storage_built(s)) {
       out += (out.empty() ? "" : " ") + std::string(to_string(s));
     }
@@ -464,6 +468,14 @@ void RosidlBufferSensors::Configure(
   }
   if (!mode_of(mode, mode_)) {
     gzerr << "[gz_sensors_rosidl_buffer] unknown mode [" << mode << "] (cpu or gpu)\n";
+    failed_ = true;
+    return;
+  }
+  // The gpu mode has no storage by default: a <storage> that was forgotten is an error,
+  // and not messages in CPU memory from the mode that was asked for an accelerator's.
+  if (mode_ == Mode::kGpu && !sdf->HasElement("storage")) {
+    gzerr << "[gz_sensors_rosidl_buffer] the gpu mode needs a <storage>: this build has ["
+          << built_storages() << "]\n";
     failed_ = true;
     return;
   }
