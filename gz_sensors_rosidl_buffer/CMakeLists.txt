@@ -237,6 +237,14 @@ if(BUILD_TESTING)
   target_include_directories(test_sensor_outputs PRIVATE src)
   target_link_libraries(test_sensor_outputs ${PROJECT_NAME}-check ${vision_msgs_TARGETS} ${tf2_msgs_TARGETS}
     ${point_cloud_interfaces_TARGETS} cloudini_lib::cloudini_lib opencv_core opencv_imgcodecs)
+  # The gpu mode with the storage every build has (cpu: the conversions' result read back
+  # to CPU memory), so that it is tested without an accelerator, on the OpenGL the tests
+  # render with (a software one in the CI): the tests that take the mode, run again in it.
+  foreach(_test test_sensor_outputs test_sdf_sensors test_sensor_options test_sensor_removal
+      test_sensor_respawn test_sensor_failure test_depth_clip)
+    ament_add_gtest_test(${_test} TEST_NAME ${_test}_gpu TIMEOUT 300
+      ENV SENSORS_TEST_MODE=gpu SENSORS_TEST_STORAGE=cpu)
+  endforeach()
   # The worker pool alone, with encoders and sinks of the test: threads and lifetimes.
   ament_add_gtest(test_compression_pool test/compression/test_compression_pool.cpp)
   target_link_libraries(test_compression_pool ${PROJECT_NAME}-compression)

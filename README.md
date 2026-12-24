@@ -628,6 +628,15 @@ nvJPEG its encoder's JPEGs, from `cuda_buffer` images written just before, are d
 compared with the CPU encoder's: same `format`, PSNR and size). The GPU cloudini encoder's
 test (built with `cuda_buffer`) is skipped without a CUDA device.
 
+The tests of what the sensors publish and of their life (`test_sensor_outputs`,
+`test_sdf_sensors`, `test_sensor_options`, `test_sensor_removal`, `test_sensor_respawn`,
+`test_sensor_failure`, `test_depth_clip`) run twice: in the `cpu` mode and, as
+`<test>_gpu`, in the `gpu` mode with the `cpu` storage, on the OpenGL the tests render with
+(Mesa's software renderer in the CI). There the first message of every output is compared
+with the CPU readback, and what a window of frames publishes with what the `cpu` mode does.
+The `cuda` and `qc` storages need their accelerator: `SENSORS_TEST_MODE=gpu
+SENSORS_TEST_STORAGE=cuda` (or `qc`) and the test's program.
+
 The cloudini tests also check and time real frames when
 `GZ_SENSORS_ROSIDL_BUFFER_CLOUD_DATA` is a directory with clouds saved as `lidar`,
 `rgbd_points` and `depth_points` (the GPU test takes several directories, separated by `:`),
@@ -641,13 +650,15 @@ needs more than its 60 s there: run its program again by hand):
 
 | Build and tests | Lines | Functions |
 |---|---|---|
-| as CI: no GPU, the cpu mode | 89 % | 96 % |
+| no GPU, the cpu mode only (without the `_gpu` runs) | 89 % | 96 % |
 | with `cuda_buffer` on an NVIDIA GPU, plus the tests that take `SENSORS_TEST_MODE=gpu` run in that mode | 94 % | 99.7 % |
 
-What no test reaches without a GPU is the gpu mode's conversion
-(`rosidl_buffer_sensors_gpu.cpp`); with one, what is left is the `qc` storage, which only
-runs on its boards, and the errors of OpenGL, CUDA and the render engine that a test cannot
-cause.
+The `_gpu` runs, which need no GPU and the CI has, reach the gpu mode's conversion
+(`rosidl_buffer_sensors_gpu.cpp`): measured later with `gcovr`, on one build without
+accelerator storages, they take its lines from 45 % to 92 %, and those of `src/` from 92 %
+to 95 % (the functions from 98 % to 99 %). What is left are the `cuda` and `qc` storages,
+which only run on their hardware, and the errors of OpenGL, CUDA and the render engine that
+a test cannot cause.
 
 The tests also run the ROS 2 linters (`ament_lint_common`: copyright, cpplint,
 uncrustify, lint_cmake, xmllint, flake8, pep257) on the three packages, with 100-column
@@ -1058,7 +1069,8 @@ Sources include each other relative to `src/` (`#include "compression/compressio
 Experimental, as `rosidl::Buffer` and its storage backends are. The `gpu` mode is tested
 with `cuda_buffer` for every sensor, and with `qc_buffer` for the camera, the RGB-D camera
 (image and depth) and the lidar's point cloud, with Gazebo built from the Rolling vendor
-packages.
+packages. The CI tests it with the `cpu` storage for every sensor, on Mesa's software
+OpenGL, with the Gazebo of Rolling and of Lyrical.
 
 ## License
 
