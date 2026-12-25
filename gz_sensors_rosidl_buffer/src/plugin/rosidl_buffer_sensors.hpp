@@ -673,12 +673,26 @@ private:
   unsigned int compression_threads_ = 1;
   std::unique_ptr<compression::Pool> pool_;
   uint64_t timed_ = 0;
+  /// The ROS context of the plugin's nodes: one of the plugin's own, shared by its
+  /// instances (the world's and the models') and shut down with the last of them. Not
+  /// rclcpp's default context, which is whoever's initialized it (another system of the
+  /// server, as gz_ros2_control): the plugin neither initializes nor shuts down that one,
+  /// and its nodes take none of its arguments (remappings, a namespace).
+  struct Ros
+  {
+    /// Initializes the context, without arguments.
+    Ros();
+    /// Shuts it down.
+    ~Ros();
+    Ros(const Ros &) = delete;
+    Ros & operator=(const Ros &) = delete;
+
+    rclcpp::Context::SharedPtr context;
+  };
+  /// The instances' Ros: the one there is, or a new one if no instance has one now.
+  static std::shared_ptr<Ros> ros();
+  std::shared_ptr<Ros> ros_;  // from Configure, until the node is gone
   rclcpp::Node::SharedPtr node_;  // never spun: it only publishes
-  bool configured_ = false;  // Configure counted this instance (see instances)
-  /// The instances configured (the world's and the models'), and whether one of them
-  /// initialized rclcpp. Systems are made and destroyed in the simulation thread.
-  static int & instances() {static int n = 0; return n;}
-  static bool & owns_context() {static bool owns = false; return owns;}
 
   // events::Render, or events::OnDemandRender where gz-sim has it: on_render
   gz::common::ConnectionPtr render_connection_;

@@ -121,10 +121,12 @@
 //
 // ROS side: one node per instance of the plugin, gz_sensors_rosidl_buffer (a model's plugin:
 // gz_sensors_rosidl_buffer_<model>, its scoped name with the characters ROS does not allow
-// as `_`), made in rclcpp's default context (initialized here, without signal handlers, if
-// nothing did before). The node is never spun: it only publishes, so it is made without
-// what needs an executor to answer or nobody writes to (no parameter services or events,
-// no type description service, no /rosout: the plugin logs with Gazebo's console).
+// as `_`), in a ROS context of the plugin's own, which its instances share and the last of
+// them shuts down: rclcpp's default context is left to whoever initializes it (another
+// system of the server, as gz_ros2_control), and the nodes take none of its arguments. The
+// node is never spun: it only publishes, so it is made without what needs an executor to
+// answer or nobody writes to (no parameter services or events, no type description
+// service, no /rosout: the plugin logs with Gazebo's console).
 // Every publisher of a sensor, its CameraInfo and compressed topics too, has the sensor's
 // <qos>, by default the plugin's, by default the last 3 messages, reliable (volatile); a
 // <qos> that is not valid is an error (the plugin's: no sensors; a sensor's: that sensor
@@ -305,6 +307,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -388,8 +391,8 @@ RosidlBufferSensors::~RosidlBufferSensors()
     guard_->self = nullptr;
   }
   render_connection_.reset();
-  // The ROS side goes before the process exits: rclcpp's global context would else
-  // shut ROS down from exit(), and the rosidl::Buffer backends' libraries be unloaded
+  // The ROS side goes here, publishers first, and not at exit(): there the rosidl::Buffer
+  // backends' libraries, which the middleware loaded for the context, can be unloaded
   // while publishers made with them are still alive (a crash at exit).
   for (auto & s : sensors_) {
     unpublish(*s);
@@ -420,15 +423,47 @@ RosidlBufferSensors::~RosidlBufferSensors()
     std::lock_guard<std::mutex> lock(orphans().mutex);
     orphans().instances.push_back(std::move(gone));
   }
-  // The context is shared by every instance (a world's, and those of models): the last
-  // one shuts it down, if one of them made it.
   if (sdf_sensors_ && scope_ != gz::sim::kNullEntity) {
     std::lock_guard<std::mutex> lock(models_mutex());
     own_models().erase(scope_);
   }
-  if (configured_ && --instances() == 0 && owns_context() && rclcpp::ok()) {
-    rclcpp::shutdown();
+  // The plugin's context is shared by every instance (a world's, and those of models):
+  // the last one to let go of it shuts it down.
+  ros_.reset();
+}
+
+RosidlBufferSensors::Ros::Ros()
+: context(std::make_shared<rclcpp::Context>())
+{
+  rclcpp::InitOptions options;
+  // Gazebo handles the signals and destroys the plugin, which shuts the context down.
+  options.shutdown_on_signal = false;
+  // The plugin logs with Gazebo's console; rclcpp's logging is the process's, and is set
+  // up with the default context by whoever initializes that one.
+  options.auto_initialize_logging(false);
+  context->init(0, nullptr, options);
+}
+
+RosidlBufferSensors::Ros::~Ros()
+{
+  try {
+    context->shutdown("the last gz_sensors_rosidl_buffer system is gone");
+  } catch (const std::exception & e) {
+    gzerr << "[gz_sensors_rosidl_buffer] shutting down the ROS context: " << e.what() << "\n";
   }
+}
+
+std::shared_ptr<RosidlBufferSensors::Ros> RosidlBufferSensors::ros()
+{
+  static std::mutex mutex;
+  static std::weak_ptr<Ros> shared;
+  std::lock_guard<std::mutex> lock(mutex);
+  auto ros = shared.lock();
+  if (!ros) {
+    ros = std::make_shared<Ros>();
+    shared = ros;
+  }
+  return ros;
 }
 
 void RosidlBufferSensors::Configure(
@@ -584,19 +619,14 @@ void RosidlBufferSensors::Configure(
       }
     }
   }
-  if (!rclcpp::ok()) {
-    // Gazebo handles the signals itself.
-    rclcpp::init(0, nullptr, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
-    owns_context() = true;
-  }
-  ++instances();
-  configured_ = true;
+  ros_ = ros();
   // The node only publishes and is never spun: it starts nothing that needs an executor
   // to answer (the parameter services, the type description service) and nothing
   // nobody writes to (the parameter events, and /rosout: the plugin logs with Gazebo's
   // console).
   node_ = rclcpp::Node::make_shared(
     node_name, rclcpp::NodeOptions()
+    .context(ros_->context)
     .start_parameter_services(false)
     .start_parameter_event_publisher(false)
     .enable_rosout(false)
